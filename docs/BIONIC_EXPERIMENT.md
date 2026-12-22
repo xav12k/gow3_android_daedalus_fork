@@ -6,7 +6,7 @@ Branch: `experimental-bionic`, criada de `gow3` no commit
 ## Estado da integração
 
 O launcher experimental inicia diretamente o runtime Android/Bionic, sem Debian, Xvfb ou
-carregador glibc. O pacote usa o identificador `com.gow3.android.bionic`, nome com sufixo
+carregador glibc. O pacote usa o identificador `com.wwe2k19.volvisionmods`, nome com sufixo
 “Bionic” e versão `2.1.6-android3-bionic-experimental`; instala ao lado da versão estável.
 Requer Android 11/API 30 ou superior e ARM64. A branch `gow3` permanece preservada.
 
