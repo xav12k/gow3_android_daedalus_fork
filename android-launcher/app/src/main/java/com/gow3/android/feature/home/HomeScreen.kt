@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -37,13 +36,26 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
 import com.gow3.android.data.Gow3Ini
-import com.gow3.android.feature.about.LanguageSetting
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
+import com.gow3.android.data.LaunchParams
 import java.io.File
+
+internal enum class HomeSection { PLAY, FILES, GRAPHICS, DRIVER }
 
 @Composable
 internal fun HomeScreen(
+    section: HomeSection,
     onStartGame: () -> Unit,
     onChooseGameFolder: () -> Unit,
     onChooseUpdateFolder: () -> Unit,
@@ -52,10 +64,8 @@ internal fun HomeScreen(
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
-    onChangeLanguage: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val isBionic = context.packageName == "com.wwe2k19.volvisionmods"
     var iniValues by remember { mutableStateOf(loadIni(context)) }
     var gameDir by remember(pkgGeneration) { mutableStateOf(currentGameDir(context)) }
     var updateDir by remember(pkgGeneration) { mutableStateOf(currentUpdateDir(context)) }
@@ -80,28 +90,30 @@ internal fun HomeScreen(
         }
     }
 
+    if (section == HomeSection.PLAY) {
+        PlayHero(gameDir != null, iniValues, onStartGame)
+        return
+    }
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(36.dp))
-        Text(stringResource(R.string.title_god_of_war_iii), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-        Text(stringResource(R.string.title_remastered), color = LauncherColors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
-        Text(if (isBionic) "Daedalus Fork · Bionic" else "Daedalus Fork", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(28.dp))
-        LaunchButton(onStartGame)
-        Spacer(Modifier.height(20.dp))
-        LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder)
-        GpuDriverCard()
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
-            PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
+        when (section) {
+            HomeSection.FILES -> {
+                LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder, groupFilter = emptySet())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
+                    PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
+                }
+                if (pkgInstallMessage != null) {
+                    Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
+                }
+            }
+            HomeSection.GRAPHICS -> LaunchParameters(
+                gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder,
+                showFolders = false,
+                groupFilter = setOf(R.string.param_group_fps, R.string.param_group_display, R.string.param_group_performance),
+            )
+            HomeSection.DRIVER -> GpuDriverCard()
+            HomeSection.PLAY -> Unit
         }
-        if (pkgInstallMessage != null) {
-            Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(16.dp))
-        LanguageSetting(onChangeLanguage)
-        Spacer(Modifier.height(16.dp))
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -136,20 +148,52 @@ private fun currentUpdateDir(context: Context): String? =
     context.getSharedPreferences("gow3", Context.MODE_PRIVATE).getString("update_dir", null)
 
 @Composable
-private fun LaunchButton(onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(84.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFFB8172B), Color(0xFF8C0D1A), Color(0xFFB8172B))))
-            .border(BorderStroke(1.dp, LauncherColors.gold), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(stringResource(R.string.launch_button), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 1.3.sp)
-        Text(stringResource(R.string.start_game_button), color = LauncherColors.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.5.sp)
+private fun PlayHero(ready: Boolean, ini: Map<String, String>, onStartGame: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(R.drawable.wwe_cover),
+            contentDescription = null,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.6f).padding(top = 14.dp, end = 12.dp),
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomEnd,
+        )
+        Text(
+            "MADE BY SHADOW XAVIER",
+            color = LauncherColors.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp,
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 14.dp, start = 24.dp),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 18.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("WWE", color = Color(0xFFD07A1E), fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 26.sp, modifier = Modifier.padding(bottom = 7.dp, end = 8.dp))
+                Text("2K19", color = LauncherColors.crimson, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Black, fontSize = 56.sp)
+            }
+            Text(stringResource(R.string.wwe_sub).uppercase(), color = LauncherColors.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.size(width = 172.dp, height = 50.dp)) {
+                    Box(Modifier.offset(5.dp, 5.dp).size(width = 166.dp, height = 44.dp).background(LauncherColors.textPrimary))
+                    Box(
+                        Modifier.size(width = 166.dp, height = 44.dp).background(LauncherColors.crimson).clickable(onClick = onStartGame),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(stringResource(R.string.wwe_play).uppercase() + "  ▸", color = LauncherColors.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 5.sp, maxLines = 1)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (ready) LauncherColors.ready else LauncherColors.crimson))
+                    Text(stringResource(if (ready) R.string.wwe_ready else R.string.wwe_missing), color = LauncherColors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 7.dp))
+                }
+            }
+        }
+        Row(Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LaunchParams.all.filter { it.key == "render_resolution" || it.key == "fps_limit" }.forEach { param ->
+                val option = LaunchParams.selectedOption(ini, param)
+                Text(
+                    if (option != null) stringResource(option.labelRes) else LaunchParams.valueOf(ini, param),
+                    color = LauncherColors.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(LauncherColors.surface).border(BorderStroke(1.dp, LauncherColors.textPrimary)).padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
     }
 }

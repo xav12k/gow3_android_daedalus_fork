@@ -45,9 +45,11 @@ internal fun LaunchParameters(
     save: (String, String) -> Unit,
     onChooseGameFolder: () -> Unit,
     onChooseUpdateFolder: () -> Unit,
+    showFolders: Boolean = true,
+    groupFilter: Set<Int>? = null,
 ) {
     val context = LocalContext.current
-    val groups = LaunchParams.all.groupBy { it.groupRes }
+    val groups = LaunchParams.all.filter { groupFilter == null || it.groupRes in groupFilter }.groupBy { it.groupRes }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -58,7 +60,7 @@ internal fun LaunchParameters(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (showFolders) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text(stringResource(R.string.launch_parameters_group_game), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(
                 modifier = Modifier

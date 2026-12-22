@@ -29,6 +29,8 @@ import com.gow3.android.R
 import com.gow3.android.ui.components.ActionButton
 import com.gow3.android.ui.components.LauncherColors
 
+private const val PORT_AUTHOR = "Shadow Xavier"
+private const val PORT_URL = "https://volvisionmods.com"
 private const val AUTHOR = "erickmendes22 — Daedalus Emulator"
 private const val BASE_URL = "https://github.com/zFitness/gow3_android"
 private const val BIONIC_BASE_URL = "https://github.com/ducvd89/Bloodborne-Android"
@@ -60,6 +62,9 @@ internal fun ContactCard() {
             letterSpacing = 0.8.sp
         )
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ContactRow(context.getString(R.string.wwe_port_author), PORT_AUTHOR, context.getString(R.string.contact_open)) {
+                openUrl(context, PORT_URL)
+            }
             ContactRow(context.getString(R.string.contact_author_label), AUTHOR)
             ContactRow(context.getString(R.string.contact_base_label), "zFitness/gow3_android", context.getString(R.string.contact_open)) {
                 openUrl(context, BASE_URL)

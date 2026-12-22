@@ -47,31 +47,68 @@ jobs:
           "$ANDROID_HOME/build-tools/$GOW3_BUILD_TOOLS/aapt2" compile --dir android-launcher/app/src/main/res -o "$RUNNER_TEMP/resources.zip"
       - name: Check launcher compilation before building native runtime
         run: bash android-launcher/gradlew -p android-launcher :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --tests com.gow3.android.GameSfoTest -Pgow3Bionic=true -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false --no-daemon --max-workers=2
+      - name: Fingerprint everything the native runtime is built from
+        id: native
+        run: |
+          echo "GOW3_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "key=wwe-native-ndk29.0.14206865-api30-$(git ls-tree HEAD | grep -vP '\t(android-launcher|docs|tests|\.github|README.*|CHANGELOG\.md|LICENSE|\.gitignore|\.gitattributes)$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Reuse the native runtime when only the launcher changed
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.native.outputs.key }}
+          path: |
+            out/bionic/bin
+            out/bionic/lib
+            out/bionic/drivers
+            out/bionic/python
+            .local-deps/android/bionic-src/*/LICENSE
+            .local-deps/android/bionic-src/*/COPYING.LGPLv2.1
+            .local-deps/android/orbis-pkg/LICENSE-*
       - name: Build Android Python for existing patch validators
+        if: steps.cache.outputs.cache-hit != 'true'
         run: GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash tools/android/bionic/build_python.sh
       - uses: mamba-org/setup-micromamba@v2
+        if: steps.cache.outputs.cache-hit != 'true'
         with:
           environment-file: ci/environment.yml
           cache-environment: true
           init-shell: bash
       - name: Host headers and native tools
+        if: steps.cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           bash ci/setup-deps.sh "$CONDA_PREFIX"
           echo "GOW3_BIONIC_HEADERS=$CONDA_PREFIX" >> "$GITHUB_ENV"
           echo "GOW3_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
       - name: Build Android dependencies and audit GPU configuration before compilation
+        if: steps.cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: |
           bash tools/android/bionic/build_deps.sh
           bash tools/android/bionic/build_gpu.sh --configure-only
       - name: Build and validate CPU, GPU and native runtime
+        if: steps.cache.outputs.cache-hit != 'true'
         shell: bash -el {0}
         run: bash tools/android/bionic/build_runtime.sh
       - name: Build Android PKG extractor
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           bash tools/android/bionic/build_pkg.sh
+      - name: Save the native runtime for the next launcher build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.native.outputs.key }}
+          path: |
+            out/bionic/bin
+            out/bionic/lib
+            out/bionic/drivers
+            out/bionic/python
+            .local-deps/android/bionic-src/*/LICENSE
+            .local-deps/android/bionic-src/*/COPYING.LGPLv2.1
+            .local-deps/android/orbis-pkg/LICENSE-*
       - name: Preserve experimental signing key across builds
         uses: actions/cache@v4
         with:
@@ -83,10 +120,10 @@ jobs:
           bash tools/android/bionic/build_apk.sh --package-only
       - uses: actions/upload-artifact@v4
         with:
-          name: Daedalus-Fork-Bionic-arm64
+          name: WWE-2K19-Android-arm64
           path: |
-            out/release/God-of-War-III-Daedalus-Fork-v*-bionic-arm64.apk
-            out/release/God-of-War-III-Daedalus-Fork-v*-bionic-arm64.apk.sha256
+            out/release/WWE-2K19-Android-v*-arm64.apk
+            out/release/WWE-2K19-Android-v*-arm64.apk.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()

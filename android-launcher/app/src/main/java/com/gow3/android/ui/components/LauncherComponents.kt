@@ -28,21 +28,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object LauncherColors {
-    val backgroundTop = Color(0xFF29120F)
-    val backgroundBottom = Color(0xFF0D0A07)
-    val surface = Color(0xFF12100D)
-    val navSurface = Color(0xFF171411)
-    val textPrimary = Color(0xFFE8DFC9)
-    val textMuted = Color(0xFF8E9097)
-    val gold = Color(0xFFC6AD76)
-    val crimson = Color(0xFFB8172B)
+    val backgroundTop = Color(0xFFF8F0DE)
+    val backgroundBottom = Color(0xFFF1E4CB)
+    val surface = Color(0xFFFBF5E8)
+    val navSurface = Color(0xFFF3E9D4)
+    val textPrimary = Color(0xFF2A1A14)
+    val textMuted = Color(0xFF6E564A)
+    val gold = Color(0xFFA8321F)
+    val crimson = Color(0xFFB3241B)
+    val onAccent = Color(0xFFFBF5E8)
+    val ready = Color(0xFF2E9E5B)
 }
 
 @Composable
 internal fun ActionButton(label: String, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(
         label,
-        color = if (primary) LauncherColors.textPrimary else LauncherColors.textMuted,
+        color = if (primary) LauncherColors.onAccent else LauncherColors.textMuted,
         fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.4.sp,
@@ -71,7 +73,7 @@ internal fun ScreenColumn(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 36.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         horizontalAlignment = horizontalAlignment,
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,

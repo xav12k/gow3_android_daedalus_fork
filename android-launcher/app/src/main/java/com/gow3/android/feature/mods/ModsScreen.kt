@@ -47,6 +47,7 @@ internal fun ModsScreen() {
     ScreenColumn {
         Text(stringResource(R.string.nav_mods), color = LauncherColors.textPrimary,
             fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.wwe_locked_note), color = LauncherColors.gold, fontSize = 13.sp)
         Text(stringResource(R.string.patch_next_launch), color = LauncherColors.textMuted, fontSize = 13.sp)
         Text(stringResource(R.string.patch_effect_note), color = LauncherColors.textMuted, fontSize = 12.sp)
         if (failed) Text(stringResource(R.string.patch_save_failed), color = LauncherColors.gold)
@@ -54,7 +55,7 @@ internal fun ModsScreen() {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(option.label), Modifier.weight(1f), color = LauncherColors.textPrimary)
-                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = !saving,
+                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = !saving && context.packageName != "com.wwe2k19.volvisionmods",
                     onCheckedChange = { enabled ->
                         saving = true
                         scope.launch {

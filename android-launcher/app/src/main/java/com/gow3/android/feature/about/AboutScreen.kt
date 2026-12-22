@@ -165,7 +165,7 @@ internal fun LanguageSetting(onChange: (String) -> Unit) {
                 val selected = current == value
                 Text(
                     stringResource(labelRes),
-                    color = if (selected) LauncherColors.textPrimary else LauncherColors.textMuted,
+                    color = if (selected) LauncherColors.onAccent else LauncherColors.textMuted,
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     textAlign = TextAlign.Center,

@@ -49,7 +49,8 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = LauncherColors.backgroundTop.toArgbCompat()
         window.navigationBarColor = LauncherColors.backgroundBottom.toArgbCompat()
-        window.decorView.systemUiVisibility = 0
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         gameFolderManager = GameFolderManager(this)
         saveManager = SaveManager(this)
@@ -67,6 +68,8 @@ class MainActivity : ComponentActivity() {
                             ensureInitialStorage()
                         } else if (gameFolderManager.hasGameFolder()) {
                             startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
+                        } else {
+                            android.widget.Toast.makeText(this, getString(R.string.wwe_missing), android.widget.Toast.LENGTH_LONG).show()
                         }
                     },
                     onChooseGameFolder = { gameFolderManager.chooseGameFolder() },
@@ -116,7 +119,8 @@ class MainActivity : ComponentActivity() {
             .setMessage(getString(R.string.setup_message))
             .setPositiveButton(getString(R.string.pkg_install)) { _, _ -> pkgInstallManager.pickBasePkg() }
             .setNegativeButton(getString(R.string.setup_folder)) { _, _ -> gameFolderManager.chooseGameFolder() }
-            .setCancelable(false)
+            .setNeutralButton(getString(R.string.wwe_later), null)
+            .setCancelable(true)
             .show()
     }
 
