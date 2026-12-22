@@ -40,6 +40,7 @@ private:
 };
 
 bool is_file(const std::string& path);  // Path.is_file()
+std::vector<std::string> list_names(const std::string& path);  // sorted(p.name for p in Path.iterdir())
 void make_dirs(const std::string& path);  // mkdir(parents=True, exist_ok=True)
 void make_dir(const std::string& path);   // mkdir()
 void rmtree_ignore_errors(const std::string& path);

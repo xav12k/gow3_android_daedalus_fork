@@ -1,6 +1,8 @@
 // Adapted from Bloodborne-Android 2e472653; GoW image format and canonical import names.
 #include <algorithm>
 #include <cstdio>
+#include <functional>
+#include <set>
 #include <unordered_map>
 
 #include "boot.h"
@@ -44,15 +46,68 @@ struct Binding {
 };
 
 void put_q(Bytes& image, u64 target, u64 v) { std::memcpy(image.data() + target, &v, 8); }
+
+const char* const LIBC = "libc.prx";
+struct ModulePlan {
+    std::vector<std::string> order;   // to link, in start order
+    std::vector<std::string> unused;  // bundled, but nothing needs them at start
+    std::vector<std::string> system;  // needed but not bundled: provided by the host runtime
+};
+// link_modules.module_plan(): libc first, then what the eboot needs, dependencies before their users.
+ModulePlan module_plan(const std::string& game, const std::vector<std::string>& main_needed) {
+    ModulePlan plan;
+    const std::vector<std::string> available = bundled_modules(game);
+    std::set<std::string> seen, system;
+    std::function<void(const std::string&)> visit = [&](const std::string& name) {
+        if (!std::binary_search(available.begin(), available.end(), name)) {
+            if (system.insert(name).second) plan.system.push_back(name);
+            return;
+        }
+        if (!seen.insert(name).second) return;
+        if (name == LIBC) plan.order.push_back(name);
+        std::vector<std::string> needed;
+        {
+            MappedFile f = read_file(path_join(path_join(game, "sce_module"), name));
+            needed = needed_names(read_module(f.view()));
+        }
+        for (auto& dependency : needed) visit(dependency);
+        if (name != LIBC) plan.order.push_back(name);
+    };
+    visit(LIBC);
+    for (auto& name : main_needed) visit(name);
+    for (auto& name : available)
+        if (!seen.count(name)) plan.unused.push_back(name);
+    return plan;
+}
+std::string joined(const std::vector<std::string>& names) {
+    std::string r;
+    for (auto& n : names) r += (r.empty() ? "" : ", ") + n;
+    return r;
+}
 }  // namespace
 
+std::vector<std::string> bundled_modules(const std::string& game) {
+    std::vector<std::string> r;
+    const std::string directory = path_join(game, "sce_module");
+    for (auto& name : list_names(directory)) {
+        std::string lower = name;
+        for (auto& c : lower)
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        auto ends = [&](const std::string& s) {
+            return lower.size() >= s.size() && lower.compare(lower.size() - s.size(), s.size(), s) == 0;
+        };
+        if ((ends(".prx") || ends(".sprx")) && is_file(path_join(directory, name))) r.push_back(name);
+    }
+    return r;
+}
+
 void link_modules(const std::string& game, const std::string& out_dir, Boot& boot) {
-    static const char* const DEFAULT_MODULES[] = {"libc.prx", "libSceFios2.prx"};
     Module main;
     {
         MappedFile f = read_file(path_join(game, "eboot.bin"));
         main = read_module(f.view());
     }
+    const ModulePlan plan = module_plan(game, needed_names(main));
     main.self.elf = Bytes();  // only the headers, symbols and tables are needed from here on
 
     std::vector<std::array<u64, 3>> segments = boot.segments;
@@ -102,8 +157,7 @@ void link_modules(const std::string& game, const std::string& out_dir, Boot& boo
     u64 base = (size + 65535) & ~(u64)65535;
     u64 fs_patched = patch_fs_loads(image, main.self.ph, 0);
     u64 tls_module = 2;
-    for (const char* filename : DEFAULT_MODULES) {
-        std::string fname = filename;
+    for (const std::string& fname : plan.order) {
         MappedFile f = read_file(path_join(path_join(game, "sce_module"), fname));
         Module m = read_module(f.view());
         f.close();
@@ -141,9 +195,15 @@ void link_modules(const std::string& game, const std::string& out_dir, Boot& boo
             } else if (r.kind == 16) {
                 if (r.sym >= m.symbols.size()) raise("IndexError", "list index out of range");
                 const Sym& s = m.symbols[r.sym];
-                if (!s.name.empty() || s.type != 3 || r.addend || !module_id)
+                if ((!s.name.empty() && !s.section) || r.addend || !module_id)
                     raise("ValueError", fname + ": unsupported external TLS relocation");
                 put_q(image, target, module_id);
+            } else if (r.kind == 17) {
+                if (r.sym >= m.symbols.size()) raise("IndexError", "list index out of range");
+                const Sym& s = m.symbols[r.sym];
+                if ((!s.name.empty() && !s.section) || !module_id)
+                    raise("ValueError", fname + ": unsupported external TLS relocation");
+                put_q(image, target, (u64)checked_q_signed((i128)s.value + r.addend));
             } else if (r.kind == 1 || r.kind == 6 || r.kind == 7) {
                 if (r.sym >= m.symbols.size()) raise("IndexError", "list index out of range");
                 const Sym& s = m.symbols[r.sym];
@@ -168,7 +228,7 @@ void link_modules(const std::string& game, const std::string& out_dir, Boot& boo
             const Ident& id = m.identities[si];
             if (s.section && (s.binding == 1 || s.binding == 2) && id.valid && (s.type == 1 || s.type == 2)) {
                 if (!mapped(s.value, std::max<u64>(1, s.size))) raise("ValueError", fname + ": export outside load segments");
-                if (exports.count(id.key())) raise("ValueError", fname + ": ambiguous export");
+                if (exports.count(id.key())) continue;  // the first module that starts wins (link_modules.py)
                 Export e{base + s.value, s.type == 1 ? 2u : 1u};
                 exports[id.key()] = e;
                 by_nid[id.n + '\0' + id.lib].push_back(e);
@@ -231,6 +291,9 @@ void link_modules(const std::string& game, const std::string& out_dir, Boot& boo
     out.write(image.data(), image.size());
     out.close();
 
+    if (!plan.system.empty()) std::printf("System libraries the game uses: %s\n", joined(plan.system).c_str());
+    if (!plan.unused.empty())
+        std::printf("Bundled modules nothing needs at start (not linked): %s\n", joined(plan.unused).c_str());
     std::string summary;
     for (auto& t : table) {
         if (!summary.empty()) summary += ", ";

@@ -321,3 +321,10 @@ Module read_module(View source) {
     }
     return m;
 }
+
+std::vector<std::string> needed_names(const Module& m) {
+    std::vector<std::string> names;
+    for (auto& [tag, value] : m.dyn.dyn)
+        if (tag == 1) names.push_back(string_at(m.dyn.strings, value));
+    return names;
+}

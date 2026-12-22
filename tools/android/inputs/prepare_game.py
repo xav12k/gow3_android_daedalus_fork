@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the runtime image from the player's own God of War III v1.09 files.
+"""Build the runtime image from the player's own game files.
 
 The release APK contains no game executable, module, patch image, or save.
 """
@@ -20,8 +20,8 @@ import prepare
 
 def signature(game):
     result = {'path': str(game.resolve())}
-    for name in ('eboot.bin', 'sce_module/libc.prx', 'sce_module/libSceFios2.prx',
-                 'sce_sys/param.sfo'):
+    modules = [f'sce_module/{name}' for name in link_modules.bundled_modules(game)]
+    for name in ('eboot.bin', *modules, 'sce_sys/param.sfo'):
         st = (game / name).stat()
         result[name] = [st.st_size, st.st_mtime_ns]
     return result

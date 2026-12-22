@@ -1,6 +1,6 @@
 // Adapted from Bloodborne-Android 2e472653; GoW image format and canonical import names.
 // gow3-prepare GAME_DIR DATA_DIR: builds the runtime image (data/boot-linked.bin, content.bin) from the
-// player's own God of War III files. A native (Bionic) port of tools/android/prepare_game.py with
+// player's own game files. A native (Bionic) port of tools/android/prepare_game.py with
 // scripts/prepare.py, link_modules.py, content_profile.py and game_check.py: same outputs byte for byte,
 // same messages. The release APK contains no game executable, module, patch image, or save.
 #include <sys/stat.h>
@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <set>
 
 #include "boot.h"
@@ -71,6 +72,7 @@ Boot prepare(const std::string& game, const std::string& out) {
         u64 value = c.u64_(), sz = c.u64_();
         symbols.push_back({string_at(dyn.strings, name), (u8)(info & 15), (u8)(info >> 4), shndx, value, sz});
     }
+    const Phdr* tls = find_phdr(s.ph, PT_TLS);
     std::vector<size_t> import_order;  // symbol index per import number
     std::vector<i64> import_of(symbols.size(), -1);
     u64 reloc_total = 0;
@@ -108,6 +110,18 @@ Boot prepare(const std::string& game, const std::string& out) {
                     if ((k == 1 && addend) || !(0 <= addend && addend < 4096)) raise("ValueError", "unsupported import addend");
                     boot.relocs.push_back({target, k, import_of[sym], addend});
                 }
+            } else if (kind >= 16 && kind <= 18) {  // the eboot's own thread variables (prepare.py)
+                if (sym >= symbols.size()) raise("IndexError", "list index out of range");
+                const Sym& symbol = symbols[sym];
+                if (!tls || (!symbol.name.empty() && !symbol.section))
+                    raise("ValueError", "unsupported external TLS relocation");
+                i128 v = (i128)symbol.value + addend;
+                if (kind == 18) {
+                    const u64 align = tls->align ? tls->align : 16;
+                    v -= (i128)(((u128)tls->memsz + align - 1) & ~(u128)(align - 1));
+                }
+                const i64 q = kind == 16 ? 1 : checked_q_signed(v);
+                std::memcpy(boot.image.data() + target, &q, 8);
             } else {
                 raise("ValueError", "unsupported relocation " + std::to_string(kind));
             }
@@ -124,7 +138,8 @@ Boot prepare(const std::string& game, const std::string& out) {
         if (n.size() >= 128) raise("ValueError", "import name too long");
     for (auto& r : boot.relocs) checked_q_signed(r.value);  // boot.bin's struct.pack('<QQqq')
     for (auto& p : loads) boot.segments.push_back({p.vaddr, p.memsz, p.flags});
-    boot.flags = init_env_ret;
+    // 1: host runtime contracts; 2: this libc's _init_env does something, so it runs (prepare.py).
+    boot.flags = init_env_ret ? 1 : 3;
     // analysis.json's inputs that can fail: bundled modules, param.sfo, the NEEDED names.
     Sfo values;
     {
@@ -216,23 +231,23 @@ std::string json_string(const std::string& raw) {  // json.dumps of an os.fsdeco
     return r + "\"";
 }
 
-// signature(): json.dumps({path, eboot.bin: [size, mtime_ns], ...}, sort_keys=True)
+// signature(): json.dumps({path, eboot.bin: [size, mtime_ns], every module, ...}, sort_keys=True)
 std::string signature(const std::string& game) {
-    std::string result = "{\"eboot.bin\": ";
-    std::string resolved = resolve_path(game);  // game.resolve() comes first in the Python
-    const char* names[] = {"eboot.bin", "sce_module/libc.prx", "sce_module/libSceFios2.prx", "sce_sys/param.sfo"};
-    std::string st_text[4];
-    for (int i = 0; i < 4; i++) {
-        std::string p = path_join(game, names[i]);
+    std::map<std::string, std::string> values;  // UTF-8 byte order is code point order, as sort_keys
+    values["path"] = json_string(resolve_path(game));
+    std::vector<std::string> names = {"eboot.bin"};
+    for (auto& name : bundled_modules(game)) names.push_back("sce_module/" + name);
+    names.push_back("sce_sys/param.sfo");
+    for (auto& name : names) {
+        std::string p = path_join(game, name);
         struct stat st;
         if (stat(p.c_str(), &st) < 0) raise_errno(errno, p);
-        st_text[i] = "[" + std::to_string((long long)st.st_size) + ", " +
-                     std::to_string((long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec) + "]";
+        values[name] = "[" + std::to_string((long long)st.st_size) + ", " +
+                       std::to_string((long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec) + "]";
     }
-    // sorted keys: eboot.bin, path, sce_module/libSceFios2.prx, sce_module/libc.prx, sce_sys/param.sfo
-    result += st_text[0] + ", \"path\": " + json_string(resolved) + ", \"sce_module/libSceFios2.prx\": " + st_text[2] +
-              ", \"sce_module/libc.prx\": " + st_text[1] + ", \"sce_sys/param.sfo\": " + st_text[3] + "}";
-    return result;
+    std::string result;
+    for (auto& [name, value] : values) result += (result.empty() ? "{" : ", ") + json_string(name) + ": " + value;
+    return result + "}";
 }
 
 int run(const std::string& game, const std::string& data) {

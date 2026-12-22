@@ -7,7 +7,7 @@
 #include <pthread.h>
 #include <errno.h>
 #include <time.h>
-typedef struct { int type; } GuestAttr;
+typedef struct { int type, protocol, ceiling; } GuestAttr;
 typedef struct { pthread_mutex_t native; } GuestMutex;
 static size_t created, locks, unlocks;
 static int32_t orbis_error(int e) {
@@ -28,7 +28,7 @@ static ABI int32_t attr_init(GuestAttr **out) {
     if (!out) return orbis_error(EINVAL);
     GuestAttr *attr = malloc(sizeof(*attr));
     if (!attr) return orbis_error(ENOMEM);
-    attr->type = 1; *out = attr; return 0;
+    *attr = (GuestAttr){.type = 1}; *out = attr; return 0;
 }
 static ABI int32_t attr_type(GuestAttr **attr, int type) {
     if (!attr || !*attr || type < 1 || type > 4) return orbis_error(EINVAL);
@@ -37,8 +37,22 @@ static ABI int32_t attr_type(GuestAttr **attr, int type) {
 /* Priority protocols need a PS4 scheduler; the value is validated and recorded only. */
 static ABI int32_t attr_protocol(GuestAttr **attr, int protocol) {
     if (!attr || !*attr || protocol < 0 || protocol > 2) return orbis_error(EINVAL);
-    return 0;
+    (*attr)->protocol = protocol; return 0;
 }
+static ABI int32_t attr_ceiling(GuestAttr **attr, int ceiling) {
+    if (!attr || !*attr) return orbis_error(EINVAL);
+    (*attr)->ceiling = ceiling; return 0;
+}
+/* "Process shared" means nothing with one process. */
+static ABI int32_t attr_shared(GuestAttr **attr, int shared) { return !attr || !*attr || shared ? orbis_error(EINVAL) : 0; }
+static int32_t attr_read(GuestAttr **attr, int *out, int value) {
+    if (!attr || !*attr || !out) return orbis_error(EINVAL);
+    *out = value; return 0;
+}
+static ABI int32_t attr_get_type(GuestAttr **attr, int *out) { return attr_read(attr, out, attr && *attr ? (*attr)->type : 0); }
+static ABI int32_t attr_get_protocol(GuestAttr **attr, int *out) { return attr_read(attr, out, attr && *attr ? (*attr)->protocol : 0); }
+static ABI int32_t attr_get_ceiling(GuestAttr **attr, int *out) { return attr_read(attr, out, attr && *attr ? (*attr)->ceiling : 0); }
+static ABI int32_t attr_get_shared(GuestAttr **attr, int *out) { return attr_read(attr, out, 0); }
 static ABI int32_t attr_destroy(GuestAttr **attr) {
     if (!attr || !*attr) return orbis_error(EINVAL);
     free(*attr); *attr = NULL; return 0;
@@ -105,8 +119,8 @@ static ABI int32_t mutex_destroy(GuestMutex **mutex) {
     if (!e) { free(*mutex); *mutex = (GuestMutex *)(uintptr_t)2; }
     return orbis_error(e);
 }
-static int deadline_after(struct timespec *end, uint64_t usec) {
-    if (clock_gettime(CLOCK_REALTIME, end)) return errno;
+static int deadline_after(clockid_t clock, struct timespec *end, uint64_t usec) {
+    if (clock_gettime(clock, end)) return errno;
     uint64_t ns = (uint64_t)end->tv_nsec + (usec % 1000000) * 1000;
     end->tv_sec += (time_t)(usec / 1000000 + ns / 1000000000);
     end->tv_nsec = (long)(ns % 1000000000);
@@ -117,21 +131,35 @@ static ABI int32_t mutex_timedlock(GuestMutex **mutex, uint32_t usec) {
     int32_t e = ensure_mutex(mutex);
     if (e) return e;
     struct timespec end;
-    if (deadline_after(&end, usec)) return orbis_error(EINVAL);
+    if (deadline_after(CLOCK_REALTIME, &end, usec)) return orbis_error(EINVAL);
     e = timed_error(pthread_mutex_timedlock(&(*mutex)->native, &end));
     if (!e) ++locks;
     return e;
 }
-/* Condition variables: opaque handles over host pthread_cond (CLOCK_REALTIME,
- * like FreeBSD's default), sharing the host mutex behind GuestMutex. */
-typedef struct { pthread_cond_t native; } GuestCond;
+/* Condition variables: opaque handles over host pthread_cond, sharing the host mutex behind
+ * GuestMutex. Their clock is CLOCK_REALTIME, FreeBSD's default, unless an attribute says
+ * CLOCK_MONOTONIC (winpthreads has only the first). */
+typedef struct { int32_t clock, shared; } GuestCondAttr;
+typedef struct { pthread_cond_t native; clockid_t clock; } GuestCond;
 static size_t conds, waits, wakeups;
-static ABI int32_t cond_init(GuestCond **out, void **attr, const char *name) {
-    (void)attr; (void)name;
+static int monotonic_clock(int32_t id) { return id == 4 || id == 5 || id == 7 || id == 8 || id == 11 || id == 12; }
+static ABI int32_t cond_init(GuestCond **out, GuestCondAttr **attr, const char *name) {
+    (void)name;
     if (!out) return orbis_error(EINVAL);
     GuestCond *c = malloc(sizeof(*c));
     if (!c) return orbis_error(ENOMEM);
-    int e = pthread_cond_init(&c->native, NULL);
+    c->clock = CLOCK_REALTIME;
+    pthread_condattr_t native_attr;
+    int e = pthread_condattr_init(&native_attr);
+    if (e) { free(c); return orbis_error(e); }
+#ifndef _WIN32
+    if (attr && *attr && monotonic_clock((*attr)->clock)) {
+        c->clock = CLOCK_MONOTONIC;
+        e = pthread_condattr_setclock(&native_attr, c->clock);
+    }
+#endif
+    if (!e) e = pthread_cond_init(&c->native, &native_attr);
+    pthread_condattr_destroy(&native_attr);
     if (e) { free(c); return orbis_error(e); }
     *out = c; ++conds; return 0;
 }
@@ -171,7 +199,9 @@ static int32_t cond_wait_until(GuestCond **cond, GuestMutex **mutex, const struc
 }
 static ABI int32_t cond_timedwait(GuestCond **cond, GuestMutex **mutex, uint32_t usec) {
     struct timespec end;
-    if (deadline_after(&end, usec)) return orbis_error(EINVAL);
+    int32_t e = ensure_cond(cond);
+    if (e) return e;
+    if (deadline_after((*cond)->clock, &end, usec)) return orbis_error(EINVAL);
     return cond_wait_until(cond, mutex, &end);
 }
 static ABI int32_t cond_signal(GuestCond **cond) {
@@ -184,12 +214,26 @@ static ABI int32_t cond_broadcast(GuestCond **cond) {
     if (e) return e;
     ++wakeups; return orbis_error(pthread_cond_broadcast(&(*cond)->native));
 }
+/* Wakes one named thread: all wake, and the others wait again (waits may wake spuriously). */
+static ABI int32_t cond_signal_to(GuestCond **cond, void *thread) { return thread ? cond_broadcast(cond) : cond_signal(cond); }
 /* PS4 struct timespec is {int64 sec, int64 nsec}, identical to Linux x86-64. */
 typedef struct { int64_t sec, nsec; } GuestTimespec;
 static ABI int32_t cond_abs_timedwait(GuestCond **cond, GuestMutex **mutex, const GuestTimespec *abs) {
     if (!abs || abs->nsec < 0 || abs->nsec >= 1000000000) return orbis_error(EINVAL);
     struct timespec end = {.tv_sec = (time_t)abs->sec, .tv_nsec = (long)abs->nsec};
     return cond_wait_until(cond, mutex, &end);
+}
+static ABI int32_t mutex_abs_timedlock(GuestMutex **mutex, const GuestTimespec *abs) {
+    int32_t e = ensure_mutex(mutex);
+    if (e) return e;
+    e = pthread_mutex_trylock(&(*mutex)->native);
+    if (e == EBUSY) { /* an available mutex ignores the deadline, even a bad one */
+        if (!abs || abs->nsec < 0 || abs->nsec >= 1000000000) return orbis_error(EINVAL);
+        struct timespec end = {.tv_sec = (time_t)abs->sec, .tv_nsec = (long)abs->nsec};
+        e = pthread_mutex_timedlock(&(*mutex)->native, &end);
+    }
+    if (!e) ++locks;
+    return timed_error(e);
 }
 /* POSIX pthread APIs return positive guest errno values, unlike scePthread. */
 static int32_t posix_result(int32_t result) { return result ? (int32_t)((uint32_t)result & 0xffff) : 0; }
@@ -201,21 +245,71 @@ static ABI int32_t posix_mutex_destroy(GuestMutex **m) { return posix_result(mut
 static ABI int32_t posix_mutex_lock(GuestMutex **m) { return posix_result(mutex_lock(m)); }
 static ABI int32_t posix_mutex_trylock(GuestMutex **m) { return posix_result(mutex_trylock(m)); }
 static ABI int32_t posix_mutex_unlock(GuestMutex **m) { return posix_result(mutex_unlock(m)); }
-static ABI int32_t posix_cond_init(GuestCond **c, void **a) { return posix_result(cond_init(c, a, NULL)); }
+static ABI int32_t posix_cond_init(GuestCond **c, GuestCondAttr **a) { return posix_result(cond_init(c, a, NULL)); }
 static ABI int32_t posix_cond_destroy(GuestCond **c) { return posix_result(cond_destroy(c)); }
 static ABI int32_t posix_cond_wait(GuestCond **c, GuestMutex **m) { return posix_result(cond_wait(c, m)); }
 static ABI int32_t posix_cond_timedwait(GuestCond **c, GuestMutex **m, const GuestTimespec *t) { return posix_result(cond_abs_timedwait(c, m, t)); }
 static ABI int32_t posix_cond_signal(GuestCond **c) { return posix_result(cond_signal(c)); }
 static ABI int32_t posix_cond_broadcast(GuestCond **c) { return posix_result(cond_broadcast(c)); }
-static ABI int32_t condattr_init(void **attr) {
+static ABI int32_t condattr_init(GuestCondAttr **attr) {
     if (!attr) return (int32_t)0x80020016; /* EINVAL */
-    *attr=calloc(1,16);
+    *attr=calloc(1,sizeof(**attr));
     return *attr ? 0 : (int32_t)0x8002000C; /* ENOMEM */
 }
-static ABI int32_t condattr_destroy(void **attr) {
+static ABI int32_t condattr_destroy(GuestCondAttr **attr) {
     if (!attr || !*attr) return (int32_t)0x80020016;
     free(*attr); *attr=NULL; return 0;
 }
+static ABI int32_t condattr_set_clock(GuestCondAttr **attr, int32_t clock) {
+    if (!attr || !*attr || (clock && !monotonic_clock(clock) && clock!=9 && clock!=10 && clock!=13)) return orbis_error(EINVAL);
+    (*attr)->clock=clock; return 0;
+}
+static ABI int32_t condattr_get_clock(GuestCondAttr **attr, int32_t *clock) {
+    if (!attr || !*attr || !clock) return orbis_error(EINVAL);
+    *clock=(*attr)->clock; return 0;
+}
+static ABI int32_t condattr_set_shared(GuestCondAttr **attr, int32_t shared) { return !attr || !*attr || shared ? orbis_error(EINVAL) : 0; }
+static ABI int32_t condattr_get_shared(GuestCondAttr **attr, int32_t *shared) {
+    if (!attr || !*attr || !shared) return orbis_error(EINVAL);
+    *shared=0; return 0;
+}
+static ABI int32_t posix_mutex_timedlock(GuestMutex **m, const GuestTimespec *t) { return posix_result(mutex_abs_timedlock(m,t)); }
+static ABI int32_t posix_mutex_reltimedlock(GuestMutex **m, uint32_t usec) { return posix_result(mutex_timedlock(m,usec)); }
+static ABI int32_t set_name(void **object, const char *name) { (void)object; (void)name; return 0; }
+static ABI int32_t posix_attr_ceiling(GuestAttr **a,int v) { return posix_result(attr_ceiling(a,v)); }
+static ABI int32_t posix_attr_protocol(GuestAttr **a,int v) { return posix_result(attr_protocol(a,v)); }
+static ABI int32_t posix_attr_shared(GuestAttr **a,int v) { return posix_result(attr_shared(a,v)); }
+static ABI int32_t posix_attr_get_type(GuestAttr **a,int *v) { return posix_result(attr_get_type(a,v)); }
+static ABI int32_t posix_attr_get_protocol(GuestAttr **a,int *v) { return posix_result(attr_get_protocol(a,v)); }
+static ABI int32_t posix_attr_get_ceiling(GuestAttr **a,int *v) { return posix_result(attr_get_ceiling(a,v)); }
+static ABI int32_t posix_attr_get_shared(GuestAttr **a,int *v) { return posix_result(attr_get_shared(a,v)); }
+static ABI int32_t posix_cond_reltimedwait(GuestCond **c,GuestMutex **m,uint32_t usec) { return posix_result(cond_timedwait(c,m,usec)); }
+static ABI int32_t posix_cond_signal_to(GuestCond **c,void *thread) { return posix_result(cond_signal_to(c,thread)); }
+static ABI int32_t posix_condattr_init(GuestCondAttr **a) { return posix_result(condattr_init(a)); }
+static ABI int32_t posix_condattr_destroy(GuestCondAttr **a) { return posix_result(condattr_destroy(a)); }
+static ABI int32_t posix_condattr_set_clock(GuestCondAttr **a,int32_t v) { return posix_result(condattr_set_clock(a,v)); }
+static ABI int32_t posix_condattr_get_clock(GuestCondAttr **a,int32_t *v) { return posix_result(condattr_get_clock(a,v)); }
+static ABI int32_t posix_condattr_set_shared(GuestCondAttr **a,int32_t v) { return posix_result(condattr_set_shared(a,v)); }
+static ABI int32_t posix_condattr_get_shared(GuestCondAttr **a,int32_t *v) { return posix_result(condattr_get_shared(a,v)); }
+static const RuntimeExport exports[]={
+    {"scePthreadMutexInitForInternalLibc",mutex_init}, {"scePthreadMutexattrInitForInternalLibc",attr_init},
+    {"scePthreadMutexattrGettype",attr_get_type}, {"scePthreadMutexattrGetprotocol",attr_get_protocol},
+    {"scePthreadMutexattrGetprioceiling",attr_get_ceiling}, {"scePthreadMutexattrSetprioceiling",attr_ceiling},
+    {"scePthreadMutexattrGetpshared",attr_get_shared}, {"scePthreadMutexattrSetpshared",attr_shared},
+    {"scePthreadCondSignalto",cond_signal_to},
+    {"scePthreadCondattrSetclock",condattr_set_clock}, {"scePthreadCondattrGetclock",condattr_get_clock},
+    {"scePthreadCondattrSetpshared",condattr_set_shared}, {"scePthreadCondattrGetpshared",condattr_get_shared},
+    {"pthread_mutex_timedlock",posix_mutex_timedlock}, {"pthread_mutex_reltimedlock_np",posix_mutex_reltimedlock},
+    {"pthread_mutex_setname_np",set_name}, {"pthread_cond_setname_np",set_name},
+    {"pthread_mutexattr_gettype",posix_attr_get_type},
+    {"pthread_mutexattr_getprotocol",posix_attr_get_protocol}, {"pthread_mutexattr_setprotocol",posix_attr_protocol},
+    {"pthread_mutexattr_getprioceiling",posix_attr_get_ceiling}, {"pthread_mutexattr_setprioceiling",posix_attr_ceiling},
+    {"pthread_mutexattr_getpshared",posix_attr_get_shared}, {"pthread_mutexattr_setpshared",posix_attr_shared},
+    {"pthread_cond_reltimedwait_np",posix_cond_reltimedwait}, {"pthread_cond_signalto_np",posix_cond_signal_to},
+    {"pthread_condattr_init",posix_condattr_init}, {"pthread_condattr_destroy",posix_condattr_destroy},
+    {"pthread_condattr_setclock",posix_condattr_set_clock}, {"pthread_condattr_getclock",posix_condattr_get_clock},
+    {"pthread_condattr_setpshared",posix_condattr_set_shared}, {"pthread_condattr_getpshared",posix_condattr_get_shared},
+};
 uintptr_t runtime_mutex_resolve(const char *name) {
     if (!strcmp(name,"m5-2bsNfv7s#libkernel")) return (uintptr_t)condattr_init;
     if (!strcmp(name,"waPcxYiR3WA#libkernel")) return (uintptr_t)condattr_destroy;
@@ -249,7 +343,7 @@ uintptr_t runtime_mutex_resolve(const char *name) {
     if (!strcmp(name, "upoVrzMHFeE#libkernel")) return (uintptr_t)mutex_trylock;
     if (!strcmp(name, "tn3VlD0hG60#libkernel")) return (uintptr_t)mutex_unlock;
     if (!strcmp(name, "2Of0f+3mhhE#libkernel")) return (uintptr_t)mutex_destroy;
-    return 0;
+    return RUNTIME_LOOKUP(exports,name);
 }
 void runtime_mutex_report(void) {
     printf("Runtime: mutexes created=%zu, locks=%zu, unlocks=%zu\n", created, locks, unlocks);

@@ -113,6 +113,8 @@ static int remove_entry(const char *path, const struct stat *st, int flag, struc
 static void remove_tree(const char *path) { nftw(path,remove_entry,16,FTW_DEPTH|FTW_PHYS); }
 #endif
 
+void runtime_remove_tree(const char *path) { remove_tree(path); }
+
 /* A save's param (title, subtitle, date) for the save dialog; 0 when it exists. */
 int runtime_savedata_param(int32_t user, const char *dir, void *param) {
     if (!valid_name(dir,32)) return -1;
@@ -340,6 +342,105 @@ static int32_t memory_io(void *buffer, uint64_t size, int64_t offset, int write)
 static ABI int32_t memory_get(int32_t user, void *buffer, uint64_t size, int64_t offset) { (void)user; return memory_io(buffer,size,offset,0); }
 static ABI int32_t memory_set(int32_t user, void *buffer, uint64_t size, int64_t offset) { (void)user; return memory_io(buffer,size,offset,1); }
 
+/* The newer calls (SDK 4.5 and later) name their arguments in structures. */
+typedef struct { void *buffer; uint64_t size; int64_t offset; uint8_t reserved[40]; } MemoryData;
+typedef struct { int32_t user; int32_t pad; MemoryData *data; Param *param; Icon *icon; uint32_t slot; uint8_t reserved[28]; } MemoryGet2;
+typedef struct { int32_t user; int32_t pad; const MemoryData *data; const Param *param; const Icon *icon;
+                 uint32_t count, slot; uint8_t reserved[32]; } MemorySet2;
+typedef struct { uint32_t option; int32_t user; uint64_t size, icon_size; const Param *param; const Icon *icon;
+                 uint32_t slot; uint8_t reserved[20]; } MemorySetup2;
+typedef struct { uint64_t existed; uint8_t reserved[16]; } MemorySetupResult;
+_Static_assert(sizeof(MemoryData)==64 && sizeof(MemoryGet2)==64 && sizeof(MemorySet2)==72 && sizeof(MemorySetup2)==64,
+               "save data memory layouts");
+static int memory_meta(char *out, size_t size) { /* the folder of memory.dat */
+    const char *slash=strrchr(memory_path,'/');
+    if (!slash) return -1;
+    snprintf(out,size,"%.*s",(int)(slash-memory_path),memory_path);
+    return 0;
+}
+static ABI int32_t memory_setup2(const MemorySetup2 *setup, MemorySetupResult *result) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!setup) return ERR_PARAMETER;
+    if (setup->slot) { fprintf(stderr,"Runtime: save data memory slot %u is not supported\n",setup->slot); return ERR_PARAMETER; }
+    char base[600], path[720];
+    root(setup->user,NULL,base,sizeof(base));
+    snprintf(path,sizeof(path),"%s.memory/memory.dat",base);
+    struct stat st;
+    const uint64_t existed=stat(path,&st) ? 0 : (uint64_t)st.st_size;
+    const int32_t r=memory_setup(setup->user,setup->size,existed ? NULL : setup->param);
+    if (!r && result) { memset(result,0,sizeof(*result)); result->existed=existed; }
+    return r;
+}
+static ABI int32_t memory_get2(MemoryGet2 *get) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!get || get->slot) return ERR_PARAMETER;
+    if (!memory_size) return ERR_MEMORY_NOT_READY;
+    char meta[720];
+    if (get->param && !memory_meta(meta,sizeof(meta))) read_param(meta,get->param);
+    if (get->icon) get->icon->data_size=0;
+    return get->data ? memory_io(get->data->buffer,get->data->size,get->data->offset,0) : 0;
+}
+static ABI int32_t memory_set2(const MemorySet2 *set) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!set || set->slot) return ERR_PARAMETER;
+    if (!memory_size) return ERR_MEMORY_NOT_READY;
+    char meta[720];
+    if (set->param && !memory_meta(meta,sizeof(meta))) write_param(meta,set->param);
+    int32_t r=0;
+    const uint32_t count=set->count>1 ? set->count : 1;
+    for (uint32_t i=0; set->data && i<count && !r; ++i)
+        r=memory_io(set->data[i].buffer,set->data[i].size,set->data[i].offset,1);
+    return r;
+}
+/* Written through at every set. */
+static ABI int32_t memory_sync(const void *sync) { return !initialized ? ERR_NOT_INITIALIZED : !sync ? ERR_PARAMETER : !memory_size ? ERR_MEMORY_NOT_READY : 0; }
+static ABI int32_t save_get_param(const MountPoint *point, uint32_t type, void *buffer, uint64_t size, uint64_t *got) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!buffer || type>5) return ERR_PARAMETER;
+    Param p;
+    pthread_mutex_lock(&lock);
+    const int slot=slot_of(point);
+    if (slot>=0) read_param(slots[slot].meta,&p);
+    pthread_mutex_unlock(&lock);
+    if (slot<0) return ERR_NOT_MOUNTED;
+    const void *value=type==1 ? (void *)p.title : type==2 ? (void *)p.subtitle : type==3 ? (void *)p.detail :
+                      type==4 ? (void *)&p.user_param : type==5 ? (void *)&p.mtime : (void *)&p;
+    const uint64_t length=type==1 ? strnlen(p.title,sizeof(p.title)-1)+1 : type==2 ? strnlen(p.subtitle,sizeof(p.subtitle)-1)+1 :
+                          type==3 ? strnlen(p.detail,sizeof(p.detail)-1)+1 : type==4 ? 4 : type==5 ? 8 : sizeof(p);
+    if (size<length) return ERR_PARAMETER;
+    memcpy(buffer,value,length);
+    if (type>=1 && type<=3) ((char *)buffer)[length-1]=0;
+    if (got) *got=length;
+    return 0;
+}
+static ABI int32_t save_mount_info(const MountPoint *point, SearchInfo *info) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!info) return ERR_PARAMETER;
+    pthread_mutex_lock(&lock);
+    const int slot=slot_of(point);
+    pthread_mutex_unlock(&lock);
+    if (slot<0) return ERR_NOT_MOUNTED;
+    memset(info,0,sizeof(*info)); info->blocks=32768; info->free_blocks=16384; /* as in a search */
+    return 0;
+}
+static ABI int32_t save_load_icon(const MountPoint *point, Icon *icon) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    if (!icon || !icon->buffer) return ERR_PARAMETER;
+    char path[720]="";
+    pthread_mutex_lock(&lock);
+    const int slot=slot_of(point);
+    if (slot>=0) snprintf(path,sizeof(path),"%s/icon0.png",slots[slot].meta);
+    pthread_mutex_unlock(&lock);
+    if (slot<0) return ERR_NOT_MOUNTED;
+    FILE *f=fopen(path,"rb");
+    if (!f) return ERR_NOT_FOUND;
+    icon->data_size=fread((void *)icon->buffer,1,icon->buffer_size,f);
+    fclose(f);
+    return 0;
+}
+/* Backups and their events do not exist here. */
+static ABI int32_t save_no_event(const void *param, void *event) { return !initialized ? ERR_NOT_INITIALIZED : param || !event ? ERR_PARAMETER : ERR_NOT_FOUND; }
+static ABI int32_t save_progress_done(float *progress) { if (!initialized) return ERR_NOT_INITIALIZED; if (!progress) return ERR_PARAMETER; *progress=1.0f; return 0; }
 static const RuntimeExport exports[]={
     {"sceSaveDataInitialize",save_initialize}, {"sceSaveDataInitialize2",save_initialize},
     {"sceSaveDataInitialize3",save_initialize}, {"sceSaveDataTerminate",save_terminate},
@@ -348,6 +449,11 @@ static const RuntimeExport exports[]={
     {"sceSaveDataDirNameSearch",save_search},
     {"sceSaveDataSetupSaveDataMemory",memory_setup}, {"sceSaveDataGetSaveDataMemory",memory_get},
     {"sceSaveDataSetSaveDataMemory",memory_set},
+    {"sceSaveDataSetupSaveDataMemory2",memory_setup2}, {"sceSaveDataGetSaveDataMemory2",memory_get2},
+    {"sceSaveDataSetSaveDataMemory2",memory_set2}, {"sceSaveDataSyncSaveDataMemory",memory_sync},
+    {"sceSaveDataGetParam",save_get_param}, {"sceSaveDataGetMountInfo",save_mount_info},
+    {"sceSaveDataLoadIcon",save_load_icon}, {"sceSaveDataGetEventResult",save_no_event},
+    {"sceSaveDataGetProgress",save_progress_done},
 };
 uintptr_t runtime_savedata_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
 void runtime_savedata_report(void) { printf("Runtime: save data mounts=%zu, memory writes=%zu\n",mounts_done,memory_writes); }

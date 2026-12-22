@@ -23,20 +23,32 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
-/* sceKernelGetDirectMemorySize on retail PS4: 5056 MiB. GOW3_DMEM_MB raises it (the resolution
- * patches above 1080p need about 4 GiB more; run.sh sets it). */
+#define MIB (UINT64_C(1024) * 1024)
+/* A retail PS4 gives a game 5248 MiB. Its process parameters say how much of that is flexible
+ * memory (448 MiB when they do not, plus 64 MiB for the program itself); the rest is direct
+ * memory. God of War III asks for 128 MiB, which leaves the 5056 MiB used until configured. */
+static uint64_t direct_bytes = 5056 * MIB, flexible_limit = 448 * MIB;
+static uint64_t pool_size;
+void runtime_memory_configure(uint64_t flexible, uint64_t total) {
+    if (pool_size) { fputs("Runtime: memory is in use, its split stays as it is\n",stderr); return; }
+    if (flexible > 448 * MIB || total < flexible + 64 * MIB) { fputs("Runtime: invalid memory split ignored\n",stderr); return; }
+    direct_bytes = total - 64 * MIB - flexible;
+    flexible_limit = flexible;
+    printf("Runtime: this game gets %llu MiB of direct and %llu MiB of flexible memory\n",
+           (unsigned long long)(direct_bytes / MIB), (unsigned long long)(flexible / MIB));
+}
+/* sceKernelGetDirectMemorySize. GOW3_DMEM_MB raises it (the resolution patches above 1080p need
+ * about 4 GiB more; run.sh sets it). */
 static uint64_t pool_size_bytes(void) {
-    static uint64_t size;
-    if (!size) {
+    if (!pool_size) {
         const char *env = getenv("GOW3_DMEM_MB");
-        uint64_t mb = env ? strtoull(env, NULL, 10) : 0;
-        if (mb < 5056 || mb > 16384) mb = 5056;
-        size = mb * 1024 * 1024;
+        uint64_t bytes = env ? strtoull(env, NULL, 10) * MIB : 0;
+        pool_size = bytes < direct_bytes || bytes > 16384 * MIB ? direct_bytes : bytes;
     }
-    return size;
+    return pool_size;
 }
 #define POOL_SIZE pool_size_bytes()
-#define FLEXIBLE_SIZE (UINT64_C(448) * 1024 * 1024)
+#define FLEXIBLE_SIZE (UINT64_C(448) * 1024 * 1024) /* what may be mapped; a game is told flexible_limit */
 #define PAGE UINT64_C(16384)
 #define USER_MIN UINT64_C(0x1000000000)
 #define USER_MAX UINT64_C(0xfc00000000)
@@ -44,6 +56,8 @@ static uint64_t pool_size_bytes(void) {
 #define INVALID ((int32_t)UINT32_C(0x80020016))
 #define NO_MEMORY ((int32_t)UINT32_C(0x8002000c))
 #define ACCESS ((int32_t)UINT32_C(0x8002000d))
+#define BAD_ADDRESS ((int32_t)UINT32_C(0x8002000e))
+#define NAME_TOO_LONG ((int32_t)UINT32_C(0x8002003f))
 #define NO_SPACE ((int32_t)UINT32_C(0x80020023))
 #define MAP_FIXED_FLAG 0x10
 #define MAP_NO_OVERWRITE 0x80
@@ -530,18 +544,42 @@ static ABI int32_t map_flexible(void **inout, uint64_t size, int prot, int flags
                  size, (unsigned)result, flexible_bytes);
     return result;
 }
+static ABI int32_t kernel_mprotect(const void *address, uint64_t size, int prot);
 static ABI int32_t map_flexible_named(void **inout, uint64_t size, int prot, int flags, const char *name) {
     (void)name; return map_flexible(inout,size,prot,flags);
 }
 static ABI int32_t release_flexible(void *address, uint64_t size) { return direct_unmap(address,size); }
-/* POSIX mmap as libc uses it: anonymous memory from the flexible pool. File mappings fail with
- * ENODEV (no guest file descriptor can be mapped). */
+/* POSIX mmap: anonymous memory from the flexible pool, as libc uses it, or a private copy of a
+ * file's contents (a shared writable file mapping fails with ENODEV). Returns a guest errno. */
+static int32_t map_posix(void **inout, uint64_t size, int prot, int flags, int fd, int64_t offset) {
+    const int anonymous=flags & 0x1000;
+    if (!size || offset<0 || offset%PAGE) return 22;
+    if (anonymous ? fd!=-1 || offset : fd<0 || ((prot & 2) && (flags & 1))) return 19;
+    const uint64_t bytes=align_up(size,PAGE);
+    if (map_flexible(inout,bytes,anonymous ? prot : 3,flags & (MAP_FIXED_FLAG|MAP_NO_OVERWRITE))) return 12;
+    if (anonymous) return 0;
+    for (uint64_t done=0; done<size;) {
+        int64_t n=runtime_file_pread(fd,(unsigned char *)*inout+done,size-done,offset+(int64_t)done);
+        if (n<0) { direct_unmap(*inout,bytes); return runtime_guest_errno((int)-n); }
+        if (!n) break;
+        done+=(uint64_t)n;
+    }
+    if (prot!=3) kernel_mprotect(*inout,bytes,prot);
+    return 0;
+}
 static ABI void *posix_mmap(void *address, uint64_t size, int prot, int flags, int fd, int64_t offset) {
-    if (!(flags & 0x1000) || fd!=-1 || offset) { *runtime_errno()=19; return (void *)-1; }
     void *out=address;
-    int32_t r=map_flexible(&out,(size+PAGE-1)&~(PAGE-1),prot,flags & 0x10);
-    if (r) { *runtime_errno()=12; return (void *)-1; }
+    int32_t e=map_posix(&out,size,prot,flags,fd,offset);
+    if (e) { *runtime_errno()=e; return (void *)-1; }
     return out;
+}
+static ABI int32_t kernel_mmap(void *address, uint64_t size, int prot, int flags, int fd, int64_t offset, void **result) {
+    if (!result) return BAD_ADDRESS;
+    void *out=address;
+    int32_t e=map_posix(&out,size,prot,flags,fd,offset);
+    if (e) return (int32_t)(UINT32_C(0x80020000)|(uint32_t)e);
+    *result=out;
+    return 0;
 }
 static ABI int32_t posix_msync(void *address, uint64_t size, int flags) { (void)address; (void)size; (void)flags; return 0; }
 static ABI int32_t reserve_range(void **inout, uint64_t size, int flags, uint64_t alignment) {
@@ -574,6 +612,86 @@ static ABI int32_t kernel_mprotect(const void *address, uint64_t size, int prot)
     write_unlock();
     flush_hooks();
     return result;
+}
+static ABI int32_t posix_mprotect(const void *address, uint64_t size, int prot) {
+    int32_t e=kernel_mprotect(address,size,prot);
+    if (!e) return 0;
+    *runtime_errno()=e&0xffff; return -1;
+}
+static ABI int32_t kernel_mtypeprotect(const void *address, uint64_t size, int type, int prot) {
+    if (type<0 || type>10) return INVALID;
+    write_lock();
+    int32_t result=protect_locked((uintptr_t)address,size,prot,type);
+    write_unlock();
+    flush_hooks();
+    return result;
+}
+static ABI int32_t direct_allocate_main(uint64_t size, uint64_t alignment, int type, int64_t *out) {
+    return direct_allocate(0,(int64_t)POOL_SIZE,size,alignment,type,out);
+}
+/* type -1 keeps the memory type the physical range was allocated with. */
+static ABI int32_t direct_map2(void **out, uint64_t size, int type, int prot, int flags, int64_t physical, uint64_t alignment) {
+    if (type<-1 || type>10) return INVALID;
+    write_lock();
+    int32_t result=map_direct_locked(out,size,prot,flags,physical,alignment);
+    if (!result && type>=0) vmas[vma_index((uintptr_t)*out)].type=type;
+    write_unlock();
+    flush_hooks();
+    if (!result) printf("Runtime: mapped direct memory %p, size=%" PRIu64 ", prot=0x%x\n", *out, size, prot);
+    return result;
+}
+/* The largest free part of [low,high) that starts at the alignment. */
+static ABI int32_t direct_available(int64_t low, int64_t high, uint64_t alignment, uint64_t *out, uint64_t *size) {
+    if (alignment & (alignment-1)) return INVALID;
+    if (alignment<PAGE) alignment=PAGE;
+    if (low<0) low=0;
+    const uint64_t end=high<0 ? 0 : (uint64_t)high<POOL_SIZE ? (uint64_t)high : POOL_SIZE;
+    uint64_t best=0, best_size=0;
+    read_lock();
+    for (uint64_t at=align_up((uint64_t)low,alignment); at<end;) {
+        uint64_t stop=end, next=end; /* the first block that ends after this address */
+        for (int i=0;i<LIMIT;++i)
+            if (blocks[i].used && blocks[i].start+blocks[i].size>at && blocks[i].start<stop) {
+                stop=blocks[i].start; next=blocks[i].start+blocks[i].size;
+            }
+        if (stop>at && stop-at>best_size) { best=at; best_size=stop-at; }
+        at=align_up(next,alignment);
+    }
+    read_unlock();
+    if (!best_size) return NO_MEMORY;
+    if (out) *out=best;
+    if (size) *size=best_size;
+    return 0;
+}
+typedef struct { uint64_t start, end; int32_t type, reserved; } DirectQueryInfo;
+static ABI int32_t direct_query(uint64_t physical, int flags, DirectQueryInfo *info, uint64_t info_size) {
+    if (!info) return BAD_ADDRESS;
+    if (info_size && info_size<sizeof(*info)) return INVALID;
+    const Block *found=NULL;
+    read_lock();
+    for (int i=0;i<LIMIT;++i) {
+        const Block *b=&blocks[i];
+        if (!b->used || b->start+b->size<=physical || (b->start>physical && !(flags & 1))) continue;
+        if (!found || b->start<found->start) found=b; /* bit 0: the next one when this address is free */
+    }
+    if (found) *info=(DirectQueryInfo){found->start,found->start+found->size,found->type,0};
+    read_unlock();
+    return found ? 0 : ACCESS;
+}
+static ABI int32_t flexible_configured(uint64_t *size) {
+    if (!size) return INVALID;
+    *size=flexible_limit; return 0;
+}
+static ABI int32_t flexible_available(uint64_t *size) {
+    if (!size) return INVALID;
+    read_lock();
+    *size=flexible_bytes<flexible_limit ? flexible_limit-flexible_bytes : 0;
+    read_unlock();
+    return 0;
+}
+static ABI int32_t set_range_name(const void *address, uint64_t size, const char *name) {
+    (void)address; (void)size;
+    return !name ? BAD_ADDRESS : strlen(name)>=32 ? NAME_TOO_LONG : 0; /* names are for debuggers */
 }
 static ABI int32_t query_protection(void *address, void **start, void **end, uint32_t *prot) {
     read_lock();
@@ -644,11 +762,18 @@ static ABI int32_t batch_map(BatchEntry *entries, int count, int *processed) {
     return batch_map2(entries,count,processed,MAP_FIXED_FLAG);
 }
 static const RuntimeExport exports[]={
-    {"mmap",posix_mmap}, {"msync",posix_msync},
+    {"mmap",posix_mmap}, {"msync",posix_msync}, {"mprotect",posix_mprotect}, {"sceKernelMmap",kernel_mmap},
+    {"sceKernelMtypeprotect",kernel_mtypeprotect}, {"sceKernelAllocateMainDirectMemory",direct_allocate_main},
+    {"sceKernelCheckedReleaseDirectMemory",direct_release}, {"sceKernelMapDirectMemory2",direct_map2},
+    {"sceKernelAvailableDirectMemorySize",direct_available}, {"sceKernelDirectMemoryQuery",direct_query},
+    {"sceKernelConfiguredFlexibleMemorySize",flexible_configured},
+    {"sceKernelAvailableFlexibleMemorySize",flexible_available},
+    {"sceKernelSetVirtualRangeName",set_range_name},
     {"sceKernelGetDirectMemorySize",direct_size}, {"sceKernelAllocateDirectMemory",direct_allocate},
     {"sceKernelMapDirectMemory",direct_map}, {"sceKernelMapNamedDirectMemory",direct_map_named},
     {"sceKernelReleaseDirectMemory",direct_release}, {"sceKernelMunmap",direct_unmap}, {"munmap",direct_unmap},
     {"sceKernelMapFlexibleMemory",map_flexible}, {"sceKernelMapNamedFlexibleMemory",map_flexible_named},
+    {"sceKernelMapNamedSystemFlexibleMemory",map_flexible_named},
     {"sceKernelReleaseFlexibleMemory",release_flexible}, {"sceKernelReserveVirtualRange",reserve_range},
     {"sceKernelMprotect",kernel_mprotect}, {"sceKernelQueryMemoryProtection",query_protection},
     {"sceKernelVirtualQuery",virtual_query}, {"sceKernelGetDirectMemoryType",direct_memory_type},

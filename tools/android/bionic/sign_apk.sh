@@ -6,7 +6,7 @@ sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 : "${sdk:?Set ANDROID_HOME or ANDROID_SDK_ROOT}"
 bt="$sdk/build-tools/${GOW3_BUILD_TOOLS:-35.0.0}"
 unsigned="$root/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk"
-apk="$root/out/release/WWE-2K19-Android-v0.1.0-arm64.apk"
+apk="$root/out/release/WWE-2K19-Android-v0.2.0-arm64.apk"
 key="$root/.local-deps/android/bionic-development.keystore"
 mkdir -p "$(dirname "$key")" "$(dirname "$apk")"
 # Experimental testing only. A release must use the project's controlled signing key.

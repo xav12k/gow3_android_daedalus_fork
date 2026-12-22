@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
+#include <stdatomic.h>
 #include "runtime.h"
 #include "guest_cpu.h"
 #include "orb_hook.h"
@@ -64,9 +65,13 @@ static uint64_t import_count;
 static unsigned char *image;
 static size_t page_size;
 typedef struct { uint64_t base, size, init, tls_address, tls_memsz, tls_filesz, tls_module; } LinkedModule;
-static LinkedModule modules[16];
+static LinkedModule modules[64];
 static uint64_t module_count;
 static int entered_game;
+/* GOW3_MISSING_IMPORTS=continue, for a game this runtime does not know yet: a PS4 function nobody
+ * implements is reported and returns 0 instead of ending the game, so one run shows them all. */
+static _Atomic unsigned *missing_calls; /* calls per import; NULL: the first one stops the game */
+static _Atomic int64_t last_missing=-1;
 static int gpu_enabled;
 int vulkan_smoke(void);
 
@@ -104,8 +109,17 @@ static void protect(void *p, size_t size, unsigned flags) {
     if (mprotect(p, size, mode)) fail("mprotect failed");
 #endif
 }
-static ABI __attribute__((noreturn)) void unresolved(uint32_t id, uintptr_t argument) {
+static ABI uint64_t unresolved(uint32_t id, uintptr_t argument) {
     if (id >= import_count) fail("bad import trap index");
+    if (missing_calls) {
+        const uintptr_t from=guest_cpu_return_address((uintptr_t)__builtin_return_address(0))-(uintptr_t)image;
+        const unsigned call=atomic_fetch_add_explicit(&missing_calls[id],1,memory_order_relaxed)+1;
+        atomic_store_explicit(&last_missing,(int64_t)id,memory_order_relaxed);
+        if (!(call&(call-1))) /* 1, 2, 4, 8...: one called every frame must not fill the log */
+            printf("MISSING CALL: %s (%s), call %u from offset 0x%" PRIxPTR ", first argument 0x%" PRIxPTR ": returned 0\n",
+                   names[id],runtime_import_name(names[id]),call,from,argument);
+        return 0;
+    }
     printf("STOP: first unsupported PS4 import: %s (index %u)\n", names[id], id);
     printf("API: %s\n", runtime_import_name(names[id]));
     printf("Caller return offset: 0x%" PRIxPTR "; first argument: 0x%" PRIxPTR "\n",
@@ -256,6 +270,12 @@ static void fault(int sig, siginfo_t *info, void *context) {
     else
         snprintf(line, sizeof(line), "Fault (signal %d) at RIP %p, address %p\n", sig, (void *)rip, info->si_addr);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    const int64_t missing = atomic_load_explicit(&last_missing, memory_order_relaxed);
+    if (missing >= 0) {
+        snprintf(line, sizeof(line), "Last missing PS4 function called before this: %s (%s)\n",
+                 names[missing], runtime_import_name(names[missing]));
+        ssize_t written_=write(2, line, strlen(line)); (void)written_;
+    }
     if (gpu_enabled) gow3gpu_dump_guest_writes(context);
     /* Host call chain (frames with unwind info; guest frames end it). */
     void *frames[32];
@@ -351,6 +371,59 @@ static int mapped(Segment *segments, uint64_t count, uint64_t address, uint64_t 
         if (address >= segments[i].address && bytes <= segments[i].size &&
             address - segments[i].address <= segments[i].size - bytes) return 1;
     return 0;
+}
+/* The guest main thread's stack, at least. */
+#define MAIN_STACK (8u*1024*1024)
+#define MIB (UINT64_C(1024)*1024)
+static const unsigned char *in_image(uint64_t address, uint64_t image_size, uint64_t bytes) {
+    const uint64_t offset=address-(uintptr_t)image;
+    return address>=(uintptr_t)image && offset<=image_size && bytes<=image_size-offset ? image+offset : NULL;
+}
+/* What the game's process parameters ask of the system: the memory split and the main thread's
+ * stack (returned). Their pointers are relocated by now. Layout and limits as in shadPS4. */
+static size_t process_parameters(uint64_t procparam, uint64_t image_size) {
+    uint64_t param[9]={0}, memory[7]={0}, flexible=448*MIB, total=5248*MIB;
+    size_t stack=MAIN_STACK;
+    const unsigned char *p=in_image((uintptr_t)image+procparam,image_size,sizeof(param));
+    if (!procparam || !p) return stack;
+    memcpy(param,p,sizeof(param)); /* size, magic and count, SDK, 2 names, priority, stack, libc, memory */
+    if ((uint32_t)param[1]!=UINT32_C(0x4942524f)) return stack; /* "ORBI" */
+    if (param[0]>=56 && (p=in_image(param[6],image_size,4))) {
+        uint32_t wanted;
+        memcpy(&wanted,p,4);
+        if (wanted>stack && wanted<=64*MIB) stack=wanted;
+    }
+    if (param[0]>=72 && (p=in_image(param[8],image_size,8))) {
+        memcpy(memory,p,8);
+        const uint64_t bytes=memory[0]<sizeof(memory) ? memory[0] : sizeof(memory);
+        if ((p=in_image(param[8],image_size,bytes))) memcpy(memory,p,bytes);
+        uint64_t wanted;
+        if ((p=in_image(memory[2],image_size,8))) {
+            memcpy(&wanted,p,8);
+            if (wanted<=448*MIB && !(wanted%16384)) flexible=wanted;
+        }
+        /* Before SDK 5.00 the last 128 MiB went only to games that said they knew about them. */
+        if ((uint32_t)param[2]<UINT32_C(0x05000000) && (!(p=in_image(memory[5],image_size,1)) || *p!=1)) total-=128*MIB;
+    }
+    runtime_memory_configure(flexible,total);
+    return stack;
+}
+/* Lists every import the game would stop at (or get 0 from), before it runs. */
+static uint64_t report_missing(const Reloc *relocs, uint64_t nr, int native_libc, const uint64_t *bindings) {
+    unsigned char *checked=calloc(import_count ? import_count : 1,1);
+    if (!checked) fail("allocation failed");
+    uint64_t missing=0;
+    for (uint64_t i=0;i<nr;++i) {
+        uint64_t index=relocs[i].value;
+        if (!relocs[i].kind || checked[index]) continue;
+        checked[index]=1;
+        if (runtime_resolve(names[index],relocs[i].kind==2) || (native_libc && bindings[index])) continue;
+        printf("MISSING: %s (%s)%s\n",names[index],runtime_import_name(names[index]),relocs[i].kind==2 ? " [data]" : "");
+        ++missing;
+    }
+    free(checked);
+    printf("Imports: %" PRIu64 " missing\n",missing);
+    return missing;
 }
 extern ABI float gow3_orbs_gain(void *player, float requested);
 extern void gow3_orbs_status(int supported);
@@ -671,6 +744,9 @@ int main(int argc, char **argv) {
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0);
         if (sfo_value(sfo,"INSTALL_DIR_SAVEDATA",id,sizeof(id),NULL) || sfo_value(sfo,"TITLE_ID",id,sizeof(id),NULL))
             runtime_savedata_configure(id);
+        uint32_t attributes=0;
+        sfo_value(sfo,"ATTRIBUTE",NULL,0,&attributes);
+        runtime_common_configure(attributes);
     }
     gow3gpu_register_kernel();
 #ifdef _WIN32
@@ -705,9 +781,9 @@ int main(int argc, char **argv) {
     uint64_t size = read64(f), entry = read64(f), ns = read64(f), nr = read64(f);
     import_count = read64(f);
     uint64_t capabilities = memcmp(magic, "G3PROBE1", 8) ? read64(f) : 0;
-    if (capabilities & ~UINT64_C(1)) fail("unknown runtime capabilities");
+    if (capabilities > 1 && capabilities != 3) fail("unknown runtime capabilities");
     runtime_start(strict_imports ? 0 : capabilities);
-    if (!size || size > 512*1024*1024 || entry >= size || !ns || ns > 64 || nr > 1000000 || import_count > 100000)
+    if (!size || size > 512*1024*1024 || entry >= size || !ns || ns > 512 || nr > 8000000 || import_count > 100000)
         fail("boot file limits exceeded");
     int multi=!memcmp(magic,"G3PROBE5",8);
     int linked=!memcmp(magic,"G3PROBE3",8) || !memcmp(magic,"G3PROBE4",8) || multi;
@@ -745,7 +821,7 @@ int main(int argc, char **argv) {
             LinkedModule *x=&modules[m];
             if (x->base>=size || !x->size || x->size>size-x->base || x->init<x->base || x->init-x->base>=x->size ||
                 (x->tls_module && (x->tls_address>=size || x->tls_memsz>size-x->tls_address || x->tls_memsz>1024*1024 ||
-                                   x->tls_filesz>x->tls_memsz || x->tls_module<2 || x->tls_module>7)))
+                                   x->tls_filesz>x->tls_memsz || x->tls_module<2 || x->tls_module>=RUNTIME_TLS_MODULES)))
                 fail("invalid linked module metadata");
         }
         if (nb>import_count) fail("invalid binding count");
@@ -800,7 +876,7 @@ int main(int argc, char **argv) {
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
     if (!cpu_only) {
-        char title[128]="God of War III", serial[16]="UNKNOWN", sfo[4096];
+        char title[128]="PS4 game", serial[16]="UNKNOWN", sfo[4096];
         uint32_t attributes=0;
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0 ? app0 : ".");
         sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
@@ -815,7 +891,9 @@ int main(int argc, char **argv) {
     }
     unsigned char *traps = allocate(round_page((import_count + 1) * 32));
     unsigned char *data_traps = allocate((import_count + 1) * page_size);
-    protect(data_traps, (import_count + 1) * page_size, 0);
+    const char *missing_mode=getenv("GOW3_MISSING_IMPORTS");
+    const int go_on=missing_mode && !strcmp(missing_mode,"continue") && !strict_imports;
+    if (!go_on) protect(data_traps, (import_count + 1) * page_size, 0); /* else a missing variable reads as zeros */
     /* Guest code ranges: the image itself and the import traps. Done through the boundary so the
      * JIT can translate them (no-op on x86-64 hosts). */
     guest_cpu_code((uintptr_t)image, round_page(size));
@@ -850,24 +928,17 @@ int main(int argc, char **argv) {
         }
         memcpy(image + relocs[i].target, &value, 8);
     }
-    if (check_imports) {
-        /* Lists every import the game would stop at, without running it (needs the GPU
-         * library: without --cpu-only its symbols are registered above). */
-        unsigned char *checked=calloc(import_count ? import_count : 1,1);
-        if (!checked) fail("allocation failed");
-        uint64_t missing=0;
-        for (uint64_t i=0;i<nr;++i) {
-            uint64_t index=relocs[i].value;
-            if (!relocs[i].kind || checked[index]) continue;
-            checked[index]=1;
-            if (runtime_resolve(names[index],relocs[i].kind==2) || (native_libc && bindings[index])) continue;
-            printf("MISSING: %s (%s)\n",names[index],runtime_import_name(names[index]));
-            ++missing;
-        }
-        printf("Imports: %" PRIu64 " missing\n",missing);
-        fflush(NULL);
-        _exit(missing ? 1 : 0); /* no destructors: GPU threads are running */
+    if (go_on) {
+        missing_calls=calloc(import_count ? import_count : 1,sizeof(*missing_calls));
+        if (!missing_calls) fail("allocation failed");
     }
+    if (check_imports || missing_calls) {
+        /* Without --cpu-only the GPU library's symbols are registered above. */
+        const uint64_t missing=report_missing(relocs,nr,native_libc,bindings);
+        fflush(NULL);
+        if (check_imports) _exit(missing ? 1 : 0); /* no destructors: GPU threads are running */
+    }
+    const size_t main_stack=process_parameters(procparam,size);
     if (patch_file) apply_patches(patch_file, segments, ns, relocs, nr);
 #if defined(GUEST_CPU_NATIVE)
     /* These hooks write x86-64 machine-code stubs straight into the image (0xe9 jumps), which is
@@ -921,18 +992,18 @@ int main(int argc, char **argv) {
     static struct { uint64_t argc; const char *argv[2]; } params = {1, {"/app0/eboot.bin", NULL}};
 #ifdef _WIN32
     typedef void (ABI *Entry)(void *, void (ABI *)(void));
+    (void)main_stack; /* the process has its own */
     ((Entry)(image + entry))(&params, guest_exit);
 #else
     /* The guest main thread runs on a stack below 1 TiB like PS4 stacks. */
-    enum { MAIN_STACK=8*1024*1024 };
-    unsigned char *stack=runtime_low_map(MAIN_STACK,PROT_READ|PROT_WRITE);
+    unsigned char *stack=runtime_low_map(main_stack,PROT_READ|PROT_WRITE);
     if (!stack) fail("cannot allocate guest main stack");
 #if defined(GUEST_CPU_NATIVE)
-    enter_on_stack(image+entry,&params,(void *)guest_exit,stack+MAIN_STACK-64);
+    enter_on_stack(image+entry,&params,(void *)guest_exit,stack+main_stack-64);
 #else
     /* Tell the guest CPU where this thread's guest stack is, then enter the image through the
      * boundary: it converts to the guest's convention and runs the JIT. */
-    guest_cpu_thread_stack(stack+MAIN_STACK-64,MAIN_STACK-64);
+    guest_cpu_thread_stack(stack+main_stack-64,main_stack-64);
     const uint64_t entry_args[2]={(uint64_t)(uintptr_t)&params,guest_cpu_host_function((void *)guest_exit)};
     guest_cpu_call((uintptr_t)(image+entry),2,entry_args);
 #endif

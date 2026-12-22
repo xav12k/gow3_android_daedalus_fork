@@ -311,18 +311,22 @@ static void rw_concurrency(void) {
 }
 static void rw_timeouts(void) {
     rw_setup();
-    TimedLock read_timed=GET(TimedLock,"iPtZRWICjrM#libkernel"), write_timed=GET(TimedLock,"adh--6nIqTk#libkernel");
+    /* pthread_rwlock_timed* take a point in time, scePthreadRwlockTimed* microseconds from now. */
+    TimedLock read_timed=GET(TimedLock,"lb8lnYo-o7k#libScePosix"), write_timed=GET(TimedLock,"9zklzAl9CGM#libScePosix");
+    typedef int32_t (ABI *RelativeLock)(void **,uint32_t);
+    RelativeLock read_within=GET(RelativeLock,"iPtZRWICjrM#libkernel"), write_within=GET(RelativeLock,"adh--6nIqTk#libkernel");
     RwFixture f={0}; fixture_init(&f);
     pthread_t writer; assert(pthread_create(&writer,NULL,holding_writer,&f)==0);
     barrier(&f.ready);
     TestTime expired={0,0},invalid={0,1000000000};
-    assert((uint32_t)read_timed(&f.lock,&expired)==0x8002003c);
-    assert((uint32_t)write_timed(&f.lock,&expired)==0x8002003c);
-    assert((uint32_t)read_timed(&f.lock,&invalid)==0x80020016);
+    assert(read_timed(&f.lock,&expired)==60 && write_timed(&f.lock,&expired)==60);
+    assert(read_timed(&f.lock,&invalid)==22);
+    assert((uint32_t)read_within(&f.lock,2000)==0x8002003c && (uint32_t)write_within(&f.lock,0)==0x8002003c);
     assert((uint32_t)rw_unlock(&f.lock)==0x80020001);
     barrier(&f.release); assert(pthread_join(writer,NULL)==0);
     assert(read_timed(&f.lock,&invalid)==0); /* available lock ignores deadline */
     assert(rw_unlock(&f.lock)==0);
+    assert(write_within(&f.lock,2000)==0 && rw_unlock(&f.lock)==0);
     fixture_destroy(&f);
 }
 int main(int argc,char **argv) {

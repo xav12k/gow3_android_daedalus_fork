@@ -492,6 +492,22 @@ static ABI int32_t pad_vibration(int32_t handle, const uint8_t *param) {
     pthread_mutex_unlock(&lock);
     return 0;
 }
+/* Extended information: the base, then controller type, capability and data (all "standard pad"). */
+static ABI int32_t pad_extended_info(int32_t handle, unsigned char *info) {
+    if (!info) return ERR_INVALID_ARG;
+    const int32_t e=pad_info(handle,(ControllerInfo *)info);
+    if (!e) memset(info+sizeof(ControllerInfo),0,16);
+    return e;
+}
+static ABI int32_t pad_class_info(int32_t handle, unsigned char *info) { /* class 0, no data: 20 bytes */
+    if (handle!=PAD_HANDLE || !opened) return ERR_INVALID_HANDLE;
+    if (!info) return ERR_INVALID_ARG;
+    memset(info,0,20); return 0;
+}
+static ABI int32_t pad_handle(int32_t user, int32_t type, int32_t index) {
+    if (!initialized) return ERR_NOT_INITIALIZED;
+    return user==1 && !type && !index && opened ? PAD_HANDLE : (int32_t)0x80920008; /* NO_HANDLE */
+}
 static ABI int32_t pad_ok_handle(int32_t handle) { return handle==PAD_HANDLE && opened ? 0 : ERR_INVALID_HANDLE; }
 static ABI int32_t pad_ok_handle_flag(int32_t handle, uint8_t flag) { (void)flag; return pad_ok_handle(handle); }
 
@@ -507,6 +523,9 @@ static const RuntimeExport exports[]={
     {"scePadResetOrientation",pad_ok_handle},
     {"scePadSetAngularVelocityDeadbandState",pad_ok_handle_flag}, {"scePadSetTiltCorrectionState",pad_ok_handle_flag},
     {"scePadSetMotionSensorState",pad_ok_handle_flag},
+    {"scePadGetHandle",pad_handle}, {"scePadOpenExt",pad_open}, {"scePadReadStateExt",pad_read_state},
+    {"scePadReadExt",pad_read}, {"scePadGetExtControllerInformation",pad_extended_info},
+    {"scePadDeviceClassGetExtendedInformation",pad_class_info},
 };
 uintptr_t runtime_pad_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
 #ifndef __ANDROID__

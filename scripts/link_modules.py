@@ -1,7 +1,8 @@
 """Link the eboot with the game's bundled system modules into one probe image.
 
-Successor of link_libc.py for several modules (default: libc.prx, then
-libSceFios2.prx). Every module is placed after the previous one; imports of
+Successor of link_libc.py for several modules: libc.prx first, then the modules
+of sce_module that the eboot or another linked module needs, dependencies before
+their users (module_plan). Every module is placed after the previous one; imports of
 all modules share one import table, so the C runtime can override any
 function (host contracts first) and otherwise binds the native export.
 
@@ -18,7 +19,7 @@ import struct
 from prepare import parse_self, span, unpack
 from link_libc import encode_id
 
-DEFAULT_MODULES = ('libc.prx', 'libSceFios2.prx')
+LIBC = 'libc.prx'
 FS_LOAD = bytes.fromhex('64488b042500000000')  # mov rax, fs:[0]
 
 
@@ -75,8 +76,34 @@ def module(path):
             target, info, addend = unpack('<QQq', table, pos)
             relocations.append((target, info & 0xffffffff, info >> 32, addend))
     return dict(elf=elf, header=header, ph=ph, tags=tags, symbols=symbols, relocs=relocations,
-                identity=identity, libraries=libraries, modules=modules,
+                needed=[string(value) for tag, value in dynamic if tag == 1], identity=identity, libraries=libraries, modules=modules,
                 sha256=hashlib.sha256(source).hexdigest(), missing=missing)
+
+
+def bundled_modules(game):
+    """File names of the modules a game ships in sce_module, sorted."""
+    return sorted(p.name for p in (game / 'sce_module').iterdir()
+                  if p.name.lower().endswith(('.prx', '.sprx')) and p.is_file())
+
+
+def module_plan(game, main_needed):
+    """(modules to link in start order, bundled modules that nothing needs)."""
+    available = bundled_modules(game)
+    order, seen = [], set()
+
+    def visit(name):
+        if name in seen or name not in available:
+            return  # not bundled: a system library, provided by the host runtime
+        seen.add(name)
+        if name == LIBC:
+            order.append(name)  # the C runtime starts before anything it depends on
+        for dependency in module(game / 'sce_module' / name)['needed']:
+            visit(dependency)
+        if name != LIBC:
+            order.append(name)
+    for name in (LIBC, *main_needed):
+        visit(name)
+    return order, [name for name in available if name not in seen]
 
 
 def patch_fs_loads(image, ph, base):
@@ -94,8 +121,11 @@ def patch_fs_loads(image, ph, base):
     return patched
 
 
-def link(game, out, module_names=DEFAULT_MODULES):
+def link(game, out, module_names=None):
     main = module(game / 'eboot.bin')
+    unused = []
+    if module_names is None:
+        module_names, unused = module_plan(game, main['needed'])
     raw = (out / 'boot.bin').read_bytes()
     magic, size, entry, ns, nr, ni, flags = unpack('<8s6Q', raw, 0)
     if magic != b'G3PROBE2':
@@ -158,9 +188,15 @@ def link(game, out, module_names=DEFAULT_MODULES):
                 relocs.append((target, 0, base + addend, 0))
             elif kind == 16:
                 symbol = m['symbols'][symid]
-                if symbol['name'] or symbol['type'] != 3 or addend or not module_id:
+                if (symbol['name'] and not symbol['section']) or addend or not module_id:
                     raise ValueError(f'{filename}: unsupported external TLS relocation')
                 struct.pack_into('<Q', image, target, module_id)
+                tls_relocations += 1
+            elif kind == 17:
+                symbol = m['symbols'][symid]
+                if (symbol['name'] and not symbol['section']) or not module_id:
+                    raise ValueError(f'{filename}: unsupported external TLS relocation')
+                struct.pack_into('<q', image, target, symbol['value'] + addend)
                 tls_relocations += 1
             elif kind in (1, 6, 7):
                 symbol = m['symbols'][symid]
@@ -184,7 +220,7 @@ def link(game, out, module_names=DEFAULT_MODULES):
                 if not mapped(s['value'], max(1, s['size'])):
                     raise ValueError(f'{filename}: export outside load segments')
                 if s['identity'] in exports:
-                    raise ValueError(f'{filename}: ambiguous export')
+                    continue  # the first module that starts wins, as in the console's symbol search
                 entry_value = (base + s['value'], 2 if s['type'] == 1 else 1, filename)
                 exports[s['identity']] = entry_value
                 by_nid[(s['identity'][0], s['identity'][1][0])].append(entry_value)
@@ -239,6 +275,8 @@ def link(game, out, module_names=DEFAULT_MODULES):
                   unresolved_imports=unresolved)
     (out / 'link.json').write_text(json.dumps(report, indent=2) + '\n')
     summary = ', '.join(f"{t['file']}@{t['base']:#x}" for t in table)
+    if unused:
+        print(f"Bundled modules nothing needs at start (not linked): {', '.join(unused)}")
     print(f'Linked modules: {summary}; {len(bindings)} native bindings, {len(unresolved)} imports left to the host runtime, '
           f'fs->gs patched={fs_patched}')
 
@@ -248,6 +286,6 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('game', type=Path)
     p.add_argument('--out', type=Path, default=Path(__file__).resolve().parent.parent / 'out')
-    p.add_argument('--modules', nargs='*', default=list(DEFAULT_MODULES))
+    p.add_argument('--modules', nargs='*', help='link exactly these, in this order')
     a = p.parse_args()
     link(a.game, a.out, a.modules)

@@ -87,7 +87,7 @@ static ABI int32_t system_param(int32_t id,int32_t *value) {
     case 5: *value=0; break;                    /* summer time */
     case 7: *value=0; break;                    /* parental level off */
     case 1000: *value=1; break;                 /* enter button = cross */
-    default: fprintf(stderr,"STOP: unsupported system parameter %d\n",id); exit(21);
+    default: runtime_unsupported("unsupported system parameter %d",id); return SYSTEM_PARAMETER;
     }
     return 0;
 }
@@ -187,7 +187,8 @@ static ABI int32_t voice_info(uint32_t port,uint32_t *info) {
 /* ---- Common dialogs: nothing is displayed; an opened dialog finishes. ---- */
 typedef struct { const char *name; int initialized, status; uint32_t button; } Dialog;
 static Dialog dialogs[]={{"CommonDialog",0,0,0},{"MsgDialog",0,0,0},{"SaveDataDialog",0,0,0},
-                         {"NpProfileDialog",0,0,0},{"NpCommerceDialog",0,0,0},{"ImeDialog",0,0,0}};
+                         {"NpProfileDialog",0,0,0},{"NpCommerceDialog",0,0,0},{"ImeDialog",0,0,0},
+                         {"ErrorDialog",0,0,0},{"SigninDialog",0,0,0},{"WebBrowserDialog",0,0,0},{"InvitationDialog",0,0,0}};
 #define DIALOG_RUNNING 2
 #define DIALOG_FINISHED 3
 #define DIALOG_NOT_FINISHED ((int32_t)0x80B80005)
@@ -237,7 +238,7 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_open(const void *p) { (void)p; return dialog_open(i); } \
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
-DIALOG(profile,3) DIALOG(commerce,4)
+DIALOG(profile,3) DIALOG(commerce,4) DIALOG(error,6) DIALOG(signin,7) DIALOG(browser,8) DIALOG(invitation,9)
 /* OrbisMsgDialogParam: BaseParam (48 bytes), size, mode (2 = progress bar).
  * OrbisSaveDataDialogParam: BaseParam, int32 size, mode (5 = progress bar). */
 static int32_t dialog_open_mode(int i, const unsigned char *param, size_t mode_offset, uint32_t progress_mode) {
@@ -618,6 +619,103 @@ static ABI int32_t mouse_close(int32_t handle) { (void)handle; return 0; }
 static ABI int32_t audio_in_open(void) { return AUDIO_IN_NOT_OPENED; }
 
 
+/* ---- what other games ask of the same offline console ---- */
+static ABI int32_t user_color(int32_t id,int32_t *color) {
+    if (!color) return USER_INVALID_ARGUMENT;
+    if (id!=USER_ID) return (int32_t)0x80960009; /* NOT_LOGGED_IN */
+    *color=0; return 0; /* blue */
+}
+static ABI int32_t hdr_luminance(float *out) { /* full frame, peak, black, in nits */
+    if (!out) return SYSTEM_PARAMETER;
+    out[0]=out[1]=1000.0f; out[2]=0.005f; return 0;
+}
+static ABI int32_t remote_play(int32_t user,int32_t *status) { (void)user; if (!status) return (int32_t)0x80fc0001; *status=0; return 0; }
+static ABI int32_t netctl_result(int32_t event,int32_t *error) { (void)event; if (!error) return NET_CTL_INVALID_ADDR; *error=0; return 0; }
+static ABI int32_t np_no(int32_t user,uint8_t *answer) { (void)user; if (!answer) return NP_INVALID_ARGUMENT; *answer=0; return 0; }
+static ABI int32_t np_unreachable(int32_t user,int32_t *state) { (void)user; if (!state) return NP_INVALID_ARGUMENT; *state=0; return 0; }
+static ABI int32_t np_no_user(void) { return (int32_t)0x80550007; } /* USER_NOT_FOUND */
+static ABI int32_t trophy_no_icon(void) { return (int32_t)0x80551614; } /* ICON_FILE_NOT_FOUND */
+static ABI int32_t playgo_eta(int32_t handle,const uint16_t *ids,uint32_t count,int64_t *seconds) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!ids || !seconds) return PLAYGO_BAD_POINTER;
+    if (!count) return PLAYGO_BAD_SIZE;
+    *seconds=0; return 0;
+}
+static ABI int32_t playgo_get_todo(int32_t handle,void *list,uint32_t capacity,uint32_t *count) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!list || !count) return PLAYGO_BAD_POINTER;
+    if (!capacity) return PLAYGO_BAD_SIZE;
+    *count=0; return 0;
+}
+static ABI int32_t playgo_languages(int32_t handle,uint64_t *mask) {
+    if (handle!=playgo_handle || !handle) return PLAYGO_BAD_HANDLE;
+    if (!mask) return PLAYGO_BAD_POINTER;
+    *mask=UINT64_MAX; return 0; /* every language is installed */
+}
+/* These need the network or a page nobody can see: the answer is "the player closed it". */
+static ABI int32_t signin_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[0]=1; return 0; }
+static ABI int32_t browser_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[1]=1; return 0; }  /* mode, result */
+static ABI int32_t invitation_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[2]=0; out[3]=1; return 0; } /* user data, error, result */
+static ABI int32_t commerce_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[0]=1; return 0; }
+
+static const RuntimeExport more[]={
+    {"sceUserServiceGetUserColor",user_color}, {"sceUserServiceGetForegroundUser",user_initial},
+    {"sceSystemServiceGetHdrToneMapLuminance",hdr_luminance}, {"sceRemoteplayGetConnectionStatus",remote_play},
+    {"sceNetCtlInit",ok_void}, {"sceNetCtlTerm",ok_void}, {"sceNetCtlGetResult",netctl_result},
+    {"sceNpCreateRequest",np_request}, {"sceNpWaitAsync",np_poll},
+    {"sceNpCheckNpAvailabilityA",np_signed_out}, {"sceNpCheckNpReachability",np_signed_out},
+    {"sceNpGetNpReachabilityState",np_unreachable}, {"sceNpRegisterNpReachabilityStateCallback",np_register},
+    {"sceNpRegisterStateCallbackA",np_register}, {"sceNpRegisterGamePresenceCallbackA",np_register},
+    {"sceNpGetAccountId",np_signed_out}, {"sceNpGetAccountIdA",np_signed_out},
+    {"sceNpGetAccountCountry",np_signed_out}, {"sceNpGetAccountCountryA",np_signed_out},
+    {"sceNpGetAccountLanguage",np_signed_out}, {"sceNpGetAccountLanguageA",np_signed_out},
+    {"sceNpGetAccountDateOfBirth",np_signed_out}, {"sceNpGetAccountDateOfBirthA",np_signed_out},
+    {"sceNpGetParentalControlInfoA",np_signed_out}, {"sceNpGetGamePresenceStatusA",np_signed_out},
+    {"sceNpSetGamePresenceOnline",np_signed_out}, {"sceNpSetGamePresenceOnlineA",np_signed_out},
+    {"sceNpHasSignedUp",np_no}, {"sceNpIsPlusMember",np_no},
+    {"sceNpGetUserIdByAccountId",np_no_user}, {"sceNpGetUserIdByOnlineId",np_no_user},
+    {"sceNpAuthCreateRequest",np_request}, {"sceNpAuthWaitAsync",np_poll},
+    {"sceNpAuthGetAuthorizationCodeA",np_signed_out}, {"sceNpAuthGetAuthorizationCodeV3",np_signed_out},
+    {"sceNpAuthGetIdToken",np_signed_out}, {"sceNpAuthGetIdTokenA",np_signed_out}, {"sceNpAuthGetIdTokenV3",np_signed_out},
+    {"sceNpLookupCreateTitleCtxA",np_request}, {"sceNpLookupCreateRequest",np_request_ctx},
+    {"sceNpLookupWaitAsync",np_poll},
+    {"sceNpScoreCreateNpTitleCtxA",np_request_ctx}, {"sceNpScorePollAsync",np_poll}, {"sceNpScoreWaitAsync",np_poll},
+    {"sceNpTusCreateNpTitleCtx",np_request_ctx}, {"sceNpTusCreateNpTitleCtxA",np_request_ctx},
+    {"sceNpTusCreateRequest",np_request}, {"sceNpTusPollAsync",np_poll}, {"sceNpTusWaitAsync",np_poll},
+    {"sceNpTssCreateNpTitleCtx",np_request_ctx}, {"sceNpTssCreateNpTitleCtxA",np_request_ctx},
+    {"sceNpTssGetData",np_signed_out}, {"sceNpTssGetDataAsync",np_signed_out},
+    {"sceNpMatching2CreateContextA",np_signed_out},
+    {"sceNpWebApiCreateContextA",np_signed_out}, {"sceNpWebApiCreateHandle",lib_init_id},
+    {"sceNpWebApiCreateMultipartRequest",np_signed_out}, {"sceNpWebApiSendRequest2",np_signed_out},
+    {"sceNpWebApiCreateServicePushEventFilter",np_signed_out}, {"sceNpWebApiRegisterServicePushEventCallback",np_signed_out},
+    {"sceNpWebApiCreateExtdPushEventFilter",np_signed_out}, {"sceNpWebApiRegisterExtdPushEventCallback",np_signed_out},
+    {"sceNpWebApiRegisterExtdPushEventCallbackA",np_signed_out},
+    {"sceNpWebApi2Initialize",lib_init_id}, {"sceNpWebApi2CreateUserContext",np_signed_out},
+    {"sceNpWebApi2CreateRequest",np_signed_out}, {"sceNpWebApi2PushEventCreateHandle",lib_init_id},
+    {"sceNpTrophyGetGroupInfo",trophy_info}, {"sceNpTrophyGetGameIcon",trophy_no_icon},
+    {"sceNpTrophyGetGroupIcon",trophy_no_icon}, {"sceNpTrophyGetTrophyIcon",trophy_no_icon},
+    {"sceHttpCreateConnection",http_object}, {"sceHttpCreateRequest",http_object},
+    {"sceHttpCreateRequest2",http_object}, {"sceHttpCreateRequestWithURL2",http_object},
+    {"sceHttpGetAllResponseHeaders",http_fail},
+    {"sceHttp2Init",lib_init_id}, {"sceHttp2CreateTemplate",http_object}, {"sceHttp2CreateRequestWithURL",http_object},
+    {"sceHttp2SendRequest",http_fail}, {"sceHttp2SendRequestAsync",http_fail}, {"sceHttp2WaitAsync",http_fail},
+    {"sceHttp2ReadData",http_fail}, {"sceHttp2GetStatusCode",http_fail},
+    {"scePlayGoGetEta",playgo_eta}, {"scePlayGoGetToDoList",playgo_get_todo}, {"scePlayGoGetLanguageMask",playgo_languages},
+    {"sceNpProfileDialogGetStatus",profile_status}, {"sceNpProfileDialogOpenA",profile_open},
+    {"sceNpCommerceDialogGetStatus",commerce_status}, {"sceNpCommerceDialogGetResult",commerce_result},
+    {"sceErrorDialogInitialize",error_init}, {"sceErrorDialogOpen",error_open}, {"sceErrorDialogOpenDetail",error_open},
+    {"sceErrorDialogOpenWithReport",error_open}, {"sceErrorDialogUpdateStatus",error_status},
+    {"sceErrorDialogGetStatus",error_status}, {"sceErrorDialogTerminate",error_term},
+    {"sceSigninDialogInitialize",signin_init}, {"sceSigninDialogOpen",signin_open},
+    {"sceSigninDialogUpdateStatus",signin_status}, {"sceSigninDialogGetStatus",signin_status},
+    {"sceSigninDialogGetResult",signin_result}, {"sceSigninDialogTerminate",signin_term},
+    {"sceWebBrowserDialogInitialize",browser_init}, {"sceWebBrowserDialogOpen",browser_open},
+    {"sceWebBrowserDialogUpdateStatus",browser_status}, {"sceWebBrowserDialogGetStatus",browser_status},
+    {"sceWebBrowserDialogGetResult",browser_result}, {"sceWebBrowserDialogTerminate",browser_term},
+    {"sceInvitationDialogInitialize",invitation_init}, {"sceInvitationDialogOpen",invitation_open},
+    {"sceInvitationDialogUpdateStatus",invitation_status}, {"sceInvitationDialogGetStatus",invitation_status},
+    {"sceInvitationDialogGetResult",invitation_result}, {"sceInvitationDialogTerminate",invitation_term},
+};
 static const RuntimeExport exports[]={
     {"sceUserServiceInitialize",user_initialize}, {"sceUserServiceTerminate",user_terminate},
     {"sceUserServiceGetInitialUser",user_initial}, {"sceUserServiceGetLoginUserIdList",user_list},
@@ -743,4 +841,7 @@ static const RuntimeExport exports[]={
     {"sceDiscMapIsRequestOnHDD",discmap_on_hdd}, {"sceDiscMap_8A828CAEE7EDD5E9",discmap_8a82},
     {"sceVoiceInit",ok_void}, {"sceVoiceEnd",ok_void},
 };
-uintptr_t runtime_services_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
+uintptr_t runtime_services_resolve(const char *name) {
+    const uintptr_t known=RUNTIME_LOOKUP(exports,name);
+    return known ? known : RUNTIME_LOOKUP(more,name);
+}

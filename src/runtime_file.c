@@ -470,6 +470,31 @@ PAIR(rename,(const char *a,const char *b),(a,b))
 PAIR(ftruncate,(int fd,int64_t l),(fd,l))
 PAIR(truncate,(const char *p,int64_t l),(p,l))
 PAIR(fsync,(int fd),(fd))
+/* readv and friends: buffers in order, stopping at the first short transfer. offset -1: the file's own. */
+typedef struct { void *base; uint64_t size; } GuestIovec;
+static int64_t transfer(int fd,const GuestIovec *v,int count,int64_t offset,int write) {
+    if (count<0 || count>1024 || (count && !v)) return -EINVAL;
+    int64_t total=0;
+    for (int i=0;i<count;++i) {
+        if (!v[i].size) continue;
+        const int64_t n=write ? (offset<0 ? do_write(fd,v[i].base,v[i].size) : do_pwrite(fd,v[i].base,v[i].size,offset+total))
+                              : (offset<0 ? do_read(fd,v[i].base,v[i].size) : do_pread(fd,v[i].base,v[i].size,offset+total));
+        if (n<0) return total ? total : n;
+        total+=n;
+        if ((uint64_t)n<v[i].size) break;
+    }
+    return total;
+}
+static int64_t do_readv(int fd,const GuestIovec *v,int n) { return transfer(fd,v,n,-1,0); }
+static int64_t do_writev(int fd,const GuestIovec *v,int n) { return transfer(fd,v,n,-1,1); }
+static int64_t do_preadv(int fd,const GuestIovec *v,int n,int64_t o) { return o<0 ? -EINVAL : transfer(fd,v,n,o,0); }
+static int64_t do_pwritev(int fd,const GuestIovec *v,int n,int64_t o) { return o<0 ? -EINVAL : transfer(fd,v,n,o,1); }
+PAIR(readv,(int fd,const GuestIovec *v,int n),(fd,v,n))
+PAIR(writev,(int fd,const GuestIovec *v,int n),(fd,v,n))
+PAIR(preadv,(int fd,const GuestIovec *v,int n,int64_t o),(fd,v,n,o))
+PAIR(pwritev,(int fd,const GuestIovec *v,int n,int64_t o),(fd,v,n,o))
+static ABI int64_t sce_getdents_plain(int fd,char *b,uint64_t n) { return sce(do_getdents(fd,b,n,NULL)); }
+static ABI int64_t posix_getdents_plain(int fd,char *b,uint64_t n) { return posix(do_getdents(fd,b,n,NULL)); }
 static ABI int64_t posix_access(const char *p,int m) { return posix(do_access(p,m)); }
 static ABI int64_t sce_mkdir(const char *p,int m) { return sce(path_op(p,0,m)); }
 static ABI int64_t posix_mkdir(const char *p,int m) { return posix(path_op(p,0,m)); }
@@ -500,6 +525,11 @@ static const RuntimeExport exports[]={
     {"sceKernelMkdir",sce_mkdir}, {"mkdir",posix_mkdir},
     {"sceKernelRmdir",sce_rmdir}, {"rmdir",posix_rmdir},
     {"sceKernelUnlink",sce_unlink}, {"unlink",posix_unlink},
+    {"sceKernelReadv",sce_readv}, {"readv",posix_readv}, {"sceKernelWritev",sce_writev}, {"writev",posix_writev},
+    {"_readv",posix_readv}, {"_writev",posix_writev}, {"_fstat",posix_fstat}, {"_getdirentries",posix_getdents},
+    {"sceKernelPreadv",sce_preadv}, {"preadv",posix_preadv}, {"sceKernelPwritev",sce_pwritev}, {"pwritev",posix_pwritev},
+    {"sceKernelGetdents",sce_getdents_plain}, {"getdents",posix_getdents_plain}, {"lstat",posix_stat},
+    {"sceKernelFdatasync",sce_fsync}, {"fdatasync",posix_fsync},
 };
 uintptr_t runtime_file_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }
 /* Host-side helpers for other modules (e.g. SaveData, Fios). */
@@ -508,6 +538,7 @@ int64_t runtime_file_close(int fd) { return do_close(fd); }
 int64_t runtime_file_read(int fd,void *b,uint64_t n) { return do_read(fd,b,n); }
 int64_t runtime_file_pread(int fd,void *b,uint64_t n,int64_t o) { return do_pread(fd,b,n,o); }
 int64_t runtime_file_write(int fd,const void *b,uint64_t n) { return do_write(fd,b,n); }
+int64_t runtime_file_pwrite(int fd,const void *b,uint64_t n,int64_t o) { return do_pwrite(fd,b,n,o); }
 int64_t runtime_file_lseek(int fd,int64_t o,int w) { return do_lseek(fd,o,w); }
 int64_t runtime_file_stat(const char *p,void *s) { return do_stat(p,s); }
 int64_t runtime_file_fstat(int fd,void *s) { return do_fstat(fd,s); }

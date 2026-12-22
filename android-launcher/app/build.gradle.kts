@@ -15,13 +15,13 @@ android {
         applicationId = "com.gow3.android"
         minSdk = 28
         targetSdk = 28
-        versionCode = 2010604
+        versionCode = 2010605
         versionName = "2.1.6-daedalus.4"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         if (bionicRuntime) {
             applicationId = "com.wwe2k19.volvisionmods"
             minSdk = 30
-            versionName = "0.1.0-wwe2k19"
+            versionName = "0.2.0-wwe2k19"
             manifestPlaceholders["appLabel"] = "WWE 2K19"
         }
 

@@ -28,8 +28,6 @@ internal class GameFolderManager(private val activity: Activity) {
         const val REQUEST_UPDATE_FOLDER = 1007
         const val REQUEST_STORAGE = 1002
         const val REQUEST_ALL_FILES_FOLDER = 1013
-        private val SERIALS = arrayOf("CUSA01715", "CUSA01740", "CUSA00900", "CUSA00207", "CUSA00208", "CUSA00299",
-            "CUSA01363", "CUSA03179", "CUSA03014", "CUSA03023")
     }
 
     private enum class Kind(val prefKey: String) { GAME("game_dir"), UPDATE("update_dir") }
@@ -162,13 +160,9 @@ internal class GameFolderManager(private val activity: Activity) {
         }
         var dir = folderOf(data.data!!)
         if (dir != null && !isGame(dir)) {
-            for (serial in SERIALS) {
-                val nested = File(dir, serial)
-                if (isGame(nested)) {
-                    dir = nested
-                    break
-                }
-            }
+            // The folder that holds the game folder (CUSAxxxxx, whatever its name) is fine too.
+            val games = dir.listFiles()?.filter { isGame(it) }.orEmpty()
+            if (games.size == 1) dir = games[0]
         }
         val problem = validate(kind, dir)
         if (problem != null) {

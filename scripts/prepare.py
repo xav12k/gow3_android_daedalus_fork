@@ -184,6 +184,7 @@ def prepare(game, out):
     for pos in range(0, len(syms), 24):
         name, info, other, shndx, value, sz = unpack('<IBBHQQ', syms, pos)
         symbols.append(dict(name=string(name), type=info & 15, section=shndx, value=value, size=sz))
+    tls = next((p for p in ph if p['type'] == 7), None)
     relocs, counts, imports = [], collections.Counter(), {}
     for offset_tag, size_tag in ((0x61000029, 0x6100002d), (0x6100002f, 0x61000031)):
         table = span(blob, tags[offset_tag], tags[size_tag])
@@ -211,6 +212,15 @@ def prepare(game, out):
                     if (kind == 1 and addend) or not 0 <= addend < 4096:
                         raise ValueError('unsupported import addend')
                     relocs.append((target, kind, imports[sym], addend))
+            elif kind in (16, 17, 18):  # the eboot's own thread variables: module id, offset, offset from the TCB
+                symbol = symbols[sym]
+                if not tls or (symbol['name'] and not symbol['section']):
+                    raise ValueError('unsupported external TLS relocation')
+                offset = symbol['value'] + addend
+                if kind == 18:  # variant II: the block ends at the TCB, its size rounded up (runtime_thread.c)
+                    align = tls['align'] or 16
+                    offset -= (tls['memsz'] + align - 1) & ~(align - 1)
+                struct.pack_into('<q', image, target, 1 if kind == 16 else offset)
             else:
                 raise ValueError(f'unsupported relocation {kind}')
     names = [symbols[i]['name'] for i in imports]
@@ -237,7 +247,8 @@ def prepare(game, out):
     # A deliberately small format, consumed by probe.c; no host struct packing.
     with (out / 'boot.bin').open('wb') as f:
         f.write(struct.pack('<8sQQQQQQ', b'G3PROBE2', size, header[4], len(loads), len(relocs), len(names),
-                            int(libc_evidence['init_env_is_ret'])))
+                            # 1: host runtime contracts; 2: this libc's _init_env does something, so it runs
+                            1 if libc_evidence['init_env_is_ret'] else 3))
         for p in loads:
             f.write(struct.pack('<QQQ', p['vaddr'], p['memsz'], p['flags']))
         for name in names:

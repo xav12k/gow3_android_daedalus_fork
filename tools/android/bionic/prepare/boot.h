@@ -21,6 +21,9 @@ struct Boot {
     Bytes image;
 };
 
+// File names of the modules a game ships in sce_module, sorted (link_modules.bundled_modules).
+std::vector<std::string> bundled_modules(const std::string& game);
+
 // link_modules.link(): reads the game's eboot.bin and modules again (as the Python does), writes
 // out/boot-linked.bin and prints the "Linked modules" line.
 void link_modules(const std::string& game, const std::string& out_dir, Boot& boot);

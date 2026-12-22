@@ -1,6 +1,7 @@
 """Boundary tests for the native loader; uses tiny synthetic x86-64 images."""
 from paths import ROOT
 from pathlib import Path
+import os
 import struct
 import subprocess
 import tempfile
@@ -46,12 +47,28 @@ class LoaderTests(unittest.TestCase):
                     self.assertEqual(r.returncode,1,r.stdout+r.stderr)
                     self.assertIn('content profile',r.stderr)
 
-    def run_image(self, data, *options):
+    def run_image(self, data, *options, env=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'boot.bin'
             path.write_bytes(data)
             return subprocess.run([str(EXE.resolve()), str(path), '--cpu-only', *options],
-                                  capture_output=True, text=True, timeout=5)
+                                  capture_output=True, text=True, timeout=5, env=dict(os.environ, **(env or {})))
+
+    def test_missing_functions_can_be_listed_in_one_run(self):
+        # call [rip+..] three times (+32, +32, +40), then a missing variable (+48) is read as 0 and
+        # the last call jumps to address 0: the fault names the last missing function.
+        code = (b'\x48\x83\xec\x08' b'\xff\x15\x16\0\0\0' b'\xff\x15\x10\0\0\0' b'\xff\x15\x12\0\0\0'
+                b'\x31\xc0\xff\xe0').ljust(32, b'\x90')
+        data = package(code, [(32,1,0,0),(40,1,1,0),(48,2,2,0)], ['first#libSceA','second#libSceB','data#libSceC'], 1)
+        r = self.run_image(data, env={'GOW3_MISSING_IMPORTS':'continue'})
+        self.assertNotEqual(r.returncode, 0)
+        for line in ('MISSING: first#libSceA', 'MISSING: data#libSceC', '[data]', 'Imports: 3 missing',
+                     'MISSING CALL: first#libSceA', 'call 2 from offset', 'MISSING CALL: second#libSceB'):
+            self.assertIn(line, r.stdout)
+        self.assertIn('Last missing PS4 function called before this: second#libSceB', r.stderr)
+        stopped = self.run_image(data)
+        self.assertEqual(stopped.returncode, 20, stopped.stderr)
+        self.assertIn('first unsupported PS4 import: first#libSceA', stopped.stdout)
 
     def test_original_instruction_reaches_named_import(self):
         # jmp [rip+2]; two padding bytes; relocated function pointer at +8

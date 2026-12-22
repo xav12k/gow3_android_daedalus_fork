@@ -91,4 +91,5 @@ struct Module {
     Ident identity(const std::string& name) const;
 };
 Module read_module(View source);
+std::vector<std::string> needed_names(const Module& m);  // DT_NEEDED, in file order
 std::string encode_id(u64 value);

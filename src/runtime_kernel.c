@@ -103,6 +103,7 @@ static int sleep_ns(uint64_t ns) {
     return 0;
 }
 static ABI int32_t kernel_usleep(uint32_t usec) { sleep_ns((uint64_t)usec*1000); return 0; }
+static ABI int32_t kernel_sleep(uint32_t seconds) { sleep_ns((uint64_t)seconds*1000000000); return 0; }
 static ABI int32_t posix_usleep(uint32_t usec) { sleep_ns((uint64_t)usec*1000); return 0; }
 static ABI uint32_t posix_sleep(uint32_t seconds) { sleep_ns((uint64_t)seconds*1000000000); return 0; }
 static ABI int32_t posix_nanosleep(const GuestTimespec *rq,GuestTimespec *rem) {
@@ -242,10 +243,19 @@ static ABI int32_t guest_sysctl(const int32_t *name,uint32_t namelen,void *old,u
         if (old) { if (*oldlen<4) return fail_posix(ENOMEM); memcpy(old,&value,4); }
         *oldlen=4; return 0;
     }
-    fprintf(stderr,"STOP: unsupported sysctl mib");
-    for (uint32_t i=0;i<namelen && i<8;++i) fprintf(stderr," %d",name[i]);
-    fputc('\n',stderr);
-    exit(21);
+    runtime_unsupported("unsupported sysctl mib %d %d (of %u numbers)",name[0],name[1],namelen);
+    return fail_posix(ENOENT);
+}
+
+static ABI int32_t guest_sysctlbyname(const char *name,void *old,uint64_t *oldlen,const void *new_value,uint64_t newlen) {
+    (void)old; (void)oldlen; (void)new_value; (void)newlen;
+    runtime_unsupported("unsupported sysctl %s",name ? name : "(null)");
+    return fail_posix(ENOENT);
+}
+static ABI int64_t guest_sysconf(int name) { /* FreeBSD numbers: page size; processors configured and online */
+    if (name==47) return PAGE;
+    if (name==57 || name==58) return 7;
+    fail_posix(EINVAL); return -1;
 }
 
 /* ---- pthread_once and thread-specific data ---- */
@@ -315,8 +325,8 @@ static const RuntimeExport exports[]={
     {"sceKernelGetProcessTime",process_time}, {"sceKernelGetProcessTimeCounter",process_time_counter},
     {"sceKernelGetProcessTimeCounterFrequency",process_time_frequency},
     {"sceKernelReadTsc",read_tsc}, {"sceKernelGetTscFrequency",tsc_frequency},
-    {"sceKernelUsleep",kernel_usleep}, {"usleep",posix_usleep}, {"sleep",posix_sleep},
-    {"nanosleep",posix_nanosleep}, {"sceKernelNanosleep",kernel_nanosleep},
+    {"sceKernelUsleep",kernel_usleep}, {"usleep",posix_usleep}, {"sleep",posix_sleep}, {"sceKernelSleep",kernel_sleep},
+    {"nanosleep",posix_nanosleep}, {"_nanosleep",posix_nanosleep}, {"sceKernelNanosleep",kernel_nanosleep},
     {"sceKernelGettimezone",kernel_gettimezone}, {"gettimeofday",posix_gettimeofday},
     {"sceKernelGettimeofday",kernel_gettimeofday},
     {"time",posix_time},
@@ -333,6 +343,7 @@ static const RuntimeExport exports[]={
     {"signal",guest_signal}, {"sigprocmask",guest_sigprocmask}, {"_sigprocmask",guest_sigprocmask},
     {"sigfillset",guest_sigfillset}, {"sigemptyset",guest_sigemptyset},
     {"getrusage",guest_getrusage}, {"sysctl",guest_sysctl},
+    {"sysctlbyname",guest_sysctlbyname}, {"sysconf",guest_sysconf}, {"sceKernelClockGetres",posix_clock_getres},
     {"scePthreadOnce",thread_once}, {"pthread_once",posix_once},
     {"scePthreadKeyCreate",key_create}, {"scePthreadKeyDelete",key_delete},
     {"scePthreadSetspecific",key_set}, {"scePthreadGetspecific",key_get},

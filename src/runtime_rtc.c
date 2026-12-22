@@ -144,6 +144,49 @@ static ABI int32_t rtc_rfc2822_local(char *out, const uint64_t *utc_tick) {
     return 0;
 }
 
+/* sceRtcTickAdd*: *out = *in + n units. Months and years keep the day, or take the month's last. */
+static int32_t tick_add(uint64_t *out, const uint64_t *in, int64_t n, int64_t unit) {
+    if (!out || !in) return ERR_INVALID_POINTER;
+    *out=*in+(uint64_t)(n*unit); return 0;
+}
+static ABI int32_t rtc_add_ticks(uint64_t *o, const uint64_t *i, int64_t n) { return tick_add(o,i,n,1); }
+static ABI int32_t rtc_add_seconds(uint64_t *o, const uint64_t *i, int64_t n) { return tick_add(o,i,n,1000000); }
+static ABI int32_t rtc_add_minutes(uint64_t *o, const uint64_t *i, int64_t n) { return tick_add(o,i,n,60000000); }
+static ABI int32_t rtc_add_hours(uint64_t *o, const uint64_t *i, int32_t n) { return tick_add(o,i,n,INT64_C(3600000000)); }
+static ABI int32_t rtc_add_days(uint64_t *o, const uint64_t *i, int32_t n) { return tick_add(o,i,n,(int64_t)TICKS_PER_DAY); }
+static ABI int32_t rtc_add_weeks(uint64_t *o, const uint64_t *i, int32_t n) { return tick_add(o,i,n,7*(int64_t)TICKS_PER_DAY); }
+static ABI int32_t rtc_add_months(uint64_t *o, const uint64_t *i, int32_t n) {
+    if (!o || !i) return ERR_INVALID_POINTER;
+    DateTime t; from_tick(*i,&t);
+    const int64_t months=(int64_t)t.year*12+t.month-1+n;
+    if (months<12 || months>=INT64_C(10000)*12) return ERR_INVALID_YEAR;
+    t.year=(uint16_t)(months/12); t.month=(uint16_t)(months%12+1);
+    if (t.day>days_in_month(t.year,t.month)) t.day=(uint16_t)days_in_month(t.year,t.month);
+    *o=to_tick(&t); return 0;
+}
+static ABI int32_t rtc_add_years(uint64_t *o, const uint64_t *i, int32_t n) {
+    return n>10000 || n<-10000 ? ERR_INVALID_YEAR : rtc_add_months(o,i,n*12);
+}
+static ABI int32_t rtc_compare(const uint64_t *a, const uint64_t *b) { return !a || !b ? ERR_INVALID_POINTER : (*a>*b)-(*a<*b); }
+static ABI int32_t rtc_check(const DateTime *t) { return t ? validate(t) : ERR_INVALID_POINTER; }
+static ABI int32_t rtc_leap(int32_t year) { return year<1 ? ERR_INVALID_YEAR : leap(year); }
+static ABI int32_t rtc_month_days(int32_t year, int32_t month) {
+    return year<1 ? ERR_INVALID_YEAR : month<1 || month>12 ? ERR_INVALID_MONTH : days_in_month(year,month);
+}
+/* 100 ns since 1601-01-01. */
+#define FILETIME_EPOCH ((uint64_t)days_from_civil(1601,1,1)*TICKS_PER_DAY)
+static ABI int32_t rtc_get_filetime(const DateTime *t, uint64_t *out) {
+    if (!t || !out) return ERR_INVALID_POINTER;
+    const int32_t e=validate(t);
+    if (e) return e;
+    const uint64_t tick=to_tick(t);
+    *out=tick<FILETIME_EPOCH ? 0 : (tick-FILETIME_EPOCH)*10; return 0;
+}
+static ABI int32_t rtc_set_filetime(DateTime *t, uint64_t filetime) {
+    if (!t) return ERR_INVALID_POINTER;
+    from_tick(filetime/10+FILETIME_EPOCH,t); return 0;
+}
+
 static const RuntimeExport exports[]={
     {"sceRtcGetCurrentClockLocalTime",rtc_current_local}, {"sceRtcGetCurrentClock",rtc_current_clock},
     {"sceRtcGetCurrentTick",rtc_current_tick}, {"sceRtcGetCurrentNetworkTick",rtc_current_tick},
@@ -151,5 +194,13 @@ static const RuntimeExport exports[]={
     {"sceRtcGetDayOfWeek",rtc_day_of_week}, {"sceRtcGetTick",rtc_get_tick}, {"sceRtcSetTick",rtc_set_tick},
     {"sceRtcGetTickResolution",rtc_tick_resolution}, {"sceRtcSetTime_t",rtc_set_time_t},
     {"sceRtcGetTime_t",rtc_get_time_t}, {"sceRtcFormatRFC2822LocalTime",rtc_rfc2822_local},
+    {"sceRtcGetCurrentRawNetworkTick",rtc_current_tick}, {"sceRtcGetCurrentAdNetworkTick",rtc_current_tick},
+    {"sceRtcCompareTick",rtc_compare},
+    {"sceRtcTickAddTicks",rtc_add_ticks}, {"sceRtcTickAddMicroseconds",rtc_add_ticks},
+    {"sceRtcTickAddSeconds",rtc_add_seconds}, {"sceRtcTickAddMinutes",rtc_add_minutes},
+    {"sceRtcTickAddHours",rtc_add_hours}, {"sceRtcTickAddDays",rtc_add_days}, {"sceRtcTickAddWeeks",rtc_add_weeks},
+    {"sceRtcTickAddMonths",rtc_add_months}, {"sceRtcTickAddYears",rtc_add_years},
+    {"sceRtcCheckValid",rtc_check}, {"sceRtcIsLeapYear",rtc_leap}, {"sceRtcGetDaysInMonth",rtc_month_days},
+    {"sceRtcGetWin32FileTime",rtc_get_filetime}, {"sceRtcSetWin32FileTime",rtc_set_filetime},
 };
 uintptr_t runtime_rtc_resolve(const char *name) { return RUNTIME_LOOKUP(exports,name); }

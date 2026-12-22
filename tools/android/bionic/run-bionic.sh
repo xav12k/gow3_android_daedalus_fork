@@ -85,7 +85,14 @@ echo "Game language: system_param=${GOW3_LANGUAGE:-1} (1=English, 7=Portuguese, 
 # The retail pool is 5056 MiB; the resolution/texture patches ask for more (7104+ for the default
 # set). On a phone RAM is the binding constraint: lower the patch set / resolution if the app is
 # killed. See docs/ANDROID_PORT.md.
-export GOW3_DMEM_MB=${GOW3_DMEM_MB:-0}; [ "${GOW3_DMEM_MB:-0}" -ge 5056 ] 2>/dev/null || export GOW3_DMEM_MB=7104
+export GOW3_DMEM_MB=${GOW3_DMEM_MB:-0}
+if [ "${GOW3_PATCH_STATUS:-}" = unsupported-title ]; then
+    # Another game: no patches, so it gets the memory split its own eboot.bin asks for (0 here), and
+    # a PS4 function that is missing is written to the log instead of ending the game.
+    export GOW3_MISSING_IMPORTS=${GOW3_MISSING_IMPORTS:-continue}
+elif ! [ "$GOW3_DMEM_MB" -ge 5056 ] 2>/dev/null; then
+    export GOW3_DMEM_MB=7104
+fi
 export GOW3_VBLANK_HZ=${GOW3_VBLANK_HZ:-0}; [ "${GOW3_VBLANK_HZ:-0}" -ge 1 ] 2>/dev/null || export GOW3_VBLANK_HZ=60
 echo "Texture integrity: title=${GOW3_GAME_TITLE:-unknown} version=${GOW3_GAME_VERSION:-unknown} patch=${GOW3_PATCH_STATUS:-unknown} shadows=${GOW3_SHADOWS_REQUESTED:-unknown}(${GOW3_SHADOWS_STATUS:-unknown}) readback_linear=${GOW3_READBACK_LINEAR:-1}(${GOW3_READBACK_LINEAR_SOURCE:-unknown}) deferred=${GOW3_DEFERRED_READBACK:-unknown} stale=${GOW3_STALE_READBACK:-unknown} dmem=${GOW3_DMEM_MB}MiB vblank=${GOW3_VBLANK_HZ}Hz turnip=${turnip}"
 profile_file="$out/texture-profile.json"
@@ -99,6 +106,6 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
 
 
 cd "$base"
-echo "Bionic: driver=$turnip chip=$chip; starting God of War III"
+echo "Bionic: driver=$turnip chip=$chip; starting ${GOW3_GAME_TITLE:-the game} ${GOW3_GAME_VERSION:-}"
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}"

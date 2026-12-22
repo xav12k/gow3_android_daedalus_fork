@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <errno.h>
 #include <limits.h>
+#include <time.h>
 typedef struct Holder {
     pthread_t thread;
     unsigned readers, writer, pending;
@@ -50,10 +51,10 @@ static int create_locked(Rwlock **out) {
     if (e) { free(r); return e; }
     r->next=registry; registry=r; *out=r; ++created; return 0;
 }
+/* An attribute holds only "process shared", which means nothing with one process. */
 static ABI int32_t rw_init(Rwlock **out, void *const *attr, const char *name) {
     (void)name;
     if (!out || (attr && !*attr)) return error(EINVAL);
-    if (attr) { fputs("STOP: non-default PS4 rwlock attributes are not implemented\n",stderr); exit(21); }
     pthread_mutex_lock(&registry_lock);
     /* POSIX allows uninitialized storage, so never read *out during init. */
     int e=create_locked(out);
@@ -112,8 +113,15 @@ static ABI int32_t rw_read(Rwlock **r) { return acquire(r,READ,NULL); }
 static ABI int32_t rw_write(Rwlock **r) { return acquire(r,WRITE,NULL); }
 static ABI int32_t rw_tryread(Rwlock **r) { return acquire(r,TRY_READ,NULL); }
 static ABI int32_t rw_trywrite(Rwlock **r) { return acquire(r,TRY_WRITE,NULL); }
-static ABI int32_t rw_timedread(Rwlock **r,const GuestTime *t) { return acquire(r,TIMED_READ,t); }
-static ABI int32_t rw_timedwrite(Rwlock **r,const GuestTime *t) { return acquire(r,TIMED_WRITE,t); }
+/* scePthreadRwlockTimed* take microseconds from now, pthread_rwlock_timed* a point in time. */
+static GuestTime after(uint32_t usec) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME,&now);
+    const uint64_t ns=(uint64_t)now.tv_nsec+(uint64_t)usec*1000;
+    return (GuestTime){(int64_t)now.tv_sec+(int64_t)(ns/1000000000),(int64_t)(ns%1000000000)};
+}
+static ABI int32_t rw_timedread(Rwlock **r,uint32_t usec) { const GuestTime t=after(usec); return acquire(r,TIMED_READ,&t); }
+static ABI int32_t rw_timedwrite(Rwlock **r,uint32_t usec) { const GuestTime t=after(usec); return acquire(r,TIMED_WRITE,&t); }
 static ABI int32_t rw_unlock(Rwlock **handle) {
     if (!handle) return error(EINVAL);
     pthread_mutex_lock(&registry_lock);
@@ -142,6 +150,63 @@ static ABI int32_t rw_destroy(Rwlock **handle) {
     }
     pthread_mutex_unlock(&registry_lock); return error(e);
 }
+static ABI int32_t rwattr_init(void **attr) {
+    if (!attr) return error(EINVAL);
+    int32_t *a=calloc(4,sizeof(*a));
+    if (!a) return error(ENOMEM);
+    *attr=a; return 0;
+}
+static ABI int32_t rwattr_destroy(void **attr) {
+    if (!attr || !*attr) return error(EINVAL);
+    free(*attr); *attr=NULL; return 0;
+}
+static int32_t rwattr_get(int32_t *const *attr,int field,int32_t *out) {
+    if (!attr || !*attr || !out) return error(EINVAL);
+    *out=(*attr)[field]; return 0;
+}
+static int32_t rwattr_set(int32_t *const *attr,int field,int32_t value) {
+    if (!attr || !*attr) return error(EINVAL);
+    (*attr)[field]=value; return 0;
+}
+static ABI int32_t rwattr_get_shared(int32_t *const *a,int32_t *v) { return rwattr_get(a,0,v); }
+static ABI int32_t rwattr_get_type(int32_t *const *a,int32_t *v) { return rwattr_get(a,1,v); }
+static ABI int32_t rwattr_set_shared(int32_t *const *a,int32_t v) { return v ? error(EINVAL) : rwattr_set(a,0,v); }
+static ABI int32_t rwattr_set_type(int32_t *const *a,int32_t v) { return rwattr_set(a,1,v); }
+/* POSIX names return positive errno values. */
+static int32_t posix(int32_t r) { return r ? (int32_t)((uint32_t)r&0xffff) : 0; }
+static ABI int32_t posix_init(Rwlock **l,void *const *a) { return posix(rw_init(l,a,NULL)); }
+static ABI int32_t posix_destroy(Rwlock **l) { return posix(rw_destroy(l)); }
+static ABI int32_t posix_read(Rwlock **l) { return posix(rw_read(l)); }
+static ABI int32_t posix_write(Rwlock **l) { return posix(rw_write(l)); }
+static ABI int32_t posix_tryread(Rwlock **l) { return posix(rw_tryread(l)); }
+static ABI int32_t posix_trywrite(Rwlock **l) { return posix(rw_trywrite(l)); }
+static ABI int32_t posix_unlock(Rwlock **l) { return posix(rw_unlock(l)); }
+static ABI int32_t posix_timedread(Rwlock **l,const GuestTime *t) { return posix(acquire(l,TIMED_READ,t)); }
+static ABI int32_t posix_timedwrite(Rwlock **l,const GuestTime *t) { return posix(acquire(l,TIMED_WRITE,t)); }
+static ABI int32_t posix_reltimedread(Rwlock **l,uint32_t usec) { return posix(rw_timedread(l,usec)); }
+static ABI int32_t posix_reltimedwrite(Rwlock **l,uint32_t usec) { return posix(rw_timedwrite(l,usec)); }
+static ABI int32_t posix_setname(Rwlock **l,const char *name) { (void)l; (void)name; return 0; }
+static ABI int32_t posix_attr_init(void **a) { return posix(rwattr_init(a)); }
+static ABI int32_t posix_attr_destroy(void **a) { return posix(rwattr_destroy(a)); }
+static ABI int32_t posix_attr_get_shared(int32_t *const *a,int32_t *v) { return posix(rwattr_get_shared(a,v)); }
+static ABI int32_t posix_attr_get_type(int32_t *const *a,int32_t *v) { return posix(rwattr_get_type(a,v)); }
+static ABI int32_t posix_attr_set_shared(int32_t *const *a,int32_t v) { return posix(rwattr_set_shared(a,v)); }
+static ABI int32_t posix_attr_set_type(int32_t *const *a,int32_t v) { return posix(rwattr_set_type(a,v)); }
+static const RuntimeExport exports[]={
+    {"scePthreadRwlockattrInit",rwattr_init}, {"scePthreadRwlockattrDestroy",rwattr_destroy},
+    {"scePthreadRwlockattrGetpshared",rwattr_get_shared}, {"scePthreadRwlockattrSetpshared",rwattr_set_shared},
+    {"scePthreadRwlockattrGettype",rwattr_get_type}, {"scePthreadRwlockattrSettype",rwattr_set_type},
+    {"pthread_rwlock_init",posix_init}, {"pthread_rwlock_destroy",posix_destroy},
+    {"pthread_rwlock_rdlock",posix_read}, {"pthread_rwlock_wrlock",posix_write},
+    {"pthread_rwlock_tryrdlock",posix_tryread}, {"pthread_rwlock_trywrlock",posix_trywrite},
+    {"pthread_rwlock_unlock",posix_unlock},
+    {"pthread_rwlock_timedrdlock",posix_timedread}, {"pthread_rwlock_timedwrlock",posix_timedwrite},
+    {"pthread_rwlock_reltimedrdlock_np",posix_reltimedread}, {"pthread_rwlock_reltimedwrlock_np",posix_reltimedwrite},
+    {"pthread_rwlock_setname_np",posix_setname},
+    {"pthread_rwlockattr_init",posix_attr_init}, {"pthread_rwlockattr_destroy",posix_attr_destroy},
+    {"pthread_rwlockattr_getpshared",posix_attr_get_shared}, {"pthread_rwlockattr_setpshared",posix_attr_set_shared},
+    {"pthread_rwlockattr_gettype_np",posix_attr_get_type}, {"pthread_rwlockattr_settype_np",posix_attr_set_type},
+};
 uintptr_t runtime_rwlock_resolve(const char *name) {
     if (!strcmp(name,"6ULAa0fq4jA#libkernel")) return (uintptr_t)rw_init;
     if (!strcmp(name,"BB+kb08Tl9A#libkernel")) return (uintptr_t)rw_destroy;
@@ -152,7 +217,7 @@ uintptr_t runtime_rwlock_resolve(const char *name) {
     if (!strcmp(name,"+L98PIbGttk#libkernel")) return (uintptr_t)rw_unlock;
     if (!strcmp(name,"iPtZRWICjrM#libkernel")) return (uintptr_t)rw_timedread;
     if (!strcmp(name,"adh--6nIqTk#libkernel")) return (uintptr_t)rw_timedwrite;
-    return 0;
+    return RUNTIME_LOOKUP(exports,name);
 }
 void runtime_rwlock_report(void) {
     pthread_mutex_lock(&registry_lock);

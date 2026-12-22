@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <sched.h>
 #include <pthread.h>
+#include <stdarg.h>
 
 typedef struct {
     union { GuestCallback plain; void (ABI *with_arg)(void *); } callback;
@@ -21,12 +22,13 @@ static uint64_t capabilities;
 static _Atomic size_t guards_acquired, guards_released;
 static uint64_t stack_canary;
 static _Atomic size_t memory_calls;
-/* Dynamic TLS of linked modules: module IDs 2..7 (1 is the eboot's static TLS). */
-#define TLS_MODULES 8
+/* Dynamic TLS of linked modules: module IDs from 2 (1 is the eboot's static TLS). */
+#define TLS_MODULES RUNTIME_TLS_MODULES
 static struct { const void *data; uint64_t filesz, memsz; } tls_modules[TLS_MODULES];
 static _Thread_local unsigned char *tls_blocks[TLS_MODULES];
 static void *process_param;
 void runtime_set_procparam(void *param) { process_param=param; }
+void *runtime_procparam(void) { return process_param; }
 static ABI void *guest_procparam(void) { return process_param; }
 static void **application_heap_api;
 static ABI void guest_set_heap_api(void **api) {
@@ -40,6 +42,8 @@ void runtime_set_module_tls(uint64_t module, const void *data, uint64_t filesz, 
 }
 void runtime_set_libc_tls(const void *data, uint64_t filesz, uint64_t memsz) { runtime_set_module_tls(2,data,filesz,memsz); }
 static ABI void *guest_tls_get_addr(const uint64_t *index) {
+    void *own=index && index[0]==1 ? runtime_thread_static_tls(index[1]) : NULL; /* the eboot's own variables */
+    if (own) return own;
     if (!index || index[0]<2 || index[0]>=TLS_MODULES || !tls_modules[index[0]].data || index[1]>=tls_modules[index[0]].memsz) {
         fputs("STOP: unsupported TLS module/offset\n",stderr); exit(21);
     }
@@ -52,6 +56,17 @@ static ABI void *guest_tls_get_addr(const uint64_t *index) {
     return *block+index[1];
 }
 
+void runtime_unsupported(const char *format, ...) {
+    const char *mode=getenv("GOW3_MISSING_IMPORTS");
+    const int go_on=mode && !strcmp(mode,"continue");
+    char text[256];
+    va_list arguments;
+    va_start(arguments,format);
+    vsnprintf(text,sizeof(text),format,arguments);
+    va_end(arguments);
+    fprintf(stderr,"%s: %s\n",go_on ? "UNSUPPORTED" : "STOP",text);
+    if (!go_on) exit(21);
+}
 void runtime_start(uint64_t flags) {
     capabilities = flags;
     if (!(flags & 1)) return;
@@ -201,10 +216,15 @@ uintptr_t runtime_resolve(const char *name, int is_data) {
         if (!strcmp(name, "ZT4ODD2Ts9o#libSceLibcInternal")) return (uintptr_t)&need_libc_internal;
         static const char *progname = "eboot.bin";
         if (!strcmp(name, "djxxOmW6-aw#libkernel")) return (uintptr_t)&progname;
+        static const char *const no_variables[1], *const *environment = no_variables;
+        if (!strcmp(name, "+2thxYZ4syk#libkernel")) return (uintptr_t)&environment; /* environ */
+        static const uint32_t interrupting[4]; /* _sigintr: a signal set */
+        if (!strcmp(name, "nQVWJEGHObc#libkernel")) return (uintptr_t)interrupting;
         return 0;
     }
     /* Exact imports; the suffix is the exporting library. */
-    if (!strcmp(name, "bzQExy189ZI#libc")) return (uintptr_t)init_env;
+    /* capabilities 2: this libc's _init_env is not a plain RET, so its own code runs. */
+    if (!strcmp(name, "bzQExy189ZI#libc")) return capabilities & 2 ? 0 : (uintptr_t)init_env;
     if (!strcmp(name, "8G2LB+A3rzg#libc")) return (uintptr_t)guest_atexit;
     if (!strcmp(name, "tsvEmnenz48#libc")) return (uintptr_t)guest_cxa_atexit;
     if (!strcmp(name, "uMei1W9uyNo#libc")) return (uintptr_t)guest_libc_exit;
@@ -238,6 +258,8 @@ uintptr_t runtime_resolve(const char *name, int is_data) {
     if (memory) return memory;
     uintptr_t kernel = runtime_kernel_resolve(name);
     if (kernel) return kernel;
+    uintptr_t common = runtime_common_resolve(name);
+    if (common) return common;
     uintptr_t services = runtime_services_resolve(name);
     if (services) return services;
     uintptr_t ajm = runtime_ajm_resolve(name);
@@ -258,8 +280,9 @@ uintptr_t runtime_resolve(const char *name, int is_data) {
 }
 static const struct { const char *nid, *symbol; } import_names[]={
 #include "import_names.inc"
+#include "engine_names.inc"
 };
-/* Symbol name for a scoped NID, or NULL when this eboot/libc never imports it. */
+/* Symbol name for a scoped NID, or NULL when no known game or runtime table names it. */
 const char *runtime_symbol(const char *nid) {
     for (size_t i=0;i<sizeof(import_names)/sizeof(*import_names);++i)
         if (!strcmp(nid,import_names[i].nid)) return import_names[i].symbol;

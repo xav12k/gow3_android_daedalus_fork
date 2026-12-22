@@ -32,8 +32,9 @@
 typedef void *(ABI *GuestEntry)(void *);
 typedef struct ThreadAttr {
     uint32_t magic;
-    int detached, policy, prio, inherit;
+    int detached, policy, prio, inherit, scope;
     uint64_t stack, guard, affinity;
+    void *stack_address;
     struct ThreadAttr *next;
 } ThreadAttr;
 typedef struct GuestThread {
@@ -205,6 +206,7 @@ static ABI int32_t attr_get(void *thread,ThreadAttr **out) {
     ThreadAttr *next=a->next;
     *a=t->attr; a->magic=ATTR_MAGIC; a->next=next;
     a->detached=t->detached;
+    if (t->guest_stack) { a->stack_address=t->guest_stack; a->stack=t->guest_stack_size; }
     return 0;
 }
 static ABI int32_t attr_set_stack(ThreadAttr **slot,uint64_t size) {
@@ -261,6 +263,50 @@ static ABI int32_t attr_set_guard(ThreadAttr **slot,uint64_t size) {
     ThreadAttr *a=find_attr(slot);
     if (!a) return ERR(22);
     a->guard=size; return 0;
+}
+static ABI int32_t attr_get_guard(ThreadAttr **slot,uint64_t *size) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !size) return ERR(22);
+    *size=a->guard; return 0;
+}
+static ABI int32_t attr_get_policy(ThreadAttr **slot,int *policy) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !policy) return ERR(22);
+    *policy=a->policy; return 0;
+}
+static ABI int32_t attr_get_inherit(ThreadAttr **slot,int *inherit) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !inherit) return ERR(22);
+    *inherit=a->inherit; return 0;
+}
+static ABI int32_t attr_set_scope(ThreadAttr **slot,int scope) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || (scope!=0 && scope!=2)) return ERR(22);
+    a->scope=scope; return 0;
+}
+static ABI int32_t attr_get_scope(ThreadAttr **slot,int *scope) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !scope) return ERR(22);
+    *scope=a->scope; return 0;
+}
+/* A stack the guest supplies is recorded only: every thread gets its own below 1 TiB. */
+static ABI int32_t attr_set_stack_address(ThreadAttr **slot,void *address) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !address) return ERR(22);
+    a->stack_address=address; return 0;
+}
+static ABI int32_t attr_get_stack_address(ThreadAttr **slot,void **address) {
+    ThreadAttr *a=find_attr(slot);
+    if (!a || !address) return ERR(22);
+    *address=a->stack_address; return 0;
+}
+static ABI int32_t attr_set_stack_range(ThreadAttr **slot,void *address,uint64_t size) {
+    int32_t e=address ? attr_set_stack(slot,size) : ERR(22);
+    return e ? e : attr_set_stack_address(slot,address);
+}
+static ABI int32_t attr_get_stack_range(ThreadAttr **slot,void **address,uint64_t *size) {
+    int32_t e=address && size ? attr_get_stack(slot,size) : ERR(22);
+    return e ? e : attr_get_stack_address(slot,address);
 }
 
 /* Linux thread names hold 15 characters; longer ones would be rejected. */
@@ -355,7 +401,12 @@ static ABI int32_t thread_detach(GuestThread *t) {
 }
 static ABI __attribute__((noreturn)) void thread_exit(void *value) {
     GuestThread *t=runtime_thread_current();
-    if (t->host_owned) { fputs("STOP: pthread_exit on host-owned/main thread\n",stderr); exit(21); }
+    if (t->host_owned) {
+        /* The main thread may end while the others go on; the process lives until they do. */
+        printf("Runtime: the main thread '%s' ended; the others go on\n",t->name);
+        fflush(stdout);
+        for (;;) sleep(3600);
+    }
     t->result=value;
     /* No host unwinder: guest frames have no registered FDEs. */
     exit_longjmp(t);
@@ -387,6 +438,46 @@ static ABI int32_t thread_rename(GuestThread *t,const char *name) {
     return 0;
 }
 static ABI int32_t thread_equal(GuestThread *a,GuestThread *b) { return a==b; }
+static ABI int32_t thread_get_name(GuestThread *t,char *name) { /* 32 bytes */
+    if (!find_thread(t)) return ERR(3);
+    if (!name) return ERR(22);
+    memcpy(name,t->name,sizeof(t->name)); return 0;
+}
+static ABI int32_t thread_get_schedule(GuestThread *t,int *policy,int *param) {
+    if (!find_thread(t)) return ERR(3);
+    if (!policy || !param) return ERR(22);
+    *policy=t->attr.policy; *param=t->attr.prio; return 0;
+}
+static ABI int32_t thread_set_schedule(GuestThread *t,int policy,const int *param) {
+    if (!find_thread(t)) return ERR(3);
+    if (!param || policy<1 || policy>3) return ERR(22);
+    t->attr.policy=policy; t->attr.prio=*param; return 0;
+}
+/* FIFO and round robin (1 and 3); 256 is the highest PS4 priority and 767 the lowest. */
+static ABI int32_t schedule_highest(int policy) { return policy==1 || policy==3 ? 256 : 22; }
+static ABI int32_t schedule_lowest(int policy) { return policy==1 || policy==3 ? 767 : 22; }
+static ABI int32_t thread_id(void) {
+#ifdef _WIN32
+    return (int32_t)GetCurrentThreadId();
+#else
+    return (int32_t)syscall(SYS_gettid);
+#endif
+}
+/* Threads are never cancelled: the state (0, 1) and type (0, 2) are what the guest set. */
+static _Thread_local int cancel_state, cancel_type;
+static int32_t cancel_set(int *slot,int value,int other,int *old) {
+    if (value!=0 && value!=other) return ERR(22);
+    if (old) *old=*slot;
+    *slot=value; return 0;
+}
+static ABI int32_t thread_cancel_state(int state,int *old) { return cancel_set(&cancel_state,state,1,old); }
+static ABI int32_t thread_cancel_type(int type,int *old) { return cancel_set(&cancel_type,type,2,old); }
+static ABI void thread_test_cancel(void) {}
+/* Static TLS of the calling thread, as __tls_get_addr(module 1, offset) finds it. */
+void *runtime_thread_static_tls(uint64_t offset) {
+    GuestThread *t=runtime_thread_current();
+    return offset<tls_memsz ? t->tls_block+offset : NULL;
+}
 
 /* POSIX (libScePosix) variants return positive errno values. */
 static int32_t posix(int32_t r) { return r ? (int32_t)((uint32_t)r&0xffff) : 0; }
@@ -398,6 +489,79 @@ static ABI int32_t posix_attr_set_param(ThreadAttr **a,const int *p) { return po
 static ABI int32_t posix_create(GuestThread **t,ThreadAttr **a,GuestEntry e,void *arg) { return posix(create(t,a,e,arg,"posix")); }
 static ABI int32_t posix_create_name(GuestThread **t,ThreadAttr **a,GuestEntry e,void *arg,const char *name) { return posix(create(t,a,e,arg,name)); }
 static ABI int32_t posix_join(GuestThread *t,void **r) { return posix(thread_join(t,r)); }
+static ABI int32_t posix_timedjoin(GuestThread *t,void **r,const void *until) { (void)until; return posix(thread_join(t,r)); }
+static ABI int32_t posix_attr_get(void *t,ThreadAttr **a) { return posix(attr_get(t,a)); }
+static ABI int32_t posix_attr_get_detach(ThreadAttr **a,int *v) { return posix(attr_get_detach(a,v)); }
+static ABI int32_t posix_attr_get_guard(ThreadAttr **a,uint64_t *v) { return posix(attr_get_guard(a,v)); }
+static ABI int32_t posix_attr_set_guard(ThreadAttr **a,uint64_t v) { return posix(attr_set_guard(a,v)); }
+static ABI int32_t posix_attr_get_inherit(ThreadAttr **a,int *v) { return posix(attr_get_inherit(a,v)); }
+static ABI int32_t posix_attr_set_inherit(ThreadAttr **a,int v) { return posix(attr_set_inherit(a,v)); }
+static ABI int32_t posix_attr_get_param(ThreadAttr **a,int *v) { return posix(attr_get_param(a,v)); }
+static ABI int32_t posix_attr_get_policy(ThreadAttr **a,int *v) { return posix(attr_get_policy(a,v)); }
+static ABI int32_t posix_attr_set_policy(ThreadAttr **a,int v) { return posix(attr_set_policy(a,v)); }
+static ABI int32_t posix_attr_get_scope(ThreadAttr **a,int *v) { return posix(attr_get_scope(a,v)); }
+static ABI int32_t posix_attr_set_scope(ThreadAttr **a,int v) { return posix(attr_set_scope(a,v)); }
+static ABI int32_t posix_attr_get_stack(ThreadAttr **a,uint64_t *v) { return posix(attr_get_stack(a,v)); }
+static ABI int32_t posix_attr_get_stack_range(ThreadAttr **a,void **p,uint64_t *v) { return posix(attr_get_stack_range(a,p,v)); }
+static ABI int32_t posix_attr_set_stack_range(ThreadAttr **a,void *p,uint64_t v) { return posix(attr_set_stack_range(a,p,v)); }
+static ABI int32_t posix_attr_get_stack_address(ThreadAttr **a,void **p) { return posix(attr_get_stack_address(a,p)); }
+static ABI int32_t posix_attr_set_stack_address(ThreadAttr **a,void *p) { return posix(attr_set_stack_address(a,p)); }
+/* The cpuset variants: a mask of any size, of which a PS4 has the low 7 or 8 bits. */
+static ABI int32_t posix_attr_get_affinity(ThreadAttr **a,uint64_t size,uint64_t *mask) {
+    if (size<8) return 34; /* ERANGE */
+    if (mask) memset(mask,0,size);
+    return posix(attr_affinity(a,mask));
+}
+static ABI int32_t posix_attr_set_affinity(ThreadAttr **a,uint64_t size,const uint64_t *mask) {
+    return size<8 || !mask ? 22 : posix(attr_set_affinity(a,*mask));
+}
+static ABI int32_t posix_get_affinity(GuestThread *t,uint64_t size,uint64_t *mask) {
+    if (size<8) return 34;
+    if (mask) memset(mask,0,size);
+    return posix(thread_get_affinity(t,mask));
+}
+static ABI int32_t posix_set_affinity(GuestThread *t,uint64_t size,const uint64_t *mask) {
+    return size<8 || !mask ? 22 : posix(thread_set_affinity(t,*mask));
+}
+static ABI int32_t posix_detach(GuestThread *t) { return posix(thread_detach(t)); }
+static ABI int32_t posix_set_prio(GuestThread *t,int v) { return posix(thread_set_prio(t,v)); }
+static ABI int32_t posix_get_schedule(GuestThread *t,int *policy,int *param) { return posix(thread_get_schedule(t,policy,param)); }
+static ABI int32_t posix_set_schedule(GuestThread *t,int policy,const int *param) { return posix(thread_set_schedule(t,policy,param)); }
+static ABI int32_t posix_rename(GuestThread *t,const char *name) { return posix(thread_rename(t,name)); }
+static ABI void posix_set_name(GuestThread *t,const char *name) { thread_rename(t,name); }
+static ABI int32_t posix_get_name(GuestThread *t,char *name) { return posix(thread_get_name(t,name)); }
+static ABI int32_t posix_cancel_state(int v,int *old) { return posix(thread_cancel_state(v,old)); }
+static ABI int32_t posix_cancel_type(int v,int *old) { return posix(thread_cancel_type(v,old)); }
+static const RuntimeExport exports[]={
+    {"scePthreadAttrGetguardsize",attr_get_guard}, {"scePthreadAttrGetschedpolicy",attr_get_policy},
+    {"scePthreadAttrGetinheritsched",attr_get_inherit}, {"scePthreadAttrGetscope",attr_get_scope},
+    {"scePthreadAttrSetscope",attr_set_scope}, {"scePthreadAttrGetstack",attr_get_stack_range},
+    {"scePthreadAttrSetstack",attr_set_stack_range}, {"scePthreadAttrGetstackaddr",attr_get_stack_address},
+    {"scePthreadAttrSetstackaddr",attr_set_stack_address},
+    {"scePthreadGetname",thread_get_name}, {"scePthreadGetthreadid",thread_id},
+    {"scePthreadGetschedparam",thread_get_schedule}, {"scePthreadSetschedparam",thread_set_schedule},
+    {"scePthreadSetcancelstate",thread_cancel_state}, {"scePthreadSetcanceltype",thread_cancel_type},
+    {"scePthreadTestcancel",thread_test_cancel},
+    {"sched_get_priority_max",schedule_highest}, {"sched_get_priority_min",schedule_lowest},
+    {"pthread_attr_get_np",posix_attr_get}, {"pthread_attr_getdetachstate",posix_attr_get_detach},
+    {"pthread_attr_getguardsize",posix_attr_get_guard}, {"pthread_attr_setguardsize",posix_attr_set_guard},
+    {"pthread_attr_getinheritsched",posix_attr_get_inherit}, {"pthread_attr_setinheritsched",posix_attr_set_inherit},
+    {"pthread_attr_getschedparam",posix_attr_get_param},
+    {"pthread_attr_getschedpolicy",posix_attr_get_policy}, {"pthread_attr_setschedpolicy",posix_attr_set_policy},
+    {"pthread_attr_getscope",posix_attr_get_scope}, {"pthread_attr_setscope",posix_attr_set_scope},
+    {"pthread_attr_getstacksize",posix_attr_get_stack},
+    {"pthread_attr_getstack",posix_attr_get_stack_range}, {"pthread_attr_setstack",posix_attr_set_stack_range},
+    {"pthread_attr_getstackaddr",posix_attr_get_stack_address}, {"pthread_attr_setstackaddr",posix_attr_set_stack_address},
+    {"pthread_attr_getaffinity_np",posix_attr_get_affinity}, {"pthread_attr_setaffinity_np",posix_attr_set_affinity},
+    {"pthread_getaffinity_np",posix_get_affinity}, {"pthread_setaffinity_np",posix_set_affinity},
+    {"pthread_detach",posix_detach}, {"pthread_equal",thread_equal}, {"pthread_yield",thread_yield},
+    {"pthread_timedjoin_np",posix_timedjoin}, {"pthread_setprio",posix_set_prio},
+    {"pthread_getschedparam",posix_get_schedule}, {"pthread_setschedparam",posix_set_schedule},
+    {"pthread_rename_np",posix_rename}, {"pthread_set_name_np",posix_set_name}, {"pthread_getname_np",posix_get_name},
+    {"pthread_getthreadid_np",thread_id},
+    {"pthread_setcancelstate",posix_cancel_state}, {"pthread_setcanceltype",posix_cancel_type},
+    {"pthread_testcancel",thread_test_cancel},
+};
 
 uintptr_t runtime_thread_resolve(const char *name) {
     static const struct { const char *nid; void *fn; } table[]={
@@ -423,7 +587,7 @@ uintptr_t runtime_thread_resolve(const char *name) {
     };
     for (size_t i=0;i<sizeof(table)/sizeof(*table);++i)
         if (!strcmp(name,table[i].nid)) return (uintptr_t)table[i].fn;
-    return 0;
+    return RUNTIME_LOOKUP(exports,name);
 }
 void runtime_thread_report(void) {
     pthread_mutex_lock(&lock);

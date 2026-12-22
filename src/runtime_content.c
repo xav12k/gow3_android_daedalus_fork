@@ -63,7 +63,7 @@ static void require_initialized(void) {
     if (!initialized) { fputs("STOP: AppContent query before initialization\n",stderr); exit(21); }
 }
 static ABI int32_t param_int(uint32_t id,int32_t *out) {
-    require_initialized();
+    require_provider(); /* needs no initialization on the console either */
     if (id>4 || !out) return PARAMETER;
     memcpy(out,&parameters[id],4); ++queries;
     printf("Runtime: AppContent parameter %u = %d\n",id,*out);
@@ -71,7 +71,7 @@ static ABI int32_t param_int(uint32_t id,int32_t *out) {
 }
 static ABI int32_t addon_list(uint32_t service,void *list,uint32_t capacity,uint32_t *hits) {
     require_initialized();
-    if (service) { fputs("STOP: nonzero AppContent service label unsupported\n",stderr); exit(21); }
+    if (service>7) return PARAMETER; /* linked titles have labels 1 to 7 */
     if ((!capacity || !list) && !hits) return PARAMETER;
     /* No add-ons are mounted by this provider. Never touch unused list slots. */
     if (hits) *hits=0;
