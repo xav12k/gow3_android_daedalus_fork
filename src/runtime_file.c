@@ -14,6 +14,9 @@
 #include <limits.h>
 #include <pthread.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <sys/prctl.h>
+#endif
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -295,12 +298,25 @@ static void touch_for_write(void *buffer,uint64_t size) {
         *b=*b;
     }
 }
+/* Diagnostics: who read which bytes, and what the first bytes of the data look like. */
+static void trace_head(const char *kind,int fd,uint64_t size,int64_t offset,int64_t n,const void *buffer) {
+    static unsigned traced;
+    if (traced>=400 || fd<0 || fd>=MAX_FILES) return;
+    ++traced;
+    char thread[32]="?"; 
+#ifdef __ANDROID__
+    prctl(PR_GET_NAME,(unsigned long)thread,0,0,0);
+#endif
+    char hex[100]; hex[0]=0;
+    if (n>=48 && buffer) { const unsigned char *b=buffer; for (int i=0;i<48;++i) snprintf(hex+i*2,sizeof(hex)-i*2,"%02x",b[i]); }
+    printf("Runtime: %s(%s, %llu @%lld) -> %lld [%s] head=%s\n",kind,files[fd].path,(unsigned long long)size,(long long)offset,(long long)n,thread,hex);
+}
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
     touch_for_write(buffer,size);
     ssize_t n=host_read(h,buffer,size);
-    { static unsigned traced; if (traced<300 && fd>=0 && fd<MAX_FILES) { ++traced; printf("Runtime: read(%s, %llu) -> %lld\n",files[fd].path,(unsigned long long)size,(long long)n); } }
+    trace_head("read",fd,size,-1,n,buffer);
     if (n<0) { if (audio_trace()) printf("Audio trace: read(fd %d, %llu) failed, errno %d\n",fd,(unsigned long long)size,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
@@ -310,7 +326,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     if (h<0) return -EBADF;
     touch_for_write(buffer,size);
     ssize_t n=pread(h,buffer,size,offset);
-    { static unsigned traced; if (traced<300 && fd>=0 && fd<MAX_FILES) { ++traced; printf("Runtime: pread(%s, %llu @%lld) -> %lld\n",files[fd].path,(unsigned long long)size,(long long)offset,(long long)n); } }
+    trace_head("pread",fd,size,offset,n,buffer);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;

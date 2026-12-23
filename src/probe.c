@@ -361,7 +361,7 @@ static void fault(int sig, siginfo_t *info, void *context) {
         }
         /* Code of the crashed function and its callers, for offline disassembly. */
         {
-            static const struct { uint64_t address, bytes; } extra[]={{0x1fa4820,0x1e0},{0x1f9efc0,0x600},{0x2b612d0,0x100}};
+            static const struct { uint64_t address, bytes; } extra[]={{0x2b36c70,0x1c0},{0x2b36fc0,0x400},{0x1f93790,0x140},{0x1f9f5c0,0x200}};
             for (unsigned e=0;e<sizeof(extra)/sizeof(*extra);++e) {
                 for (uint64_t row=0;row<extra[e].bytes;row+=32) {
                     unsigned char buf[32];
