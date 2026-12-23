@@ -294,6 +294,22 @@ static void fault(int sig, siginfo_t *info, void *context) {
             for (int k=0;k<24;++k) { uint64_t v=sp[k]; if (v-(uint64_t)(uintptr_t)image<0x10000000) n+=snprintf(line+n,sizeof(line)-n," %d:%lx",k,(unsigned long)(v-(uintptr_t)image)); }
             line[n++]='\n';
             written_=write(2,line,n); (void)written_;
+            /* Code windows for offline disassembly: around the fault, and around the caller
+             * (the return address above the frame pointer) and its caller. */
+            uint64_t targets[3]={rip,0,0};
+            const uint64_t *fp=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RBP];
+            if ((uintptr_t)fp>=0x800000000ull) { targets[1]=fp[1]; const uint64_t *fp2=(const uint64_t *)(uintptr_t)fp[0]; if ((uintptr_t)fp2>=0x800000000ull) targets[2]=fp2[1]; }
+            for (int t=0;t<3;++t) {
+                if (!targets[t] || targets[t]-(uint64_t)(uintptr_t)image>=0x10000000) continue;
+                const unsigned char *base=(const unsigned char *)(uintptr_t)(targets[t]-0x100);
+                const uint64_t off=(uint64_t)(base-(const unsigned char *)image);
+                for (int row=0;row<0x120;row+=32) {
+                    n=snprintf(line,sizeof(line),"CODE %lx:",(unsigned long)(off+row));
+                    for (int k=0;k<32;++k) n+=snprintf(line+n,sizeof(line)-n,"%02x",base[row+k]);
+                    line[n++]='\n';
+                    written_=write(2,line,n); (void)written_;
+                }
+            }
         }
     }
     if (gpu_enabled) gow3gpu_dump_guest_writes(context);
