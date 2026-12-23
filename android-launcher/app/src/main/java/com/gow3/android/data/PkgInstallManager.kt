@@ -331,7 +331,15 @@ internal class PkgInstallManager(
             throw IOException(localized("Content extracted, but the folder could not be selected", "Conteúdo extraído, mas não foi possível selecionar a pasta"))
         return if (update)
             localized("Update ${title} installed directly into ${dest.path}.", "Update ${title} instalado diretamente em ${dest.path}.")
-        else localized("Game ${title} installed directly into ${dest.path}.", "Jogo ${title} instalado diretamente em ${dest.path}.")
+        else {
+            // A PKG built from a bad dump unpacks without an error, but the empty files are inside it.
+            val check = runCatching { GameFileCheck.run(dest) }.getOrNull()
+            localized("Game ${title} installed directly into ${dest.path}.", "Jogo ${title} instalado diretamente em ${dest.path}.") +
+                (if (check == null) "" else "\n\n" + GameFileCheck.describe(check)) +
+                (if (check?.damaged == true) "\n\n" + localized(
+                    "These files came out of the PKG like this. Installing the same PKG again will not help.",
+                    "Esses arquivos saíram assim do PKG. Instalar o mesmo PKG de novo não vai resolver.") else "")
+        }
     }
 
     private fun isNested(dir: File, ancestor: File): Boolean {

@@ -181,6 +181,14 @@ static void *check_thread(void *p) {
     GameCheck *c=p;
     char dir[600];
     clock_gettime(CLOCK_MONOTONIC,&c->begin);
+    {   /* Which copy of the game is this? The folder may be reached through a link. */
+        char real[PATH_MAX]; struct stat s; struct tm t;
+        char when[32]="?";
+        snprintf(dir,sizeof(dir),"%s/pac",c->root);
+        const char *shown=realpath(dir,real) ? real : dir;
+        if (!stat(dir,&s) && localtime_r(&s.st_mtime,&t)) strftime(when,sizeof(when),"%Y-%m-%d %H:%M",&t);
+        printf("Game check: folder %s, written %s\n",shown,when);
+    }
     snprintf(dir,sizeof(dir),"%s/pac/menu",c->root); check_tree(c,dir,0,0);
     snprintf(dir,sizeof(dir),"%s/pac/misc",c->root); check_tree(c,dir,0,0);
     check_summary(c,"pac/menu and pac/misc");

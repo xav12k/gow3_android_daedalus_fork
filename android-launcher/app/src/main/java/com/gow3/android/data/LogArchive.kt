@@ -34,15 +34,19 @@ internal object LogArchive {
     /**
      * A short version of [log] for the clipboard: the raw code and memory dumps and the memory pool chatter are
      * left out, long lines are cut, and when it is still too long the middle goes, because the start (phone,
-     * driver, settings) and the end (the crash) matter most. The full log goes out through share or export.
+     * driver, settings) and the end (the crash) matter most. The result of the game file check is moved to the
+     * top, without its list of files. The full log goes out through share or export.
      */
     fun shortText(log: File, limit: Int = COPY_LIMIT): String {
-        val lines = log.useLines { all ->
-            all.filterNot { it.startsWith("CODE ") || it.startsWith("MEM ") || it.startsWith("Runtime: memory pool range ") }
+        val (check, lines) = log.useLines { all ->
+            all.filterNot {
+                it.startsWith("CODE ") || it.startsWith("MEM ") || it.startsWith("Runtime: memory pool range ") ||
+                    it.startsWith("Game check: EMPTY FILE") || it.startsWith("Game check: starts with zeros")
+            }
                 .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }
-                .toList()
+                .partition { it.startsWith("Game check") || it.contains("ltst_lt_wwe19_ps4.pac is ") }
         }
-        val text = lines.joinToString("\n")
+        val text = (check.take(40) + lines).joinToString("\n")
         if (text.length <= limit) return text
         val head = text.take(minOf(COPY_HEAD, limit / 4)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"

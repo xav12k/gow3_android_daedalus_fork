@@ -19,11 +19,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gow3.android.R
+import com.gow3.android.data.GameFileCheck
 import com.gow3.android.data.Gow3Ini
 import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.components.ScreenColumn
@@ -108,6 +113,9 @@ internal fun HomeScreen(
     when (section) {
         HomeSection.FILES -> {
             val focus = rememberRowFocus("game")
+            val scope = rememberCoroutineScope()
+            var checking by remember { mutableStateOf(false) }
+            var checkMessage by remember(gameDir, pkgGeneration) { mutableStateOf<String?>(null) }
             SettingsList {
                 SettingsHeading("Game files")
                 ActionRow(
@@ -120,6 +128,26 @@ internal fun HomeScreen(
                     updateDir ?: stringResource(R.string.update_folder_not_set), "CHANGE",
                     onClick = onChooseUpdateFolder,
                 )
+                ActionRow(
+                    "check", focus, "Check game files", "Looks for empty (damaged) files in the game folder.",
+                    if (checking) "CHECKING" else "CHECK", enabled = gameDir != null && !checking && !pkgInstallBusy,
+                    onClick = {
+                        val folder = gameDir
+                        if (folder != null) {
+                            checking = true
+                            checkMessage = "Checking $folder. This can take a minute."
+                            scope.launch {
+                                val text = withContext(Dispatchers.IO) {
+                                    runCatching { GameFileCheck.describe(GameFileCheck.run(File(folder))) }
+                                        .getOrElse { "The check failed: ${it.message}" }
+                                }
+                                checkMessage = "$text\nFolder: $folder"
+                                checking = false
+                            }
+                        }
+                    },
+                )
+                checkMessage?.let { SettingsNote(it) }
                 SettingsHeading("Install from a package")
                 ActionRow(
                     "pkg", focus, stringResource(R.string.pkg_install), "Install the base game from a .pkg file.",

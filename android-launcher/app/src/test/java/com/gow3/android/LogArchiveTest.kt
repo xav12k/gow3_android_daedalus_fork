@@ -1,5 +1,6 @@
 package com.gow3.android
 
+import com.gow3.android.data.GameFileCheck
 import com.gow3.android.data.LogArchive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,12 +94,29 @@ class LogArchiveTest {
     @Test
     fun shortTextDropsDumpsAndKeepsBothEnds() {
         val log = File(tempDir(), "android-game.log")
-        val middle = (1..4000).joinToString("\n") { "Runtime: open(/app0/file$it.pac) -> fd 3" }
+        val middle = "Game check: EMPTY FILE, 1 bytes of zeros: pac/a.pac\nGame check (whole game): 9 pac files\n" + (1..4000).joinToString("\n") { "Runtime: open(/app0/file$it.pac) -> fd 3" }
         log.writeText("first line\nCODE 10:00ff\nMEM rax 0:00\nRuntime: memory pool range reserved at 0x1\n$middle\nGuest fault at the end")
         val text = LogArchive.shortText(log, 10_000)
         assertTrue(text.length <= 10_000)
-        assertTrue(text.startsWith("first line\n"))
+        assertTrue(text.startsWith("Game check (whole game): 9 pac files\nfirst line\n"))
+        assertFalse(text.contains("EMPTY FILE"))
         assertTrue(text.endsWith("Guest fault at the end"))
         assertFalse(text.contains("CODE 10") || text.contains("MEM rax") || text.contains("memory pool range"))
+    }
+
+    @Test
+    fun gameFileCheckFindsEmptyFiles() {
+        val game = tempDir()
+        val pac = File(game, "pac/menu").apply { mkdirs() }
+        File(pac, "good.pac").writeText("EPK8 data")
+        File(pac, "empty.pac").writeBytes(ByteArray(12288))
+        File(pac, "late.pac").writeBytes(ByteArray(70000).also { it[69999] = 1 })
+        File(pac, "note.txt").writeBytes(ByteArray(10))
+        val result = GameFileCheck.run(game)
+        assertEquals(3, result.files)
+        assertEquals(1, result.empty)
+        assertEquals(1, result.partlyEmpty)
+        assertEquals(0, result.unreadable)
+        assertTrue(result.damaged)
     }
 }
