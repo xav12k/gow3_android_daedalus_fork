@@ -84,6 +84,7 @@ internal fun LauncherScreen(
     onChooseUpdateFolder: () -> Unit,
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
+    onRepairFromPkg: () -> Unit,
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
@@ -99,7 +100,7 @@ internal fun LauncherScreen(
     @Composable
     fun home(section: HomeSection) = HomeScreen(
         section, onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg,
-        onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration,
+        onInstallUpdatePkg, onRepairFromPkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration,
     )
 
     if (settingsOpen && tab != LauncherTab.PLAY) {

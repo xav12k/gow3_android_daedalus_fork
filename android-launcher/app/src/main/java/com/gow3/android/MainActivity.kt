@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                     onChooseUpdateFolder = { gameFolderManager.chooseUpdateFolder() },
                     onInstallBasePkg = { pkgInstallManager.pickBasePkg() },
                     onInstallUpdatePkg = { pkgInstallManager.pickUpdatePkg() },
+                    onRepairFromPkg = { pkgInstallManager.pickRepairPkg() },
                     pkgInstallBusy = pkgBusy.value,
                     pkgInstallMessage = pkgMessage.value,
                     pkgGeneration = pkgGeneration.intValue,

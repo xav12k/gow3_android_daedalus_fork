@@ -70,6 +70,7 @@ internal fun HomeScreen(
     onChooseUpdateFolder: () -> Unit,
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
+    onRepairFromPkg: () -> Unit,
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
@@ -156,6 +157,12 @@ internal fun HomeScreen(
                 ActionRow(
                     "pkgu", focus, stringResource(R.string.pkg_update), "Install an update .pkg on top of the game.",
                     "INSTALL", enabled = !pkgInstallBusy, onClick = onInstallUpdatePkg,
+                )
+                ActionRow(
+                    "repair", focus, "Repair from PKG",
+                    "Compares the game folder with your base game PKG and replaces only the damaged parts. " +
+                        "No extra space needed. If you installed an update, install it again afterwards.",
+                    "REPAIR", enabled = gameDir != null && !checking && !pkgInstallBusy, onClick = onRepairFromPkg,
                 )
                 if (pkgInstallMessage != null) SettingsNote(pkgInstallMessage)
             }

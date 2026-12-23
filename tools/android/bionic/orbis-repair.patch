@@ -1,0 +1,250 @@
+diff --git a/orbis-pkg-util/src/cli.rs b/orbis-pkg-util/src/cli.rs
+index 3f90b17..680911c 100644
+--- a/orbis-pkg-util/src/cli.rs
++++ b/orbis-pkg-util/src/cli.rs
+@@ -30,6 +30,17 @@ pub enum Command {
+         quiet: bool,
+     },
+ 
++    /// Compare an extracted folder with the PKG and rewrite only the parts that differ
++    Repair {
++        /// Path to the PKG file
++        #[arg(value_name = "PKG_FILE")]
++        pkg_path: PathBuf,
++
++        /// Folder that the PKG was extracted to
++        #[arg(value_name = "DIR")]
++        folder: PathBuf,
++    },
++
+     /// Display information about a PKG file
+     Info {
+         /// Path to the PKG file
+diff --git a/orbis-pkg-util/src/extract/mod.rs b/orbis-pkg-util/src/extract/mod.rs
+index 2a2dadd..1c2e19c 100644
+--- a/orbis-pkg-util/src/extract/mod.rs
++++ b/orbis-pkg-util/src/extract/mod.rs
+@@ -1,4 +1,5 @@
+ mod error;
++mod repair;
+ 
+ pub use self::error::ExtractError;
+ 
+@@ -116,8 +117,17 @@ impl<'a, R: AsRef<[u8]> + Sync, P: ExtractProgress> PkgExtractor<'a, R, P> {
+     /// Directories are created sequentially, then all files are extracted
+     /// in parallel using rayon.
+     pub fn extract_pfs(&self, output: impl AsRef<Path>) -> Result<(), ExtractError> {
+-        let output = output.as_ref();
++        self.process_pfs(output.as_ref(), false)
++    }
++
++    /// Compares an already extracted folder with the PFS contents and rewrites, in
++    /// place, only the blocks that differ. Blocks that cannot be read from the PKG are
++    /// reported and left alone. `sce_sys` is not touched.
++    pub fn repair(&self, output: impl AsRef<Path>) -> Result<(), ExtractError> {
++        self.process_pfs(output.as_ref(), true)
++    }
+ 
++    fn process_pfs(&self, output: &Path, repair: bool) -> Result<(), ExtractError> {
+         // Get PFS image and encryption key.
+         let pfs_image = self.pkg.get_pfs_image().ok_or(ExtractError::NoPfsImage)?;
+ 
+@@ -190,6 +200,11 @@ impl<'a, R: AsRef<[u8]> + Sync, P: ExtractProgress> PkgExtractor<'a, R, P> {
+             })?;
+         }
+ 
++        if repair {
++            repair::repair_files(&files);
++            return Ok(());
++        }
++
+         // Phase 3: Extract all files in parallel.
+         let overwrite = self.overwrite;
+ 
+diff --git a/orbis-pkg-util/src/extract/repair.rs b/orbis-pkg-util/src/extract/repair.rs
+new file mode 100644
+index 0000000..af51902
+--- /dev/null
++++ b/orbis-pkg-util/src/extract/repair.rs
+@@ -0,0 +1,154 @@
++//! In-place repair of an extracted game folder (added for the Android launcher).
++//!
++//! The output is read by the launcher: `REPAIR-PROGRESS <percent>`, a few
++//! `REPAIR-FIXED|BAD|EMPTY|FAILED <file>` lines and one `REPAIR-SUMMARY` line.
++
++use super::FileWork;
++use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
++use std::fs::{File, OpenOptions};
++use std::io;
++use std::os::unix::fs::FileExt;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++
++/// One compressed block of the inner image, so one bad block costs only itself.
++const BLOCK: usize = 0x10000;
++/// Names printed per kind; the summary always has the full counts.
++const LISTED: u64 = 40;
++
++#[derive(Default)]
++struct Counts {
++    fixed: AtomicU64,
++    fixed_bytes: AtomicU64,
++    bad: AtomicU64,
++    empty: AtomicU64,
++    failed: AtomicU64,
++    done: AtomicU64,
++    percent: AtomicU64,
++}
++
++fn report(counter: &AtomicU64, kind: &str, name: &str, detail: &str) {
++    if counter.fetch_add(1, Relaxed) < LISTED {
++        println!("REPAIR-{kind} {name}{detail}");
++    }
++}
++
++pub(super) fn repair_files(files: &[FileWork<'_>]) {
++    let total: u64 = files.iter().map(|work| work.file.len()).sum();
++    let counts = Counts::default();
++
++    files.par_iter().for_each(|work| {
++        let name = work.pfs_path.trim_matches('/');
++
++        if let Err(e) = repair_single_file(work, name, total, &counts) {
++            report(&counts.failed, "FAILED", name, &format!(": {e}"));
++        }
++    });
++
++    println!(
++        "REPAIR-SUMMARY files={} fixed={} bytes={} bad={} empty={} failed={}",
++        files.len(),
++        counts.fixed.load(Relaxed),
++        counts.fixed_bytes.load(Relaxed),
++        counts.bad.load(Relaxed),
++        counts.empty.load(Relaxed),
++        counts.failed.load(Relaxed),
++    );
++}
++
++/// An error means that the file in the game folder could not be opened, read or written.
++fn repair_single_file(
++    work: &FileWork<'_>,
++    name: &str,
++    total: u64,
++    counts: &Counts,
++) -> io::Result<()> {
++    let size = work.file.len();
++    let dest = OpenOptions::new()
++        .read(true)
++        .write(true)
++        .create(true)
++        .truncate(false)
++        .open(&work.output_path)?;
++    let mut fresh = vec![0u8; BLOCK];
++    let mut current = vec![0u8; BLOCK];
++    let mut offset = 0u64;
++    let mut fixed_bytes = 0u64;
++    let mut bad: Option<(u64, io::Error)> = None;
++    let mut has_data = false;
++
++    while offset < size {
++        let want = (size - offset).min(BLOCK as u64) as usize;
++
++        match read_pkg_block(work, offset, &mut fresh[..want]) {
++            Ok(()) => {
++                has_data |= fresh[..want].iter().any(|&b| b != 0);
++
++                let have = read_disk_block(&dest, offset, &mut current[..want])?;
++
++                if have != want || current[..want] != fresh[..want] {
++                    dest.write_all_at(&fresh[..want], offset)?;
++                    fixed_bytes += want as u64;
++                }
++            }
++            Err(e) => {
++                bad.get_or_insert((offset, e));
++            }
++        }
++
++        offset += want as u64;
++
++        let done = counts.done.fetch_add(want as u64, Relaxed) + want as u64;
++        let percent = done * 100 / total.max(1);
++
++        if counts.percent.fetch_max(percent, Relaxed) < percent {
++            println!("REPAIR-PROGRESS {percent}");
++        }
++    }
++
++    if dest.metadata()?.len() != size {
++        dest.set_len(size)?;
++        fixed_bytes = fixed_bytes.max(1);
++    }
++
++    if fixed_bytes > 0 {
++        counts.fixed_bytes.fetch_add(fixed_bytes, Relaxed);
++        report(&counts.fixed, "FIXED", name, "");
++    }
++
++    if let Some((at, e)) = bad {
++        report(&counts.bad, "BAD", name, &format!(" at {at}: {e}"));
++    } else if size > 0 && !has_data && name.ends_with(".pac") {
++        report(&counts.empty, "EMPTY", name, "");
++    }
++
++    Ok(())
++}
++
++fn read_pkg_block(work: &FileWork<'_>, offset: u64, out: &mut [u8]) -> io::Result<()> {
++    let mut got = 0;
++
++    while got < out.len() {
++        match work.file.read_at(offset + got as u64, &mut out[got..])? {
++            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
++            n => got += n,
++        }
++    }
++
++    Ok(())
++}
++
++/// Returns fewer bytes than asked for only at the end of the file.
++fn read_disk_block(file: &File, offset: u64, out: &mut [u8]) -> io::Result<usize> {
++    let mut got = 0;
++
++    while got < out.len() {
++        match file.read_at(&mut out[got..], offset + got as u64) {
++            Ok(0) => break,
++            Ok(n) => got += n,
++            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
++            Err(e) => return Err(e),
++        }
++    }
++
++    Ok(got)
++}
+diff --git a/orbis-pkg-util/src/main.rs b/orbis-pkg-util/src/main.rs
+index a752a97..2a08a8a 100644
+--- a/orbis-pkg-util/src/main.rs
++++ b/orbis-pkg-util/src/main.rs
+@@ -40,6 +40,7 @@ fn main() -> Result<()> {
+             force,
+             quiet,
+         } => cmd_extract(&pkg_path, output.as_deref(), force, quiet),
++        Command::Repair { pkg_path, folder } => cmd_repair(&pkg_path, &folder),
+         Command::Info { pkg_path } => cmd_info(&pkg_path),
+         Command::List { pkg_path } => cmd_list(&pkg_path),
+     }
+@@ -87,6 +88,14 @@ fn cmd_extract(path: &Path, output: Option<&Path>, force: bool, quiet: bool) ->
+     Ok(())
+ }
+ 
++fn cmd_repair(path: &Path, folder: &Path) -> Result<()> {
++    let pkg = unsafe { orbis_pkg_util::open_pkg(path).context(OpenPkgSnafu { path })? };
++
++    PkgExtractor::new(&pkg, SilentProgress, true)
++        .repair(folder)
++        .context(ExtractSnafu)
++}
++
+ fn cmd_info(path: &Path) -> Result<()> {
+     use orbis_pkg::header::{content_type_name, drm_type_name};
+ 

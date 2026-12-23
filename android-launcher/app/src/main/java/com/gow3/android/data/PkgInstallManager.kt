@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import java.io.File
 import java.io.FileInputStream
@@ -30,6 +31,9 @@ import ro.cobrabm.fexdroid.RuntimeInstaller
  * path for both the PKG and destination. A remote SAF/cloud provider cannot
  * work with its seek/mmap I/O; reject it instead of making an implicit copy.
  *
+ * Repair: select the PKG again; the selected game folder is compared with it and
+ * only the parts that differ are rewritten in place, so no second copy is needed.
+ *
  * Legacy separately selected update folders remain usable through the launcher;
  * installing an update PKG now merges it into the selected game instead.
  */
@@ -44,13 +48,15 @@ internal class PkgInstallManager(
         const val REQUEST_UPDATE_DIRECTORY = 1011
         const val REQUEST_ALL_FILES_ACCESS = 1012
         const val REQUEST_STORAGE = 1014
+        const val REQUEST_REPAIR_PKG = 1016
         private val TITLE_PATTERN = Regex("^CUSA[0-9]{5}$", RegexOption.IGNORE_CASE)
     }
 
-    private data class Selection(val pkg: Uri, val update: Boolean)
+    private data class Selection(val pkg: Uri, val update: Boolean, val repair: Boolean = false)
     private var selected: Selection? = null
     private var selectedDestination: Uri? = null
     private var pendingPermissionUpdate: Boolean? = null
+    private var pendingPermissionRepair = false
     private val installing = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
     private val preferences get() = activity.getSharedPreferences("gow3", Activity.MODE_PRIVATE)
@@ -60,12 +66,20 @@ internal class PkgInstallManager(
 
     fun pickBasePkg() = pick(false)
     fun pickUpdatePkg() = pick(true)
+    fun pickRepairPkg() = pick(update = false, repair = true)
 
-    private fun pick(update: Boolean) {
+    private fun pick(update: Boolean, repair: Boolean = false) {
         if (installing.get() || selected != null || pendingPermissionUpdate != null) {
             Toast.makeText(activity, localized("Finish the current selection before installing another PKG", "Finalize a seleção anterior antes de instalar outro PKG"),
                 Toast.LENGTH_SHORT).show()
             return
+        }
+        if (repair) {
+            val base = preferences.getString("game_dir", null)?.let(::File)
+            if (base == null || !File(base, "eboot.bin").isFile) {
+                error(localized("Select the game folder before repairing it", "Selecione a pasta do jogo antes de repará-la"))
+                return
+            }
         }
         if (update) {
             val base = preferences.getString("game_dir", null)?.let(::File)
@@ -80,6 +94,7 @@ internal class PkgInstallManager(
             (activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED ||
              activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)) {
             pendingPermissionUpdate = update
+            pendingPermissionRepair = repair
             activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE)
             return
@@ -88,7 +103,7 @@ internal class PkgInstallManager(
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, if (update) REQUEST_UPDATE_PKG else REQUEST_BASE_PKG)
+        }, if (repair) REQUEST_REPAIR_PKG else if (update) REQUEST_UPDATE_PKG else REQUEST_BASE_PKG)
     }
 
     fun onPermissionResult(request: Int, grantResults: IntArray) {
@@ -96,7 +111,7 @@ internal class PkgInstallManager(
         val update = pendingPermissionUpdate ?: return
         pendingPermissionUpdate = null
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            pick(update)
+            pick(update, pendingPermissionRepair)
         } else {
             error(localized("Storage permission was not granted. Installation has not started.", "Permissão de armazenamento não concedida. A instalação não foi iniciada."))
         }
@@ -104,6 +119,14 @@ internal class PkgInstallManager(
 
     fun onPickerResult(request: Int, result: Int, data: Intent?): Boolean {
         when (request) {
+            REQUEST_REPAIR_PKG -> {
+                if (result != Activity.RESULT_OK || data?.data == null) return true
+                val base = preferences.getString("game_dir", null)?.let(::File) ?: return true
+                selected = Selection(data.data!!, update = false, repair = true)
+                selectedDestination = Uri.fromFile(base)
+                startSelectedInstall()
+                return true
+            }
             REQUEST_BASE_PKG, REQUEST_UPDATE_PKG -> {
                 if (result != Activity.RESULT_OK || data?.data == null) return true
                 val update = request == REQUEST_UPDATE_PKG
@@ -204,11 +227,17 @@ internal class PkgInstallManager(
         clearSelection()
         onState(true, localized("Extracting PKG directly into the selected folder…", "Extraindo PKG diretamente na pasta selecionada…"))
         val dialog = AlertDialog.Builder(activity)
-            .setTitle(if (choice.update) localized("Installing update PKG", "Instalando atualização PKG") else localized("Installing game PKG", "Instalando jogo PKG"))
+            .setTitle(when {
+                choice.repair -> localized("Repairing game files", "Reparando arquivos do jogo")
+                choice.update -> localized("Installing update PKG", "Instalando atualização PKG")
+                else -> localized("Installing game PKG", "Instalando jogo PKG")
+            })
             .setMessage(localized("Extraction uses the selected folder.", "A extração usa a pasta escolhida."))
             .setCancelable(false)
             .create()
         dialog.show()
+        // Reading the whole game takes minutes; Android may pause the work once the screen is off.
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         worker.execute {
             val result = runCatching {
                 // PKG setup is available before GameActivity has ever run.
@@ -218,6 +247,16 @@ internal class PkgInstallManager(
                         val preparing = localized("Preparing game runtime…", "Preparando runtime do jogo…")
                         dialog.setMessage(preparing)
                         onState(true, preparing)
+                    }
+                }
+                if (choice.repair) {
+                    return@runCatching repair(choice.pkg) { percent ->
+                        activity.runOnUiThread {
+                            val progress = localized("Comparing the game folder with the PKG: $percent%\nKeep the app open.",
+                                "Comparando a pasta do jogo com o PKG: $percent%\nMantenha o aplicativo aberto.")
+                            dialog.setMessage(progress)
+                            onState(true, progress)
+                        }
                     }
                 }
                 activity.runOnUiThread {
@@ -232,11 +271,19 @@ internal class PkgInstallManager(
                 dialog.dismiss()
                 val message = result.fold(
                     onSuccess = { it },
-                    onFailure = { localized("PKG not installed: ${it.message ?: it.javaClass.simpleName}", "PKG não instalado: ${it.message ?: it.javaClass.simpleName}") },
+                    onFailure = {
+                        val reason = it.message ?: it.javaClass.simpleName
+                        if (choice.repair) localized("Repair not finished: $reason", "Reparo não concluído: $reason")
+                        else localized("PKG not installed: $reason", "PKG não instalado: $reason")
+                    },
                 )
                 onState(false, message)
                 AlertDialog.Builder(activity)
-                    .setTitle(if (result.isSuccess) localized("PKG installed", "PKG instalado") else localized("PKG installation incomplete", "Instalação PKG não concluída"))
+                    .setTitle(when {
+                        choice.repair -> localized("Repair result", "Resultado do reparo")
+                        result.isSuccess -> localized("PKG installed", "PKG instalado")
+                        else -> localized("PKG installation incomplete", "Instalação PKG não concluída")
+                    })
                     .setMessage(message)
                     .setPositiveButton("OK", null)
                     .show()
@@ -244,13 +291,49 @@ internal class PkgInstallManager(
         }
     }
 
-    private fun install(sourceUri: Uri, targetUri: Uri, update: Boolean): String {
+    /** The native PKG tool and the loader that starts it. */
+    private fun extractor(): Pair<File, File> {
         val helper = File(activity.filesDir, "gow3port/arm64/bin/orbis-pkg-util")
         val bionic = File(activity.filesDir,"gow3port/run-bionic.sh").isFile
         val loader = if (bionic) File("/system/bin/linker64") else File(activity.filesDir,
             "rootfs/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1")
         if (!helper.isFile || !helper.canExecute() || !loader.isFile)
             throw IOException(localized("The runtime does not contain the ARM64 PKG extractor", "O runtime não contém o extrator PKG ARM64"))
+        return loader to helper
+    }
+
+    /** Makes the selected game folder match the PKG again. Runs on the worker thread. */
+    private fun repair(sourceUri: Uri, onPercent: (Int) -> Unit): String {
+        val (loader, helper) = extractor()
+        val pkg = localDocumentFile(sourceUri, directory = false)
+            ?: throw IOException(localized("The PKG must be on accessible local storage.", "O PKG precisa estar num armazenamento local acessível."))
+        if (!pkg.isFile || !pkg.canRead())
+            throw IOException(localized("Original PKG unavailable: ${pkg.path}", "PKG original indisponível: ${pkg.path}"))
+        val base = preferences.getString("game_dir", null)?.let(::File)?.canonicalFile
+            ?: throw IOException(localized("No game folder is selected", "Nenhuma pasta de jogo selecionada"))
+        if (!base.isDirectory || !base.canWrite())
+            throw IOException(localized("No write access to the game folder: ${base.path}", "Sem permissão de escrita na pasta do jogo: ${base.path}"))
+        val title = Regex("(?im)^\\s*Title ID:\\s*(CUSA[0-9]{5})\\s*$")
+            .find(execute(loader, helper, listOf("info", pkg.canonicalPath), base))?.groupValues?.get(1)?.uppercase()
+            ?: throw IOException(localized("TITLE_ID missing from the PKG header", "TITLE_ID ausente no cabeçalho PKG"))
+        val installed = ParamSfoTitle.readTitleId(File(base, "sce_sys/param.sfo"))
+            ?: throw IOException(localized("Game folder TITLE_ID unavailable", "TITLE_ID da pasta do jogo indisponível"))
+        if (installed != title)
+            throw IOException(localized("This PKG is ${title}, but the game folder is ${installed}", "Este PKG é ${title}, mas a pasta do jogo é ${installed}"))
+        onPercent(0)
+        val output = execute(loader, helper, listOf("repair", pkg.canonicalPath, base.canonicalPath), base) { line ->
+            PkgRepairReport.percent(line)?.let(onPercent) != null
+        }
+        // Goes out with SHARE LOGS and EXPORT LOGS.
+        runCatching { File(activity.filesDir, "gow3port/logs").apply { mkdirs() }.resolve("pkg-repair.log")
+            .writeText("PKG: ${pkg.path}\nFolder: ${base.path}\n$output") }
+        val report = PkgRepairReport.parse(output)
+            ?: throw IOException(localized("The repair tool gave no result: ", "A ferramenta de reparo não deu resultado: ") + output.takeLast(800))
+        return report.describe() + "\n\n" + GameFileCheck.describe(GameFileCheck.run(base))
+    }
+
+    private fun install(sourceUri: Uri, targetUri: Uri, update: Boolean): String {
+        val (loader, helper) = extractor()
 
         // Resolve local primary/removable-storage document IDs. Never use
         // OpenInputStream -> temporary PKG; the extractor needs random access.
@@ -409,8 +492,9 @@ internal class PkgInstallManager(
         }
     }
 
+    /** [consume] sees every output line first; a line it returns true for is not kept. */
     private fun execute(loader: File, executable: File, args: List<String>,
-                        workingDir: File): String {
+                        workingDir: File, consume: (String) -> Boolean = { false }): String {
         val prefix = if (File(activity.filesDir,"gow3port/run-bionic.sh").isFile)
             listOf(executable.absolutePath) else listOf(loader.absolutePath, executable.absolutePath)
         val builder = ProcessBuilder(prefix + args)
@@ -425,7 +509,7 @@ internal class PkgInstallManager(
         val output = StringBuilder()
         process.inputStream.bufferedReader().useLines { lines ->
             lines.forEach { line ->
-                if (output.length < 24_000) output.appendLine(line)
+                if (!consume(line) && output.length < 24_000) output.appendLine(line)
             }
         }
         val status = process.waitFor()

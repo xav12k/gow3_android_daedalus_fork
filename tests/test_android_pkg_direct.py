@@ -40,6 +40,15 @@ class AndroidPkgDirectTests(unittest.TestCase):
         self.assertLess(source.index('if (baseTitle != title)'), source.index('execute(loader, helper, arguments, dest)'))
         self.assertIn('dest.canonicalFile', source)
 
+    def test_repair_matches_the_patched_extractor(self):
+        source = PKG.read_text()
+        patch = (ROOT / "tools/android/bionic/orbis-repair.patch").read_text()
+        self.assertIn('listOf("repair", pkg.canonicalPath, base.canonicalPath)', source)
+        self.assertLess(source.index("if (installed != title)"), source.index('listOf("repair"'))
+        self.assertIn("Command::Repair", patch)
+        self.assertIn("REPAIR-SUMMARY files={} fixed={} bytes={} bad={} empty={} failed={}", patch)
+        self.assertIn("orbis-repair.patch", (ROOT / "tools/android/bionic/build_pkg.sh").read_text())
+
     def test_direct_filesystem_permission_and_launcher(self):
         self.assertIn("MANAGE_EXTERNAL_STORAGE", MANIFEST.read_text())
         source = PKG.read_text()
