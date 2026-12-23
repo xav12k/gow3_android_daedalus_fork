@@ -347,8 +347,8 @@ static void fault(int sig, siginfo_t *info, void *context) {
         /* Heap and thread-stack pointers saved on the stack: the structures the crashed function was working on. */
         {
             const uint64_t *words=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RSP];
-            uint64_t seen[48]; int dumped=0;
-            for (int k=0;k<96 && dumped<40;++k) {
+            uint64_t seen[96]; int dumped=0;
+            for (int k=0;k<160 && dumped<60;++k) {
                 uint64_t w; if (crash_copy(&w,regs.gpr[GUEST_RSP]+(uint64_t)k*8,8)) break;
                 (void)words;
                 if (!((w>=0x1000000000ull && w<0x1200000000ull) || (w>=0x800000000ull && w<0x900000000ull))) continue;
@@ -357,7 +357,41 @@ static void fault(int sig, siginfo_t *info, void *context) {
                 seen[dumped++]=w;
                 char lab[24]; snprintf(lab,sizeof(lab),"sp%d",k);
                 crash_dump(lab,w,0x20,0x100);
+                /* The first word of an object is often its vtable: dump that too. */
+                uint64_t vt;
+                if (!crash_copy(&vt,w,8) && vt>=0x800000000ull && vt<0x80ffffffffull && dumped<60) {
+                    int vdup=0; for (int j=0;j<dumped;++j) if (seen[j]==vt) vdup=1;
+                    if (!vdup) { seen[dumped++]=vt; snprintf(lab,sizeof(lab),"vt%d",k); crash_dump(lab,vt,0,0x100); }
+                }
             }
+        }
+        /* The frame-pointer chain: who called whom, up to 14 frames, with the code around the deeper call sites. */
+        {
+            uint64_t fp=regs.gpr[GUEST_RBP];
+            char bt[512]; int n=snprintf(bt,sizeof(bt),"  backtrace (image offsets):");
+            for (int depth=0;depth<14 && fp>=0x800000000ull;++depth) {
+                uint64_t pair[2];
+                if (crash_copy(pair,fp,16)) break;
+                const uint64_t ret=pair[1];
+                if (ret-(uint64_t)(uintptr_t)image<0x10000000) {
+                    n+=snprintf(bt+n,sizeof(bt)-n," %d:%lx",depth,(unsigned long)(ret-(uintptr_t)image));
+                    if (depth>=2 && depth<9) {
+                        const uint64_t start=ret-0xe0;
+                        for (uint64_t row=0;row<0x120;row+=32) {
+                            unsigned char buf[32];
+                            if (crash_copy(buf,start+row,32)) break;
+                            char out[96]; int m=snprintf(out,sizeof(out),"CODE %lx:",(unsigned long)(start+row-(uintptr_t)image));
+                            for (int k=0;k<32;++k) m+=snprintf(out+m,sizeof(out)-m,"%02x",buf[k]);
+                            out[m++]='\n';
+                            ssize_t w3_=write(2,out,m); (void)w3_;
+                        }
+                    }
+                }
+                if (pair[0]<=fp) break;
+                fp=pair[0];
+            }
+            bt[n++]='\n';
+            ssize_t w4_=write(2,bt,n); (void)w4_;
         }
         /* Code of the crashed function and its callers, for offline disassembly. */
         {

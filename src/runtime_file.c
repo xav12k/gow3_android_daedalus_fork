@@ -311,6 +311,23 @@ static void trace_head(const char *kind,int fd,uint64_t size,int64_t offset,int6
     if (n>=48 && buffer) { const unsigned char *b=buffer; for (int i=0;i<48;++i) snprintf(hex+i*2,sizeof(hex)-i*2,"%02x",b[i]); }
     printf("Runtime: %s(%s, %llu @%lld) -> %lld [%s] head=%s\n",kind,files[fd].path,(unsigned long long)size,(long long)offset,(long long)n,thread,hex);
 }
+/* Diagnostics: copy the bytes of a few files, as the game read them, into the exported logs folder. */
+static void dump_file_read(int fd,int64_t offset,int64_t n,const void *buffer) {
+    static const char *const wanted[]={"ltst_lt_wwe19_ps4.pac","chunk0.arc","chunk1.arc","/_startup.pac"};
+    static unsigned done;
+    if (fd<0 || fd>=MAX_FILES || n<=0 || offset!=0 || !buffer || done>=8) return;
+    const char *path=files[fd].path, *socket=getenv("GOW3_PRESENT_SOCKET");
+    if (!socket) return;
+    int match=0; for (unsigned i=0;i<sizeof(wanted)/sizeof(*wanted);++i) if (strstr(path,wanted[i])) match=1;
+    if (!match) return;
+    ++done;
+    char dir[512]; snprintf(dir,sizeof(dir),"%s",socket);
+    char *slash=strrchr(dir,'/'); if (!slash) return; *slash=0;
+    const char *base=strrchr(path,'/'); base=base ? base+1 : path;
+    char target[768]; snprintf(target,sizeof(target),"%s/logs/dump-%s.bin",dir,base);
+    FILE *out=fopen(target,"wb");
+    if (out) { fwrite(buffer,1,(size_t)n,out); fclose(out); printf("Runtime: saved %lld bytes of %s for the log export\n",(long long)n,base); }
+}
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
@@ -327,6 +344,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     touch_for_write(buffer,size);
     ssize_t n=pread(h,buffer,size,offset);
     trace_head("pread",fd,size,offset,n,buffer);
+    dump_file_read(fd,offset,n,buffer);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
