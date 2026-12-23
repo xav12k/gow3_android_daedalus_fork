@@ -312,6 +312,17 @@ static void fault(int sig, siginfo_t *info, void *context) {
             }
         }
     }
+    /* One detector for every unsupported PS4 function: all that the game called before this, with counts. */
+    if (missing_calls) {
+        int listed=0;
+        for (uint32_t id=0; id<import_count; ++id) {
+            const unsigned calls=atomic_load_explicit(&missing_calls[id],memory_order_relaxed);
+            if (!calls) continue;
+            if (!listed++) { static const char head[]="Missing PS4 functions the game called (all of them):\n"; ssize_t w_=write(2,head,sizeof(head)-1); (void)w_; }
+            snprintf(line,sizeof(line),"  MISSING-USED %s (%s) x%u\n",names[id],runtime_import_name(names[id]),calls);
+            ssize_t w_=write(2,line,strlen(line)); (void)w_;
+        }
+    }
     if (gpu_enabled) gow3gpu_dump_guest_writes(context);
     /* Host call chain (frames with unwind info; guest frames end it). */
     void *frames[32];
