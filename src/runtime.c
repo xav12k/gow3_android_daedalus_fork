@@ -10,6 +10,7 @@
 #include <sched.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <sys/mman.h>
 
 typedef struct {
     union { GuestCallback plain; void (ABI *with_arg)(void *); } callback;
@@ -206,11 +207,25 @@ static const char *canonical_name(const char *name, char out[128]) {
     snprintf(out,128,"%.*s#libkernel",(int)(posix-name),name);
     return out;
 }
-/* sceLibcHeapGetTraceInfo(info): the game asks the libc heap for trace data. We keep no such data,
- * and answering "ok" with an untouched struct sent the game into a null pointer, so say "not supported". */
-static ABI int32_t libc_heap_trace_info(void *info) {
-    (void)info;
-    return (int32_t)0x80020016; /* SCE_KERNEL_ERROR_EINVAL */
+/* sceLibcHeapGetTraceInfo(info): the guest libc asks where the heap keeps its bookkeeping and then
+ * writes into those places itself (WWE 2K19 crashed storing a 0 through the empty pointer). The
+ * struct is 0x20 bytes: size, flag, get-segment-info, then two pointers into guest-visible memory:
+ * a 64-bit mspace id counter and a table of mspace states. */
+typedef struct { uint64_t size; uint32_t flag, get_segment_info; uint64_t mspace_atomic_id_gen, mstate_table; } LibcHeapTraceInfo;
+static ABI int32_t libc_heap_trace_info(LibcHeapTraceInfo *info) {
+    static uint64_t *id_gen; static uint64_t *state_table; static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+    if (!info) return (int32_t)0x80020016; /* SCE_KERNEL_ERROR_EINVAL */
+    pthread_mutex_lock(&lock);
+    if (!id_gen) {
+        uint8_t *block=runtime_low_map(0x10000,PROT_READ|PROT_WRITE); /* zero-filled, below 1 TiB */
+        if (block) { id_gen=(uint64_t *)block; state_table=(uint64_t *)(block+0x1000); }
+    }
+    pthread_mutex_unlock(&lock);
+    if (!id_gen) return (int32_t)0x80020001; /* SCE_KERNEL_ERROR_EPERM: no memory */
+    info->get_segment_info=0;
+    info->mspace_atomic_id_gen=(uint64_t)(uintptr_t)id_gen;
+    info->mstate_table=(uint64_t)(uintptr_t)state_table;
+    return 0;
 }
 uintptr_t runtime_resolve(const char *name, int is_data) {
     if (!(capabilities & 1)) return 0;
