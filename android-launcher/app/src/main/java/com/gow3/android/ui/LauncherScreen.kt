@@ -1,6 +1,21 @@
 package com.gow3.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.gow3.android.feature.home.SettingsFrame
+import com.gow3.android.feature.home.SettingsHeading
+import com.gow3.android.feature.home.SettingsList
+import com.gow3.android.feature.home.SettingsNote
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +37,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
@@ -76,13 +92,61 @@ internal fun LauncherScreen(
     onChangeLanguage: (String) -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val tab = LauncherTab.entries[selectedTab]
+    BackHandler(enabled = settingsOpen) { settingsOpen = false; selectedTab = 0 }
 
     @Composable
     fun home(section: HomeSection) = HomeScreen(
         section, onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg,
         onInstallUpdatePkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration,
     )
+
+    if (settingsOpen && tab != LauncherTab.PLAY) {
+        // Full-screen light grey page, like the game's own settings menu.
+        val tabNames = LauncherTab.entries.map { if (it == LauncherTab.DRIVER) "Driver" else stringResource(it.labelRes) }
+        val keyFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            // Gamepad: L1/R1 change tab, B closes.
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.ButtonL1 -> { selectedTab = (selectedTab + LauncherTab.entries.size - 1) % LauncherTab.entries.size; true }
+                Key.ButtonR1 -> { selectedTab = (selectedTab + 1) % LauncherTab.entries.size; true }
+                Key.ButtonB -> { settingsOpen = false; selectedTab = 0; true }
+                else -> false
+            }
+        }.focusRequester(keyFocus).focusable()) {
+            SettingsFrame(
+                tabs = tabNames,
+                selected = selectedTab,
+                onSelect = {
+                    selectedTab = it
+                    if (it == LauncherTab.PLAY.ordinal) settingsOpen = false
+                },
+                onClose = { settingsOpen = false; selectedTab = 0 },
+            ) {
+                when (tab) {
+                    LauncherTab.PLAY -> Unit
+                    LauncherTab.FILES -> home(HomeSection.FILES)
+                    LauncherTab.GRAPHICS -> home(HomeSection.GRAPHICS)
+                    LauncherTab.AUDIO -> SettingsList {
+                        SettingsHeading("Sound")
+                        SettingsNote(stringResource(R.string.wwe_audio_note))
+                    }
+                    LauncherTab.CONTROLS -> SettingsList {
+                        SettingsHeading("Touch controls")
+                        SettingsNote(stringResource(R.string.wwe_controls_note))
+                    }
+                    LauncherTab.DRIVER -> home(HomeSection.DRIVER)
+                    LauncherTab.EXTRAS -> Box(
+                        Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF140708)),
+                    ) { Extras(saves, logs, onChangeLanguage) }
+                }
+            }
+        }
+        return
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Cover art fills the screen; the logo sits top-left, above the menu.
@@ -95,20 +159,13 @@ internal fun LauncherScreen(
         )
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xCC000000), Color(0x55000000), Color(0x00000000)))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0x99000000)))))
-        if (tab != LauncherTab.PLAY) Box(Modifier.fillMaxSize().background(Color(0xEB090304)))
         Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-            SideMenu(selectedTab, Modifier.width(214.dp).fillMaxHeight()) { selectedTab = it }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                when (tab) {
-                    LauncherTab.PLAY -> home(HomeSection.PLAY)
-                    LauncherTab.FILES -> home(HomeSection.FILES)
-                    LauncherTab.GRAPHICS -> home(HomeSection.GRAPHICS)
-                    LauncherTab.AUDIO -> InfoTab(R.string.wwe_audio, R.string.wwe_audio_note)
-                    LauncherTab.CONTROLS -> InfoTab(R.string.wwe_controls, R.string.wwe_controls_note)
-                    LauncherTab.DRIVER -> home(HomeSection.DRIVER)
-                    LauncherTab.EXTRAS -> Extras(saves, logs, onChangeLanguage)
-                }
+            SideMenu(selectedTab, Modifier.width(214.dp).fillMaxHeight()) {
+                selectedTab = it
+                // PLAY stays on the key art; every other entry opens the settings page.
+                settingsOpen = it != LauncherTab.PLAY.ordinal
             }
+            Box(Modifier.weight(1f).fillMaxHeight()) { home(HomeSection.PLAY) }
         }
     }
 }

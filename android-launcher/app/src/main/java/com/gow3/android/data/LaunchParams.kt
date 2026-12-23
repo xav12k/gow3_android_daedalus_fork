@@ -99,6 +99,7 @@ internal object LaunchParams {
         LaunchParam(
             key = "fps_limit", labelRes = R.string.param_fps_limit, groupRes = R.string.param_group_performance,
             options = listOf(
+                LaunchOption("20", R.string.param_option_20),
                 LaunchOption("30", R.string.param_option_30),
                 LaunchOption("60", R.string.param_option_60),
                 LaunchOption("120", R.string.param_option_120),
@@ -135,6 +136,7 @@ internal object LaunchParams {
             options = listOf(
                 LaunchOption("1", R.string.param_option_frames_1),
                 LaunchOption("2", R.string.param_option_frames_2),
+                LaunchOption("3", R.string.param_option_frames_3),
                 LaunchOption("0", R.string.param_option_unlimited),
             ),
             defaultValue = "2",

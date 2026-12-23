@@ -16,7 +16,7 @@ inline constexpr std::array<const char*, DisplayModeCount> DisplayModeNames = {
     "Windowed", "Borderless", "Fullscreen"};
 
 /// Present rate limits; 0 = unlimited.
-inline constexpr std::array<int, 5> FpsLimits = {30, 60, 120, 240, 0};
+inline constexpr std::array<int, 6> FpsLimits = {20, 30, 60, 120, 240, 0};
 
 /// Game patch suffixes ("Resolution Patch - <name>"); "native" is no resolution patch.
 inline constexpr std::array<std::string_view, 11> Resolutions = {
@@ -60,7 +60,7 @@ inline int ParseEngineFps(int value) {
 }
 
 /// Frames the GPU command thread may queue ahead of the GPU; 0 = unbounded.
-inline constexpr std::array<int, 3> FramesQueued = {1, 2, 0};
+inline constexpr std::array<int, 4> FramesQueued = {1, 2, 3, 0};
 inline int ParseFramesQueued(int value) {
     return IndexOf(FramesQueued, value, -1) >= 0 ? value : 1;
 }

@@ -449,7 +449,7 @@ void PerformanceTab() {
     auto& s = Gow3Settings::Get();
     ImGui::SeparatorText("Live");
     if (BeginRows("##live")) {
-        static const char* const fps_labels[] = {"30", "60", "120", "240", "Unlimited"};
+        static const char* const fps_labels[] = {"20", "30", "60", "120", "240", "Unlimited"};
         ChoiceRow("Frame rate limit", s.fps_limit, fps_labels, G::FpsLimits.data(), int(G::FpsLimits.size()),
                   "Caps the frame rate. The engine frame rate (below) is the highest it can go.");
         const int effective = G::EffectiveFps(s.fps_limit, s.applied_engine_fps);
@@ -461,7 +461,7 @@ void PerformanceTab() {
         if (s.applied_engine_fps < s.startup_engine_fps) {
             InfoRow("Engine frame rate", "60 FPS: the frame rate patch is not available for this game build");
         }
-        static const char* const queued_labels[] = {"1 (lowest latency)", "2", "Unlimited"};
+        static const char* const queued_labels[] = {"1 (lowest latency)", "2", "3", "Unlimited"};
         ChoiceRow("Frames queued", s.frames_queued, queued_labels, G::FramesQueued.data(),
                   int(G::FramesQueued.size()), "More frames queued: steadier FPS, slower response to input.");
         CheckRow("Compile new shaders in the background", s.async_shaders,

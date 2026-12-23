@@ -98,26 +98,47 @@ internal fun HomeScreen(
         PlayHero(gameDir != null, iniValues, onStartGame)
         return
     }
-    ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
-        when (section) {
-            HomeSection.FILES -> {
-                LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder, groupFilter = emptySet())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
-                    PkgAction(stringResource(R.string.pkg_update), onInstallUpdatePkg, !pkgInstallBusy, Modifier.weight(1f))
-                }
-                if (pkgInstallMessage != null) {
-                    Text(pkgInstallMessage, color = LauncherColors.textMuted, fontSize = 12.sp)
-                }
-            }
-            HomeSection.GRAPHICS -> LaunchParameters(
-                gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder,
-                showFolders = false,
-                groupFilter = setOf(R.string.param_group_fps, R.string.param_group_display, R.string.param_group_performance),
-            )
-            HomeSection.DRIVER -> GpuDriverCard()
-            HomeSection.PLAY -> Unit
+    fun saveAll(values: Map<String, String>) {
+        if (Gow3Ini.write(gow3IniFile(context), values)) {
+            iniValues = iniValues + values
+        } else {
+            Toast.makeText(context, context.getString(R.string.settings_save_failed), Toast.LENGTH_SHORT).show()
         }
+    }
+    when (section) {
+        HomeSection.FILES -> {
+            val focus = rememberRowFocus("game")
+            SettingsList {
+                SettingsHeading("Game files")
+                ActionRow(
+                    "game", focus, "Game folder",
+                    gameDir ?: stringResource(R.string.game_folder_not_selected), "CHANGE",
+                    onClick = onChooseGameFolder,
+                )
+                ActionRow(
+                    "update", focus, "Update folder",
+                    updateDir ?: stringResource(R.string.update_folder_not_set), "CHANGE",
+                    onClick = onChooseUpdateFolder,
+                )
+                SettingsHeading("Install from a package")
+                ActionRow(
+                    "pkg", focus, stringResource(R.string.pkg_install), "Install the base game from a .pkg file.",
+                    "INSTALL", enabled = !pkgInstallBusy, onClick = onInstallBasePkg,
+                )
+                ActionRow(
+                    "pkgu", focus, stringResource(R.string.pkg_update), "Install an update .pkg on top of the game.",
+                    "INSTALL", enabled = !pkgInstallBusy, onClick = onInstallUpdatePkg,
+                )
+                if (pkgInstallMessage != null) SettingsNote(pkgInstallMessage)
+            }
+        }
+        HomeSection.GRAPHICS -> GraphicsSettings(iniValues, ::save, ::saveAll)
+        HomeSection.DRIVER -> Box(
+            Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF140708)),
+        ) {
+            ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) { GpuDriverCard() }
+        }
+        HomeSection.PLAY -> Unit
     }
 }
 

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PointF;
 import android.graphics.Typeface;
 import android.util.SparseArray;
@@ -61,8 +62,7 @@ final class TouchControllerOverlay extends View {
     private static float distance(float x,float y,PointF p) { return (float)Math.hypot(x-p.x,y-p.y); }
     private static boolean stick(String name) { return name.equals("leftstick") || name.equals("rightstick"); }
     private static boolean rectangle(String name) {
-        return name.equals("l1") || name.equals("l2") || name.equals("r1") ||
-               name.equals("r2") || name.equals("touchpad") || name.equals("options");
+        return name.equals("l1") || name.equals("l2") || name.equals("r1") || name.equals("r2");
     }
     private PointF dpadCenter() {
         PointF u=center("up"),l=center("left"),r=center("right"),d=center("down");
@@ -78,8 +78,9 @@ final class TouchControllerOverlay extends View {
         for (String name:NAMES) {
             PointF p=center(name);
             float dx=Math.abs(x-p.x),dy=Math.abs(y-p.y);
-            boolean inside=rectangle(name) ? dx<(name.equals("touchpad") ? 72 : 62) && dy<38
-                    : distance(x,y,p)<(stick(name) ? 70 : name.equals("l3") || name.equals("r3") ? 39 : 48);
+            boolean inside=rectangle(name) ? dx<62 && dy<38
+                    : distance(x,y,p)<(stick(name) ? 70 : name.equals("l3") || name.equals("r3") ? 39
+                                       : name.equals("touchpad") || name.equals("options") ? 40 : 48);
             if (inside && distance(x,y,p)<best) { best=distance(x,y,p); winner=name; }
         }
         return winner;
@@ -180,38 +181,104 @@ final class TouchControllerOverlay extends View {
         publish(); return true;
     }
 
-    private void circle(Canvas c,String name,float r,String label,int accent) {
-        PointF p=center(name);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(name.equals(dragged) ? 0xffe8dfc9 : pressed.contains(name) ? 0xaae8dfc9 : 0x6630394c);
-        c.drawCircle(p.x,p.y,r,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(accent);
-        c.drawCircle(p.x,p.y,r,paint);
-        paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(label.length()>2 ? 19 : 33); paint.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
+    // Black glass pad look: glossy black round buttons, thin white symbols, purple stick rings.
+    private static final int BODY=0xdd0c0c0f,RIM=0xff3a3a42,LIT=0xff4a4a54,DRAG=0xff6b6b78;
+    private static final int WHITE=0xfff2f2f2,GREY=0xff8b8b94,PURPLE=0xff9a45ff;
+    private final Path path=new Path();
+
+    private boolean lit(String name) {
+        return pressed.contains(name) || (name.equals("touchpad") && pressed.contains("touchpad_right"));
     }
-    private void rectangle(Canvas c,String name,float width,String label) {
-        PointF p=center(name);
-        // The touchpad button presses "touchpad_right" (right-side click, opens the pause menu),
-        // not "touchpad", so highlight it from that signal too.
-        boolean lit=pressed.contains(name) ||
-            (name.equals("touchpad") && pressed.contains("touchpad_right"));
+    private void body(Canvas c,String name,float x,float y,float r) {
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(name.equals(dragged) ? 0xffe8dfc9 : lit ? 0xaae8dfc9 : 0x6630394c);
-        c.drawRoundRect(p.x-width/2,p.y-25,p.x+width/2,p.y+25,14,14,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setColor(0xbbc6ad76); paint.setStrokeWidth(2);
-        c.drawRoundRect(p.x-width/2,p.y-25,p.x+width/2,p.y+25,14,14,paint);
-        paint.setStyle(Paint.Style.FILL); paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(19); paint.setTextAlign(Paint.Align.CENTER);
-        c.drawText(label,p.x,p.y-(paint.ascent()+paint.descent())/2,paint);
+        paint.setColor(name.equals(dragged) ? DRAG : lit(name) ? LIT : BODY);
+        c.drawCircle(x,y,r,paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(RIM);
+        c.drawCircle(x,y,r,paint);
+        paint.setColor(0x33ffffff); // gloss on the upper left edge
+        c.drawArc(x-r+6,y-r+6,x+r-6,y+r-6,200,70,false,paint);
+    }
+    private void pen(boolean bright,float width) {
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(width);
+        paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setColor(bright ? WHITE : GREY);
+    }
+    private void label(Canvas c,String text,float x,float y,float size) {
+        paint.setStyle(Paint.Style.FILL); paint.setColor(WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(size); paint.setTextAlign(Paint.Align.CENTER);
+        c.drawText(text,x,y-(paint.ascent()+paint.descent())/2,paint);
+    }
+    private void faceButton(Canvas c,String name) {
+        PointF p=center(name); body(c,name,p.x,p.y,39);
+        pen(true,3.5f); float s=15;
+        switch (name) {
+            case "triangle": path.reset(); path.moveTo(p.x,p.y-s); path.lineTo(p.x+s*0.95f,p.y+s*0.7f);
+                path.lineTo(p.x-s*0.95f,p.y+s*0.7f); path.close(); c.drawPath(path,paint); break;
+            case "circle": c.drawCircle(p.x,p.y,s*0.85f,paint); break;
+            case "cross": c.drawLine(p.x-s*0.8f,p.y-s*0.8f,p.x+s*0.8f,p.y+s*0.8f,paint);
+                c.drawLine(p.x+s*0.8f,p.y-s*0.8f,p.x-s*0.8f,p.y+s*0.8f,paint); break;
+            default: c.drawRect(p.x-s*0.78f,p.y-s*0.78f,p.x+s*0.78f,p.y+s*0.78f,paint);
+        }
+    }
+    private void shoulder(Canvas c,String name,float width,String text) {
+        PointF p=center(name);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(name.equals(dragged) ? DRAG : lit(name) ? LIT : BODY);
+        c.drawRoundRect(p.x-width/2,p.y-25,p.x+width/2,p.y+25,12,12,paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(RIM);
+        c.drawRoundRect(p.x-width/2,p.y-25,p.x+width/2,p.y+25,12,12,paint);
+        boolean trigger=name.equals("l2") || name.equals("r2");
+        if (trigger) { // three fine ribs, like the grip of a trigger
+            paint.setColor(0x44ffffff); paint.setStrokeWidth(1.5f);
+            for (int i=0;i<3;i++) c.drawLine(p.x-32,p.y-17+i*5,p.x+32,p.y-17+i*5,paint);
+        }
+        label(c,text,p.x,p.y+(trigger ? 6 : 0),19);
+    }
+    private void smallButton(Canvas c,String name,float r,String text) {
+        PointF p=center(name); body(c,name,p.x,p.y,r); label(c,text,p.x,p.y,19);
+    }
+    private void shareButton(Canvas c) {
+        PointF p=center("touchpad"); body(c,"touchpad",p.x,p.y,32); pen(true,3.5f);
+        path.reset(); path.moveTo(p.x-10,p.y-2); path.lineTo(p.x-10,p.y+11); path.lineTo(p.x+10,p.y+11); path.lineTo(p.x+10,p.y-2);
+        path.moveTo(p.x,p.y+4); path.lineTo(p.x,p.y-13);
+        path.moveTo(p.x-6,p.y-7); path.lineTo(p.x,p.y-13); path.lineTo(p.x+6,p.y-7);
+        c.drawPath(path,paint);
+    }
+    private void menuButton(Canvas c) {
+        PointF p=center("options"); body(c,"options",p.x,p.y,32); pen(true,3.5f);
+        for (int i=-1;i<=1;i++) c.drawLine(p.x-11,p.y+i*8,p.x+11,p.y+i*8,paint);
+    }
+    private void chevron(Canvas c,String name) {
+        PointF p=center(name); pen(lit(name),5);
+        path.reset();
+        switch (name) {
+            case "up": path.moveTo(p.x-14,p.y+7); path.lineTo(p.x,p.y-7); path.lineTo(p.x+14,p.y+7); break;
+            case "down": path.moveTo(p.x-14,p.y-7); path.lineTo(p.x,p.y+7); path.lineTo(p.x+14,p.y-7); break;
+            case "left": path.moveTo(p.x+7,p.y-14); path.lineTo(p.x-7,p.y); path.lineTo(p.x+7,p.y+14); break;
+            default: path.moveTo(p.x-7,p.y-14); path.lineTo(p.x+7,p.y); path.lineTo(p.x-7,p.y+14);
+        }
+        c.drawPath(path,paint);
+    }
+    private void drawDpad(Canvas c) {
+        PointF u=center("up"),l=center("left"),r=center("right"),d=center("down");
+        float cx=(l.x+r.x)/2f,cy=(u.y+d.y)/2f,half=Math.max(r.x-l.x,d.y-u.y)/2f+36;
+        paint.setStyle(Paint.Style.FILL); paint.setColor(name_dragged_dpad() ? DRAG : BODY);
+        c.drawRoundRect(cx-half,cy-half,cx+half,cy+half,34,34,paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(RIM);
+        c.drawRoundRect(cx-half,cy-half,cx+half,cy+half,34,34,paint);
+        chevron(c,"up"); chevron(c,"left"); chevron(c,"right"); chevron(c,"down");
+        paint.setStyle(Paint.Style.FILL); paint.setColor(PURPLE);
+        c.drawCircle(cx,cy,6,paint);
+    }
+    private boolean name_dragged_dpad() {
+        return "up".equals(dragged) || "down".equals(dragged) || "left".equals(dragged) || "right".equals(dragged);
     }
     private void drawStick(Canvas c,String name) {
         PointF center=center(name);
-        paint.setStyle(Paint.Style.FILL); paint.setColor(name.equals(dragged) ? 0xffe8dfc9 : 0x6630394c);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(name.equals(dragged) ? DRAG : BODY);
         c.drawCircle(center.x,center.y,57,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setColor(0xffa0aec0); paint.setStrokeWidth(3);
-        c.drawCircle(center.x,center.y,57,paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setColor(PURPLE); paint.setStrokeWidth(6);
+        c.drawCircle(center.x,center.y,52,paint);
         float knobX=center.x,knobY=center.y;
         for (int i=0;i<controls.size();i++) {
             if (name.equals(controls.valueAt(i))) {
@@ -223,32 +290,28 @@ final class TouchControllerOverlay extends View {
                 break;
             }
         }
-        paint.setStyle(Paint.Style.FILL); paint.setColor(0xbba0aec0);
-        c.drawCircle(knobX,knobY,28,paint);
-        paint.setColor(0xff15202c); paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextAlign(Paint.Align.CENTER); paint.setTextSize(22);
-        c.drawText(name.equals("leftstick") ? "L" : "R",knobX,
-                   knobY-(paint.ascent()+paint.descent())/2,paint);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(0xff111114);
+        c.drawCircle(knobX,knobY,32,paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(RIM);
+        c.drawCircle(knobX,knobY,32,paint);
+        paint.setColor(0x33ffffff);
+        c.drawArc(knobX-26,knobY-26,knobX+26,knobY+26,200,70,false,paint);
     }
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c); c.save(); c.translate(offsetX(),offsetY()); c.scale(scale(),scale());
-        rectangle(c,"l2",108,"L2"); rectangle(c,"l1",108,"L1");
-        rectangle(c,"r1",108,"R1"); rectangle(c,"r2",108,"R2");
-        rectangle(c,"touchpad",126,"TOUCH"); rectangle(c,"options",108,"OPTIONS");
-        circle(c,"up",39,"▲",0xffc6ad76); circle(c,"left",39,"◀",0xffc6ad76);
-        circle(c,"right",39,"▶",0xffc6ad76); circle(c,"down",39,"▼",0xffc6ad76);
-        circle(c,"triangle",39,"△",0xff83cdaa); circle(c,"circle",39,"○",0xffe38288);
-        circle(c,"cross",39,"×",0xff88aaff); circle(c,"square",39,"□",0xffd6a0ce);
+        shoulder(c,"l2",108,"L2"); shoulder(c,"l1",108,"L1");
+        shoulder(c,"r1",108,"R1"); shoulder(c,"r2",108,"R2");
+        shareButton(c); menuButton(c);
+        drawDpad(c);
+        faceButton(c,"triangle"); faceButton(c,"circle"); faceButton(c,"cross"); faceButton(c,"square");
         drawStick(c,"leftstick"); drawStick(c,"rightstick");
-        circle(c,"l3",29,"L3",0xffa0aec0); circle(c,"r3",29,"R3",0xffa0aec0);
+        smallButton(c,"l3",29,"L3"); smallButton(c,"r3",29,"R3");
         if (editing) {
             paint.setStyle(Paint.Style.FILL); paint.setColor(0xcc15171d);
             c.drawRoundRect(548,9,732,62,13,13,paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(0xffc6ad76);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(PURPLE);
             c.drawRoundRect(548,9,732,62,13,13,paint);
-            paint.setStyle(Paint.Style.FILL); paint.setTextSize(20);
-            paint.setTextAlign(Paint.Align.CENTER);
-            c.drawText("DONE",640,36-(paint.ascent()+paint.descent())/2,paint);
+            label(c,"DONE",640,36,20);
         }
         c.restore();
     }

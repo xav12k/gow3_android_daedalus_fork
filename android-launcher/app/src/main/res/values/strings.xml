@@ -73,6 +73,7 @@
     <string name="param_option_1440p">1440p</string>
     <string name="param_option_1800p">1800p</string>
     <string name="param_option_4k">4K</string>
+    <string name="param_option_20">20</string>
     <string name="param_option_30">30</string>
     <string name="param_option_60">60</string>
     <string name="param_option_120">120</string>
@@ -83,6 +84,7 @@
     <string name="param_option_off">OFF</string>
     <string name="param_option_frames_1">1 (lowest latency)</string>
     <string name="param_option_frames_2">2</string>
+    <string name="param_option_frames_3">3</string>
 
     <!-- 启动参数：说明 -->
     <string name="param_desc_engine_fps">How fast the game engine itself updates the game world, separate from the display. 60 is the game\'s original speed; higher values make motion smoother but use more power.</string>
