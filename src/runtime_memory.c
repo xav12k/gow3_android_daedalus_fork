@@ -338,7 +338,9 @@ static int split_at(uintptr_t a) {
     if (i==vma_count || vmas[i].start>=a) return 0;
     Vma right=vmas[i];
     right.start=a;
-    if (right.kind==KIND_DIRECT) right.phys+=a-vmas[i].start;
+    /* Both kinds are backed by a contiguous run of the memfd; the right half starts further into it. A split
+     * flexible mapping used to keep the old start, so freeing the right half punched a hole in live memory. */
+    if (right.kind==KIND_DIRECT || right.kind==KIND_FLEXIBLE) right.phys+=a-vmas[i].start;
     vmas[i].end=a;
     return vma_insert(i+1,right);
 }
@@ -804,6 +806,8 @@ static ABI int32_t pool_commit(void *address, uint64_t size, int type, int prot,
     if (result) flex_free(phys,size); else ++flexible_maps;
     write_unlock();
     flush_hooks();
+    static int logged;
+    if (logged++<48) printf("Runtime: memory pool commit %p size=%" PRIu64 " prot=0x%x result=0x%x\n",address,size,prot,(unsigned)result);
     return result;
 }
 static ABI int32_t pool_decommit(void *address, uint64_t size, int flags) {
@@ -816,6 +820,8 @@ static ABI int32_t pool_decommit(void *address, uint64_t size, int flags) {
     pending_count=before; /* the GPU was told above */
     if (!result) { void *at=address; result=place(&at,size,0,MAP_FIXED_FLAG,PAGE,KIND_RESERVED,0,0); }
     write_unlock();
+    static int logged;
+    if (logged++<48) printf("Runtime: memory pool decommit %p size=%" PRIu64 " result=0x%x\n",address,size,(unsigned)result);
     return result;
 }
 static const RuntimeExport exports[]={
