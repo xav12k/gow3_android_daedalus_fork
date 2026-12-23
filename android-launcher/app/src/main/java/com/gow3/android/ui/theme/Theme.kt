@@ -8,12 +8,20 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = Color(0xFFEF2B1A),
+    onPrimary = Color.White,
+    secondary = Color(0xFFB59A94),
+    tertiary = Color(0xFFD9301F),
+    background = Color(0xFF090304),
+    onBackground = Color(0xFFF4EDEA),
+    surface = Color(0xFF1A0A0B),
+    onSurface = Color(0xFFF4EDEA),
+    surfaceVariant = Color(0xFF260D0E),
+    onSurfaceVariant = Color(0xFFB59A94),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -34,7 +42,7 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun Gow3LauncherTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean = true,
     // 动态颜色在 Android 12+ 上可用
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit

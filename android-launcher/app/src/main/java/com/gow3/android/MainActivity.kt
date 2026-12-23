@@ -49,8 +49,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = LauncherColors.backgroundTop.toArgbCompat()
         window.navigationBarColor = LauncherColors.backgroundBottom.toArgbCompat()
-        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = 0 // dark bars: light icons on the dark launcher
 
         gameFolderManager = GameFolderManager(this)
         saveManager = SaveManager(this)
