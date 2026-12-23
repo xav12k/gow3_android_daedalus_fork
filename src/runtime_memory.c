@@ -761,6 +761,63 @@ static ABI int32_t batch_map2(BatchEntry *entries, int count, int *processed, in
 static ABI int32_t batch_map(BatchEntry *entries, int count, int *processed) {
     return batch_map2(entries,count,processed,MAP_FIXED_FLAG);
 }
+/* Memory pools (sceKernelMemoryPool*): the game reserves a virtual range, then commits and decommits
+ * pieces of it. Committed pieces come from the flexible backing store without its 448 MiB game limit;
+ * decommitted pieces go back to being reserved address space. Expand only hands out pool offsets. */
+static ABI int32_t pool_expand(uint64_t search_start, uint64_t search_end, uint64_t size, uint64_t alignment, uint64_t *out) {
+    (void)search_end;
+    if (!out || !size || size%PAGE) return INVALID;
+    if (!alignment) alignment=PAGE;
+    if (alignment&(alignment-1)) return INVALID;
+    static uint64_t next_offset;
+    write_lock();
+    uint64_t at=align_up(next_offset>search_start ? next_offset : search_start,alignment);
+    next_offset=at+size;
+    write_unlock();
+    *out=at;
+    printf("Runtime: memory pool expanded by %" PRIu64 " bytes at pool offset 0x%" PRIx64 "\n",size,at);
+    return 0;
+}
+static ABI int32_t pool_reserve(void *address_in, uint64_t size, uint64_t alignment, int flags, void **out) {
+    if (!out) return BAD_ADDRESS;
+    if (!alignment) alignment=PAGE;
+    if (!size || size%PAGE || !valid_alignment(alignment)) return INVALID;
+    void *address=address_in;
+    write_lock();
+    int32_t result=place(&address,size,0,flags & (MAP_FIXED_FLAG|MAP_NO_OVERWRITE),alignment,KIND_RESERVED,0,0);
+    write_unlock();
+    if (result) return result;
+    *out=address;
+    printf("Runtime: memory pool range reserved at %p, size=%" PRIu64 "\n",address,size);
+    return 0;
+}
+static ABI int32_t pool_commit(void *address, uint64_t size, int type, int prot, int flags) {
+    (void)type; (void)flags;
+    if (!address || (uintptr_t)address%PAGE || !size || size%PAGE || (prot & ~0x37)) return INVALID;
+    write_lock();
+    const uintptr_t start=(uintptr_t)address;
+    if (!covered(start,start+size,1)) { write_unlock(); return INVALID; }
+    const uint64_t phys=flex_alloc(size);
+    if (phys==UINT64_MAX) { write_unlock(); return NO_MEMORY; }
+    void *at=address;
+    int32_t result=place(&at,size,prot,MAP_FIXED_FLAG,PAGE,KIND_FLEXIBLE,0,phys);
+    if (result) flex_free(phys,size); else ++flexible_maps;
+    write_unlock();
+    flush_hooks();
+    return result;
+}
+static ABI int32_t pool_decommit(void *address, uint64_t size, int flags) {
+    (void)flags;
+    if (!address || (uintptr_t)address%PAGE || !size || size%PAGE) return INVALID;
+    if (hook_unmap) hook_unmap((uintptr_t)address,size);
+    write_lock();
+    size_t before=pending_count;
+    int32_t result=unmap_locked((uintptr_t)address,size);
+    pending_count=before; /* the GPU was told above */
+    if (!result) { void *at=address; result=place(&at,size,0,MAP_FIXED_FLAG,PAGE,KIND_RESERVED,0,0); }
+    write_unlock();
+    return result;
+}
 static const RuntimeExport exports[]={
     {"mmap",posix_mmap}, {"msync",posix_msync}, {"mprotect",posix_mprotect}, {"sceKernelMmap",kernel_mmap},
     {"sceKernelMtypeprotect",kernel_mtypeprotect}, {"sceKernelAllocateMainDirectMemory",direct_allocate_main},
@@ -778,6 +835,8 @@ static const RuntimeExport exports[]={
     {"sceKernelMprotect",kernel_mprotect}, {"sceKernelQueryMemoryProtection",query_protection},
     {"sceKernelVirtualQuery",virtual_query}, {"sceKernelGetDirectMemoryType",direct_memory_type},
     {"sceKernelBatchMap",batch_map}, {"sceKernelBatchMap2",batch_map2},
+    {"sceKernelMemoryPoolExpand",pool_expand}, {"sceKernelMemoryPoolReserve",pool_reserve},
+    {"sceKernelMemoryPoolCommit",pool_commit}, {"sceKernelMemoryPoolDecommit",pool_decommit},
 };
 uintptr_t runtime_memory_resolve(const char *name) {
     /* Direct-memory NIDs are exercised by test_runtime.c before names are loaded. */

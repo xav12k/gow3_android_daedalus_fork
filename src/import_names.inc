@@ -787,3 +787,7 @@
 {"rNhWz+lvOMU#libkernel","_sceKernelSetThreadDtors"},
 {"pB-yGZ2nQ9o#libkernel","_sceKernelSetThreadAtexitCount"},
 {"WhCc1w3EhSI#libkernel","_sceKernelSetThreadAtexitReport"},
+{"qCSfqDILlns#libkernel","sceKernelMemoryPoolExpand"},
+{"pU-QydtGcGY#libkernel","sceKernelMemoryPoolReserve"},
+{"Vzl66WmfLvk#libkernel","sceKernelMemoryPoolCommit"},
+{"LXo1tpFqJGs#libkernel","sceKernelMemoryPoolDecommit"},
