@@ -344,6 +344,35 @@ static void fault(int sig, siginfo_t *info, void *context) {
         ssize_t w_=write(2,line,strlen(line)); (void)w_;
         for (int r=0;r<GUEST_GPRS;++r) if (r!=4 && r!=5) crash_dump(rl[r],regs.gpr[r],0x20,0x100);
         crash_dump("stack",regs.gpr[GUEST_RSP],0,0x200);
+        /* Heap and thread-stack pointers saved on the stack: the structures the crashed function was working on. */
+        {
+            const uint64_t *words=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RSP];
+            uint64_t seen[48]; int dumped=0;
+            for (int k=0;k<96 && dumped<40;++k) {
+                uint64_t w; if (crash_copy(&w,regs.gpr[GUEST_RSP]+(uint64_t)k*8,8)) break;
+                (void)words;
+                if (!((w>=0x1000000000ull && w<0x1200000000ull) || (w>=0x800000000ull && w<0x900000000ull))) continue;
+                int dup=0; for (int j=0;j<dumped;++j) if ((seen[j]>>6)==(w>>6)) dup=1;
+                if (dup) continue;
+                seen[dumped++]=w;
+                char lab[24]; snprintf(lab,sizeof(lab),"sp%d",k);
+                crash_dump(lab,w,0x20,0x100);
+            }
+        }
+        /* Code of the crashed function and its callers, for offline disassembly. */
+        {
+            static const struct { uint64_t address, bytes; } extra[]={{0x1fa4820,0x1e0},{0x1f9efc0,0x600},{0x2b612d0,0x100}};
+            for (unsigned e=0;e<sizeof(extra)/sizeof(*extra);++e) {
+                for (uint64_t row=0;row<extra[e].bytes;row+=32) {
+                    unsigned char buf[32];
+                    if (crash_copy(buf,(uint64_t)(uintptr_t)image+extra[e].address+row,32)) break;
+                    char out[96]; int n=snprintf(out,sizeof(out),"CODE %lx:",(unsigned long)(extra[e].address+row));
+                    for (int k=0;k<32;++k) n+=snprintf(out+n,sizeof(out)-n,"%02x",buf[k]);
+                    out[n++]='\n';
+                    ssize_t w2_=write(2,out,n); (void)w2_;
+                }
+            }
+        }
         crash_dump("frame",regs.gpr[GUEST_RBP],0x80,0x100);
     }
     /* One detector for every unsupported PS4 function: all that the game called before this, with counts. */
