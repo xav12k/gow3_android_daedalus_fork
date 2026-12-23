@@ -797,3 +797,7 @@
 {"CN7EbEV7MFU#libSceAppContent","sceAppContentDownloadDataFormat"},
 {"bcolXMmp6qQ#libSceAppContent","sceAppContentTemporaryDataUnmount"},
 {"isruqthpYcw#libSceSharePlay","sceSharePlayInitialize"},
+{"-hJRce8wn1U#libSceJson2","_ZN3sce4Json12MemAllocatorC2Ev"},
+{"cK6bYHf-Q5E#libSceJson2","_ZN3sce4Json11InitializerC1Ev"},
+{"gVNNyxf-1Sg#libSceNpWebApi","sceNpWebApiCheckTimeout"},
+{"+MCXJlWdi+s#libSceSharePlay","sceSharePlayGetCurrentConnectionInfoA"},

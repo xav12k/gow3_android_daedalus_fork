@@ -856,6 +856,8 @@ static const RuntimeExport exports[]={
     {"sceDiscMapCountBlocksOnHDD",discmap_count_blocks},
     {"sceAppContentDownloadDataFormat",ok_void}, {"sceAppContentTemporaryDataUnmount",ok_void},
     {"sceSharePlayInitialize",ok_void},
+    /* Polled every frame: no web request is pending and nobody is connected (offline). */
+    {"sceSharePlayGetCurrentConnectionInfoA",ok_void}, {"sceNpWebApiCheckTimeout",ok_void},
     {"sceVoiceInit",ok_void}, {"sceVoiceEnd",ok_void},
 };
 uintptr_t runtime_services_resolve(const char *name) {

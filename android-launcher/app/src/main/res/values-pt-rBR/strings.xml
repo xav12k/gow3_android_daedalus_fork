@@ -90,6 +90,9 @@
     <string name="no_logs_yet">Nenhum log encontrado</string>
     <string name="log_description">Exporte os logs do jogo em .zip para investigar problemas. O android-game.log fica na pasta privada do aplicativo.</string>
     <string name="log_export">EXPORTAR LOGS</string>
+    <string name="log_share">COMPARTILHAR LOGS</string>
+    <string name="log_copy">COPIAR LOG</string>
+    <string name="log_copied">Log resumido copiado. Use Compartilhar logs para o arquivo completo.</string>
     <string name="log_export_footer">A exportação apenas lê os logs do jogo, sem modificá-los nem coletar o logcat do sistema.</string>
     <string name="contact_title">AUTOR E SUPORTE</string>
     <string name="contact_author_label">Fork e modificações</string>

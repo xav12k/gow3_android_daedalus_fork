@@ -94,6 +94,9 @@
     <string name="no_logs_yet">暂无日志</string>
     <string name="log_description">将WWE 2K19 运行时日志导出为 .zip 文件用于排查问题。游戏日志（android-game.log）保存在应用私有目录内。</string>
     <string name="log_export">导出日志</string>
+    <string name="log_share">分享日志</string>
+    <string name="log_copy">复制日志</string>
+    <string name="log_copied">已复制精简日志。完整文件请使用“分享日志”。</string>
     <string name="log_export_footer">导出只读取运行时日志文件，绝不会修改它们或抓取系统 logcat。</string>
 
     <!-- 联系卡片 -->

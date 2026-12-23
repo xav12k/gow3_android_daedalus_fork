@@ -80,6 +80,9 @@ void runtime_file_unmount(const char *guest) {
 }
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
+#ifndef _WIN32
+static void start_game_check(const char *app0);
+#endif
 void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
     snprintf(user_root,sizeof(user_root),"%s",user);
@@ -93,6 +96,9 @@ void runtime_file_configure(const char *app0,const char *user) {
         char guest[32]; snprintf(guest,sizeof(guest),"/%s",writable[i]);
         runtime_file_mount(guest,path);
     }
+#ifndef _WIN32
+    if (app0) start_game_check(app0);
+#endif
 }
 /* WWE 2K19: one tested copy of the game has a ltst_lt_wwe19_ps4.pac that is scrambled from its first byte (no
  * container magic, uniform bytes). The game parses it as plain data, reads a huge element count and crashes.
@@ -105,27 +111,96 @@ static int read_head(const char *path,unsigned char *head,size_t size) {
     fclose(in);
     return n==size;
 }
-/* Lists the neighbours that have no container magic either: is one file affected, or a whole group? */
-static void report_unknown_pacs(const char *path) {
-    char dir[1024]; snprintf(dir,sizeof(dir),"%s",path);
-    char *slash=strrchr(dir,'/'); if (!slash) return;
-    *slash=0;
-    DIR *d=opendir(dir); if (!d) return;
-    unsigned total=0, unknown=0;
-    for (struct dirent *e; total<2000 && (e=readdir(d));) {
+#ifndef _WIN32
+/* Damaged copies of the game: a bad dump leaves files that hold only zeros or scrambled bytes, and the game then
+ * crashes far away from the cause. This reads the start of every .pac once, in the background, and lists them. */
+enum { CHECK_BLOCK=65536, CHECK_KINDS=32 };
+typedef struct {
+    unsigned char *block;
+    char root[512];
+    unsigned files, unreadable, zero, zero_start, listed, kinds;
+    struct { unsigned char head[4]; unsigned count; char example[160]; } kind[CHECK_KINDS];
+    struct timespec begin;
+} GameCheck;
+static double check_seconds(const GameCheck *c) {
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
+    return (double)(now.tv_sec-c->begin.tv_sec)+(double)(now.tv_nsec-c->begin.tv_nsec)/1e9;
+}
+static int all_zero(const unsigned char *p,size_t n) { return !n || (!p[0] && !memcmp(p,p+1,n-1)); }
+static void check_file(GameCheck *c,const char *path) {
+    const char *name=path+strlen(c->root)+1;
+    const int fd=open(path,O_RDONLY|O_CLOEXEC);
+    ssize_t n=fd<0 ? -1 : pread(fd,c->block,4096,0);
+    ++c->files;
+    if (n<=0) { ++c->unreadable; if (c->listed++<200) printf("Game check: cannot read %s (%zd bytes)\n",name,n); if (fd>=0) close(fd); return; }
+    if (all_zero(c->block,(size_t)n)) {
+        int64_t at=0;
+        while ((n=pread(fd,c->block,CHECK_BLOCK,(off_t)at))>0 && all_zero(c->block,(size_t)n)) at+=n;
+        const int whole=n<=0;
+        if (whole) ++c->zero; else ++c->zero_start;
+        if (c->listed++<200) {
+            if (whole) printf("Game check: EMPTY FILE, %lld bytes of zeros: %s\n",(long long)at,name);
+            else printf("Game check: starts with zeros (data only after %lld KiB): %s\n",(long long)at/1024,name);
+        }
+        close(fd); return;
+    }
+    close(fd);
+    for (unsigned i=0;i<c->kinds;++i) if (!memcmp(c->kind[i].head,c->block,4)) { ++c->kind[i].count; return; }
+    if (c->kinds==CHECK_KINDS) return;
+    memcpy(c->kind[c->kinds].head,c->block,4); c->kind[c->kinds].count=1;
+    snprintf(c->kind[c->kinds].example,sizeof(c->kind[0].example),"%s",name);
+    ++c->kinds;
+}
+/* first: only pac/menu and pac/misc; then everything else under pac. */
+static void check_tree(GameCheck *c,const char *dir,int depth,int skip_first) {
+    DIR *d=depth<12 ? opendir(dir) : NULL; if (!d) return;
+    for (struct dirent *e; (e=readdir(d)) && check_seconds(c)<120;) {
+        if (e->d_name[0]=='.') continue;
+        if (skip_first && !depth && (!strcmp(e->d_name,"menu") || !strcmp(e->d_name,"misc"))) continue;
+        char path[1400];
+        if ((size_t)snprintf(path,sizeof(path),"%s/%s",dir,e->d_name)>=sizeof(path)) continue;
+        int is_dir=e->d_type==DT_DIR;
+        if (e->d_type==DT_UNKNOWN || e->d_type==DT_LNK) { struct stat s; is_dir=!stat(path,&s) && S_ISDIR(s.st_mode); }
         const size_t n=strlen(e->d_name);
-        if (n<4 || strcmp(e->d_name+n-4,".pac")) continue;
-        char file[1400]; unsigned char h[16];
-        snprintf(file,sizeof(file),"%s/%s",dir,e->d_name);
-        if (!read_head(file,h,sizeof(h))) continue;
-        ++total;
-        if (pac_magic(h) || ++unknown>40) continue;
-        char hex[33]; for (int i=0;i<16;++i) snprintf(hex+i*2,3,"%02x",h[i]);
-        printf("Runtime: pac without a known header: %s head=%s\n",e->d_name,hex);
+        if (is_dir) check_tree(c,path,depth+1,skip_first);
+        else if (n>4 && !strcmp(e->d_name+n-4,".pac")) check_file(c,path);
     }
     closedir(d);
-    printf("Runtime: pac check: %u files next to it, %u without a known header\n",total,unknown);
 }
+static void check_summary(const GameCheck *c,const char *what) {
+    printf("Game check (%s): %u pac files, %u empty, %u starting with zeros, %u unreadable, %.1f s\n",
+           what,c->files,c->zero,c->zero_start,c->unreadable,check_seconds(c));
+    for (unsigned i=0;i<c->kinds;++i) {
+        const unsigned char *h=c->kind[i].head;
+        char text[5]; for (int k=0;k<4;++k) text[k]=h[k]>=32 && h[k]<127 ? (char)h[k] : '.';
+        text[4]=0;
+        printf("Game check: header %02x%02x%02x%02x '%s' x%u, for example %s\n",h[0],h[1],h[2],h[3],text,c->kind[i].count,c->kind[i].example);
+    }
+}
+static void *check_thread(void *p) {
+    GameCheck *c=p;
+    char dir[600];
+    clock_gettime(CLOCK_MONOTONIC,&c->begin);
+    snprintf(dir,sizeof(dir),"%s/pac/menu",c->root); check_tree(c,dir,0,0);
+    snprintf(dir,sizeof(dir),"%s/pac/misc",c->root); check_tree(c,dir,0,0);
+    check_summary(c,"pac/menu and pac/misc");
+    snprintf(dir,sizeof(dir),"%s/pac",c->root); check_tree(c,dir,0,1);
+    check_summary(c,check_seconds(c)<120 ? "whole game" : "stopped after 120 s");
+    free(c->block); free(c);
+    return NULL;
+}
+static void start_game_check(const char *app0) {
+    char probe[600]; struct stat s;
+    snprintf(probe,sizeof(probe),"%s/pac/menu",app0);
+    if (stat(probe,&s) || !S_ISDIR(s.st_mode)) return; /* another game */
+    GameCheck *c=calloc(1,sizeof(*c));
+    if (!c || !(c->block=malloc(CHECK_BLOCK))) { free(c); return; }
+    snprintf(c->root,sizeof(c->root),"%s",app0);
+    pthread_t t;
+    if (pthread_create(&t,NULL,check_thread,c)) { free(c->block); free(c); return; }
+    pthread_detach(t);
+}
+#endif
 static int scrambled_ltst(const char *guest,const char *path) {
     static const unsigned char bad[16]={0x05,0x6f,0xfa,0x9b,0x28,0xb2,0x93,0x52,0xda,0xb6,0x23,0x34,0x42,0xd1,0x38,0xb6};
     static int reported;
@@ -135,7 +210,6 @@ static int scrambled_ltst(const char *guest,const char *path) {
     if (!__atomic_exchange_n(&reported,1,__ATOMIC_RELAXED)) {
         printf("Runtime: ltst_lt_wwe19_ps4.pac is %s\n",hide ? "the scrambled copy: EXPERIMENT, reported to the game as missing" :
                pac_magic(h) ? "a normal pac" : "a copy with an unknown header, used as it is");
-        report_unknown_pacs(path);
     }
     return hide;
 }

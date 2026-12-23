@@ -119,6 +119,9 @@
     <string name="no_logs_yet">No logs yet</string>
     <string name="log_description">Export the WWE 2K19 runtime logs to a .zip file for troubleshooting. The game\'s log (android-game.log) lives in the app\'s private folder.</string>
     <string name="log_export">EXPORT LOGS</string>
+    <string name="log_share">SHARE LOGS</string>
+    <string name="log_copy">COPY LOG</string>
+    <string name="log_copied">Short log copied. Use Share logs for the full file.</string>
     <string name="log_export_footer">Exporting only reads the runtime log files; it never modifies them or grabs the system logcat.</string>
 
     <!-- 联系卡片 -->

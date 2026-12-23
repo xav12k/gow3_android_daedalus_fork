@@ -1,9 +1,13 @@
 package com.gow3.android.data
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import com.gow3.android.R
 import java.io.File
 import java.io.FileInputStream
@@ -27,6 +31,9 @@ internal class LogManager(private val activity: Activity) {
         /** 区别于 GameFolderManager 的 1001/1002 和 SaveManager 的 1004/1005。 */
         const val REQUEST_EXPORT = 1006
         private const val DEFAULT_EXPORT_NAME = "WWE2K19-Logs"
+        private const val GAME_LOG = "android-game.log"
+        /** Below cacheDir; must match res/xml/shared_logs.xml. */
+        private const val SHARE_DIR = "shared-logs"
     }
 
     /** 由 [launchExport] 设置，由 [onActivityResult] 消费。 */
@@ -57,6 +64,57 @@ internal class LogManager(private val activity: Activity) {
             onResult(LogResult.Failed(activity.getString(R.string.no_file_picker_fmt, ex.message ?: activity.getString(R.string.unknown_error))))
         }
     }
+
+    /** Puts the short version of the game log on the clipboard, ready to paste into a chat. */
+    fun copyToClipboard(onResult: (LogResult) -> Unit) {
+        val log = File(logsDir(), GAME_LOG)
+        if (!log.isFile || log.length() == 0L) {
+            onResult(LogResult.Failed(activity.getString(R.string.log_no_logs)))
+            return
+        }
+        Thread {
+            val text = runCatching { LogArchive.shortText(log) }
+            activity.runOnUiThread {
+                onResult(text.mapCatching {
+                    val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(DEFAULT_EXPORT_NAME, it))
+                    LogResult.Success(activity.getString(R.string.log_copied))
+                }.getOrElse { failure(it) })
+            }
+        }.start()
+    }
+
+    /** Packs all logs into a zip in the app cache and opens Android's share sheet with it. */
+    fun share(onResult: (LogResult) -> Unit) {
+        if (!LogArchive.hasLogs(logsDir())) {
+            onResult(LogResult.Failed(activity.getString(R.string.log_no_logs)))
+            return
+        }
+        Thread {
+            val packed = runCatching {
+                val folder = File(activity.cacheDir, SHARE_DIR)
+                folder.deleteRecursively() // only the newest zip is kept
+                folder.mkdirs()
+                File(folder, "$DEFAULT_EXPORT_NAME-${LogArchive.stamp()}.zip").also { LogArchive.pack(logsDir(), it) }
+            }
+            activity.runOnUiThread {
+                packed.mapCatching { zip ->
+                    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.logs", zip)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, zip.name)
+                        clipData = ClipData.newRawUri(zip.name, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(send, activity.getString(R.string.log_share)))
+                }.onFailure { onResult(failure(it)) }
+            }
+        }.start()
+    }
+
+    private fun failure(error: Throwable): LogResult = LogResult.Failed(
+        activity.getString(R.string.log_export_failed_fmt, error.message ?: activity.getString(R.string.unknown_error)))
 
     /** @return 当请求属于我们且已被消费时返回 true。 */
     fun onActivityResult(requestCode: Int, resultCode: Int, intent: Intent?): Boolean {

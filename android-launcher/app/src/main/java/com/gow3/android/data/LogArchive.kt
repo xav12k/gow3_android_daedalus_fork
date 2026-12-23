@@ -26,6 +26,30 @@ internal object LogArchive {
     /** `yyyyMMdd-HHmmss`，与存档导出使用相同的时间戳格式。 */
     fun stamp(now: Date = Date()): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
 
+    /** Longest text put on the clipboard: Android refuses a transaction near 1 MB (two bytes per character). */
+    const val COPY_LIMIT = 60_000
+    private const val COPY_HEAD = 8_000
+    private const val COPY_LINE = 300
+
+    /**
+     * A short version of [log] for the clipboard: the raw code and memory dumps and the memory pool chatter are
+     * left out, long lines are cut, and when it is still too long the middle goes, because the start (phone,
+     * driver, settings) and the end (the crash) matter most. The full log goes out through share or export.
+     */
+    fun shortText(log: File, limit: Int = COPY_LIMIT): String {
+        val lines = log.useLines { all ->
+            all.filterNot { it.startsWith("CODE ") || it.startsWith("MEM ") || it.startsWith("Runtime: memory pool range ") }
+                .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }
+                .toList()
+        }
+        val text = lines.joinToString("\n")
+        if (text.length <= limit) return text
+        val head = text.take(minOf(COPY_HEAD, limit / 4)).substringBeforeLast('\n')
+        val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
+        val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
+        return head + note + tail
+    }
+
     /** 将整个 [logs] 目录树写入 [target] 的 zip，条目保留 `logs/` 前缀。 */
     fun pack(logs: File, target: File) {
         val root = logs.parentFile ?: throw IllegalStateException("logs has no parent directory")

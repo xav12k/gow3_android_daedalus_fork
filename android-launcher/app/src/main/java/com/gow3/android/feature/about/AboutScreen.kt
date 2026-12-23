@@ -119,6 +119,16 @@ internal fun AboutScreen(
                     }
                 }
             },
+            onShare = { logs.share { result -> if (result is LogResult.Failed) toast(result.message) } },
+            onCopy = {
+                logs.copyToClipboard { result ->
+                    when (result) {
+                        is LogResult.Success -> toast(result.message)
+                        LogResult.Cancelled -> Unit
+                        is LogResult.Failed -> toast(result.message)
+                    }
+                }
+            },
         )
         Row(
             modifier = Modifier

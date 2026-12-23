@@ -89,4 +89,16 @@ class LogArchiveTest {
     fun `stamp uses the yyyyMMdd-HHmmss layout`() {
         assertTrue(LogArchive.stamp().matches(Regex("""\d{8}-\d{6}""")))
     }
+
+    @Test
+    fun shortTextDropsDumpsAndKeepsBothEnds() {
+        val log = File(tempDir(), "android-game.log")
+        val middle = (1..4000).joinToString("\n") { "Runtime: open(/app0/file$it.pac) -> fd 3" }
+        log.writeText("first line\nCODE 10:00ff\nMEM rax 0:00\nRuntime: memory pool range reserved at 0x1\n$middle\nGuest fault at the end")
+        val text = LogArchive.shortText(log, 10_000)
+        assertTrue(text.length <= 10_000)
+        assertTrue(text.startsWith("first line\n"))
+        assertTrue(text.endsWith("Guest fault at the end"))
+        assertFalse(text.contains("CODE 10") || text.contains("MEM rax") || text.contains("memory pool range"))
+    }
 }

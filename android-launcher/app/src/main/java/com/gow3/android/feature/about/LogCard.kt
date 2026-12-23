@@ -27,6 +27,8 @@ import com.gow3.android.ui.components.LauncherColors
 internal fun LogCard(
     hasLogs: Boolean,
     onExport: () -> Unit,
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -56,6 +58,8 @@ internal fun LogCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            ActionButton(stringResource(R.string.log_share), hasLogs, Modifier.weight(1f), onShare)
+            ActionButton(stringResource(R.string.log_copy), hasLogs, Modifier.weight(1f), onCopy)
             ActionButton(stringResource(R.string.log_export), hasLogs, Modifier.weight(1f), onExport)
         }
         Text(
