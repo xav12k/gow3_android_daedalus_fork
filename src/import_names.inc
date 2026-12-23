@@ -782,3 +782,8 @@
 {"FJmglmTMdr4#libkernel","getargv"},
 {"QKd0qM58Qes#libkernel","sceKernelStopUnloadModule"},
 {"NWtTN10cJzE#libSceLibcInternalExt","sceLibcHeapGetTraceInfo"},
+{"bnZxYgAFeA0#libkernel","sceKernelGetSanitizerNewReplaceExternal"},
+{"py6L8jiVAN8#libkernel","sceKernelGetSanitizerMallocReplaceExternal"},
+{"rNhWz+lvOMU#libkernel","_sceKernelSetThreadDtors"},
+{"pB-yGZ2nQ9o#libkernel","_sceKernelSetThreadAtexitCount"},
+{"WhCc1w3EhSI#libkernel","_sceKernelSetThreadAtexitReport"},

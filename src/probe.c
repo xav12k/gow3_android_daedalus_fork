@@ -276,6 +276,26 @@ static void fault(int sig, siginfo_t *info, void *context) {
                  names[missing], runtime_import_name(names[missing]));
         ssize_t written_=write(2, line, strlen(line)); (void)written_;
     }
+    if (in_guest) {
+        static const char *const rn[GUEST_GPRS]={"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"};
+        for (int r=0;r<GUEST_GPRS;r+=4) {
+            snprintf(line,sizeof(line),"  %s=%016lx %s=%016lx %s=%016lx %s=%016lx\n",rn[r],(unsigned long)regs.gpr[r],rn[r+1],
+                     (unsigned long)regs.gpr[r+1],rn[r+2],(unsigned long)regs.gpr[r+2],rn[r+3],(unsigned long)regs.gpr[r+3]);
+            ssize_t written_=write(2,line,strlen(line)); (void)written_;
+        }
+        if (rip-(uintptr_t)image<0x10000000) {
+            int n=snprintf(line,sizeof(line),"  code at fault:");
+            for (int k=-8;k<24;++k) n+=snprintf(line+n,sizeof(line)-n," %02x",((const unsigned char *)rip)[k]);
+            line[n++]='\n';
+            ssize_t written_=write(2,line,n); (void)written_;
+            /* Return addresses on the guest stack (guest offsets) show who called whom. */
+            n=snprintf(line,sizeof(line),"  stack (image offsets):");
+            const uint64_t *sp=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RSP];
+            for (int k=0;k<24;++k) { uint64_t v=sp[k]; if (v-(uint64_t)(uintptr_t)image<0x10000000) n+=snprintf(line+n,sizeof(line)-n," %d:%lx",k,(unsigned long)(v-(uintptr_t)image)); }
+            line[n++]='\n';
+            written_=write(2,line,n); (void)written_;
+        }
+    }
     if (gpu_enabled) gow3gpu_dump_guest_writes(context);
     /* Host call chain (frames with unwind info; guest frames end it). */
     void *frames[32];
