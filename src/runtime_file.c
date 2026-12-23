@@ -94,6 +94,51 @@ void runtime_file_configure(const char *app0,const char *user) {
         runtime_file_mount(guest,path);
     }
 }
+/* WWE 2K19: one tested copy of the game has a ltst_lt_wwe19_ps4.pac that is scrambled from its first byte (no
+ * container magic, uniform bytes). The game parses it as plain data, reads a huge element count and crashes.
+ * EXPERIMENT: exactly that content is reported as missing; any other copy of the file is used normally. */
+static int pac_magic(const unsigned char *b) { return !memcmp(b,"SHDC",4) || !memcmp(b,"PACH",4); }
+static int read_head(const char *path,unsigned char *head,size_t size) {
+    FILE *in=fopen(path,"rb");
+    if (!in) return 0;
+    const size_t n=fread(head,1,size,in);
+    fclose(in);
+    return n==size;
+}
+/* Lists the neighbours that have no container magic either: is one file affected, or a whole group? */
+static void report_unknown_pacs(const char *path) {
+    char dir[1024]; snprintf(dir,sizeof(dir),"%s",path);
+    char *slash=strrchr(dir,'/'); if (!slash) return;
+    *slash=0;
+    DIR *d=opendir(dir); if (!d) return;
+    unsigned total=0, unknown=0;
+    for (struct dirent *e; total<2000 && (e=readdir(d));) {
+        const size_t n=strlen(e->d_name);
+        if (n<4 || strcmp(e->d_name+n-4,".pac")) continue;
+        char file[1400]; unsigned char h[16];
+        snprintf(file,sizeof(file),"%s/%s",dir,e->d_name);
+        if (!read_head(file,h,sizeof(h))) continue;
+        ++total;
+        if (pac_magic(h) || ++unknown>40) continue;
+        char hex[33]; for (int i=0;i<16;++i) snprintf(hex+i*2,3,"%02x",h[i]);
+        printf("Runtime: pac without a known header: %s head=%s\n",e->d_name,hex);
+    }
+    closedir(d);
+    printf("Runtime: pac check: %u files next to it, %u without a known header\n",total,unknown);
+}
+static int scrambled_ltst(const char *guest,const char *path) {
+    static const unsigned char bad[16]={0x05,0x6f,0xfa,0x9b,0x28,0xb2,0x93,0x52,0xda,0xb6,0x23,0x34,0x42,0xd1,0x38,0xb6};
+    static int reported;
+    unsigned char h[16];
+    if (!strstr(guest,"/ltst_lt_wwe19_ps4.pac") || !read_head(path,h,sizeof(h))) return 0;
+    const int hide=!memcmp(h,bad,sizeof(bad));
+    if (!__atomic_exchange_n(&reported,1,__ATOMIC_RELAXED)) {
+        printf("Runtime: ltst_lt_wwe19_ps4.pac is %s\n",hide ? "the scrambled copy: EXPERIMENT, reported to the game as missing" :
+               pac_magic(h) ? "a normal pac" : "a copy with an unknown header, used as it is");
+        report_unknown_pacs(path);
+    }
+    return hide;
+}
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate(const char *guest,char *out,size_t size) {
     if (!guest || !*guest) return ENOENT;
@@ -113,6 +158,7 @@ static int translate(const char *guest,char *out,size_t size) {
     else if ((size_t)snprintf(out,size,"%s%s",m->host,buffer+best)>=size) result=ENAMETOOLONG;
     pthread_mutex_unlock(&lock);
     if (result==ENOENT) fprintf(stderr,"Runtime: no mount for guest path %s\n",guest);
+    if (!result && scrambled_ltst(guest,out)) return ENOENT;
     return result;
 }
 static int host_flags(int flags) {
