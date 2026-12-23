@@ -240,6 +240,27 @@ static uint64_t patch_tcb_loads(const Segment *segments, uint64_t count) {
 }
 #endif
 #ifndef _WIN32
+/* Reads n bytes (n <= 4096) from an address that may be unmapped, without faulting: the kernel's pipe write
+ * reports EFAULT instead. Used only on the crash path. */
+static int crash_copy(void *dst, uint64_t src, size_t n) {
+    int p[2];
+    if (src < 0x10000 || src > 0x7fffffffffffull || pipe(p)) return -1;
+    int ok = write(p[1], (const void *)(uintptr_t)src, n) == (ssize_t)n && read(p[0], dst, n) == (ssize_t)n;
+    close(p[0]); close(p[1]);
+    return ok ? 0 : -1;
+}
+/* "MEM <label> <address>:<hex>": 0x100 bytes from 0x20 below the address (struct fields on both sides). */
+static void crash_dump(const char *label, uint64_t addr, uint64_t before, size_t bytes) {
+    unsigned char buf[0x200];
+    if (bytes > sizeof(buf)) bytes = sizeof(buf);
+    const uint64_t start = (addr - before) & ~UINT64_C(15);
+    if (crash_copy(buf, start, bytes)) return;
+    char out[0x200 * 2 + 96];
+    int n = snprintf(out, sizeof(out), "MEM %s %lx:", label, (unsigned long)start);
+    for (size_t k = 0; k < bytes; ++k) n += snprintf(out + n, sizeof(out) - n, "%02x", buf[k]);
+    out[n++] = '\n';
+    ssize_t w_ = write(2, out, n); (void)w_;
+}
 static void fault(int sig, siginfo_t *info, void *context) {
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
@@ -311,6 +332,19 @@ static void fault(int sig, siginfo_t *info, void *context) {
                 }
             }
         }
+    }
+    if (in_guest) {
+        /* Which thread crashed, and what its registers point at (structures, locals, the stack). */
+        static const char *const rl[GUEST_GPRS]={"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"};
+        char tname[32]="?";
+#ifdef __ANDROID__
+        prctl(PR_GET_NAME,(unsigned long)tname,0,0,0);
+#endif
+        snprintf(line,sizeof(line),"  crashed thread: %s\n",tname);
+        ssize_t w_=write(2,line,strlen(line)); (void)w_;
+        for (int r=0;r<GUEST_GPRS;++r) if (r!=4 && r!=5) crash_dump(rl[r],regs.gpr[r],0x20,0x100);
+        crash_dump("stack",regs.gpr[GUEST_RSP],0,0x200);
+        crash_dump("frame",regs.gpr[GUEST_RBP],0x80,0x100);
     }
     /* One detector for every unsupported PS4 function: all that the game called before this, with counts. */
     if (missing_calls) {
