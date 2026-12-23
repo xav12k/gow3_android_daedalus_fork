@@ -606,6 +606,19 @@ static ABI int32_t discmap_on_hdd(const char *path,int64_t offset,int64_t size,i
 static ABI int32_t discmap_8a82(const char *path,int64_t offset,int64_t size,int32_t *flags,int32_t *r1,int32_t *r2) {
     (void)path; (void)offset; (void)size; (void)flags; (void)r1; (void)r2; return DISC_MAP_NO_BITMAP;
 }
+/* Without a bitmap every request is simply "not on the disc": the three outputs are zero and the call succeeds
+ * (the game calls this once per file it opens and reads the outputs, so they must be written). */
+static ABI int32_t discmap_no_bitmap(const char *path,int64_t offset,int64_t size,int32_t *flags,int32_t *r1,int32_t *r2) {
+    (void)path; (void)offset; (void)size;
+    if (flags) *flags=0;
+    if (r1) *r1=0;
+    if (r2) *r2=0;
+    return 0;
+}
+static ABI int32_t discmap_package_size(int64_t fflags,int32_t *r1,int32_t *r2) {
+    (void)fflags; (void)r1; (void)r2; return DISC_MAP_NO_BITMAP;
+}
+static ABI int32_t discmap_count_blocks(void) { return DISC_MAP_NO_BITMAP; }
 
 /* ---- Devices that are absent: mouse, microphone, voice chat ---- */
 /* A mouse port opens but never reports a connected device. */
@@ -839,6 +852,10 @@ static const RuntimeExport exports[]={
     {"sceMouseInit",ok_void}, {"sceMouseOpen",mouse_open}, {"sceMouseRead",mouse_read}, {"sceMouseClose",mouse_close},
     {"sceAudioInOpen",audio_in_open},
     {"sceDiscMapIsRequestOnHDD",discmap_on_hdd}, {"sceDiscMap_8A828CAEE7EDD5E9",discmap_8a82},
+    {"sceDiscMapRequestToBlockRangeWithoutBitmap",discmap_no_bitmap}, {"sceDiscMapGetPackageSize",discmap_package_size},
+    {"sceDiscMapCountBlocksOnHDD",discmap_count_blocks},
+    {"sceAppContentDownloadDataFormat",ok_void}, {"sceAppContentTemporaryDataUnmount",ok_void},
+    {"sceSharePlayInitialize",ok_void},
     {"sceVoiceInit",ok_void}, {"sceVoiceEnd",ok_void},
 };
 uintptr_t runtime_services_resolve(const char *name) {

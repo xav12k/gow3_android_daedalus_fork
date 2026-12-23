@@ -95,7 +95,7 @@ static Vma *vmas; static size_t vma_count, vma_capacity;
 static int pool_fd=-1;
 #endif
 static unsigned char *backing_base; /* second view of the pool: host writes bypass guest/GPU page protection */
-#define FLEX_SPAN (UINT64_C(1024) * 1024 * 1024)
+#define FLEX_SPAN (UINT64_C(6) * 1024 * 1024 * 1024) /* pool commits (the game's own heap) draw from here too */
 static uint64_t flex_bitmap[FLEX_SPAN/PAGE/64];
 /* GPU hooks (gow3gpu): notified outside the lock, in order, after each operation. */
 typedef void (*GpuRange)(uintptr_t address, uint64_t size);
@@ -807,7 +807,8 @@ static ABI int32_t pool_commit(void *address, uint64_t size, int type, int prot,
     write_unlock();
     flush_hooks();
     static int logged;
-    if (logged++<48) printf("Runtime: memory pool commit %p size=%" PRIu64 " prot=0x%x result=0x%x\n",address,size,prot,(unsigned)result);
+    if (result) printf("Runtime: memory pool commit FAILED %p size=%" PRIu64 " prot=0x%x result=0x%x\n",address,size,prot,(unsigned)result);
+    else if (logged++<48) printf("Runtime: memory pool commit %p size=%" PRIu64 " prot=0x%x result=0x%x\n",address,size,prot,(unsigned)result);
     return result;
 }
 static ABI int32_t pool_decommit(void *address, uint64_t size, int flags) {
