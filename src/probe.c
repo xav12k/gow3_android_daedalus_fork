@@ -353,9 +353,12 @@ static void fault(int sig, siginfo_t *info, void *context) {
             if ((uintptr_t)fp>=0x800000000ull) { targets[1]=fp[1]; const uint64_t *fp2=(const uint64_t *)(uintptr_t)fp[0]; if ((uintptr_t)fp2>=0x800000000ull) targets[2]=fp2[1]; }
             for (int t=0;t<3;++t) {
                 if (!targets[t] || targets[t]-(uint64_t)(uintptr_t)image>=0x10000000) continue;
-                const unsigned char *base=(const unsigned char *)(uintptr_t)(targets[t]-0x100);
+                /* Most of the crashed function, less of its callers. */
+                const uint64_t before=t ? 0x200 : 0x400, length=t ? 0x260 : 0x500;
+                if (targets[t]-(uint64_t)(uintptr_t)image<before) continue;
+                const unsigned char *base=(const unsigned char *)(uintptr_t)(targets[t]-before);
                 const uint64_t off=(uint64_t)(base-(const unsigned char *)image);
-                for (int row=0;row<0x120;row+=32) {
+                for (int row=0;row<(int)length;row+=32) {
                     n=snprintf(line,sizeof(line),"CODE %lx:",(unsigned long)(off+row));
                     for (int k=0;k<32;++k) n+=snprintf(line+n,sizeof(line)-n,"%02x",base[row+k]);
                     line[n++]='\n';
@@ -375,6 +378,17 @@ static void fault(int sig, siginfo_t *info, void *context) {
         ssize_t w_=write(2,line,strlen(line)); (void)w_;
         for (int r=0;r<GUEST_GPRS;++r) if (r!=4 && r!=5) crash_dump(rl[r],regs.gpr[r],0x20,0x100);
         crash_dump("stack",regs.gpr[GUEST_RSP],0,0x200);
+        /* One level deeper: what the objects in the saved registers point at. */
+        {
+            static const int objects[5]={3,12,13,14,15};
+            for (int o=0, dumped=0;o<5;++o) for (int k=0;k<24 && dumped<32;++k) {
+                uint64_t w;
+                if (crash_copy(&w,regs.gpr[objects[o]]+(uint64_t)k*8,8)) break;
+                if (w<0x1000000000ull || w>=0x2000000000ull) continue;
+                char lab[24]; snprintf(lab,sizeof(lab),"%s+%x",rl[objects[o]],k*8);
+                crash_dump(lab,w,0,0x60); ++dumped;
+            }
+        }
         /* Heap and thread-stack pointers saved on the stack: the structures the crashed function was working on. */
         {
             const uint64_t *words=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RSP];
@@ -382,7 +396,7 @@ static void fault(int sig, siginfo_t *info, void *context) {
             for (int k=0;k<160 && dumped<60;++k) {
                 uint64_t w; if (crash_copy(&w,regs.gpr[GUEST_RSP]+(uint64_t)k*8,8)) break;
                 (void)words;
-                if (!((w>=0x1000000000ull && w<0x1200000000ull) || (w>=0x800000000ull && w<0x900000000ull))) continue;
+                if (!((w>=0x1000000000ull && w<0x2000000000ull) || (w>=0x800000000ull && w<0x900000000ull))) continue;
                 int dup=0; for (int j=0;j<dumped;++j) if ((seen[j]>>6)==(w>>6)) dup=1;
                 if (dup) continue;
                 seen[dumped++]=w;

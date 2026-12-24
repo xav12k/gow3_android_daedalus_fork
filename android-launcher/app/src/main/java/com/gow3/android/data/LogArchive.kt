@@ -33,21 +33,23 @@ internal object LogArchive {
     private const val COPY_SHADERS = 60
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(
-        "CODE ", "MEM ", "SHADER CODE ", "Runtime: memory pool range ",
+        "MEM sp", "MEM vt", "SHADER CODE ", "Runtime: memory pool range ",
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros",
     )
 
     /**
-     * A short version of [log] for the clipboard: the raw code and memory dumps and the memory pool chatter are
-     * left out, long lines are cut, and when it is still too long the middle goes, because the start (phone,
-     * driver, settings) and the end (the crash) matter most. The result of the game file check is moved to the
-     * top, without its list of files. The full log goes out through share or export.
+     * A short version of [log] for the clipboard: the deeper memory dumps and the memory chatter are left out,
+     * long lines are cut (not the memory dumps), and when it is still too long the middle goes, because the start
+     * (phone, driver, settings) and the end (the crash) matter most. The result of the game file check is moved
+     * to the top, without its list of files. The full log goes out through share or export.
      */
     fun shortText(log: File, limit: Int = COPY_LIMIT): String {
         val lines = log.useLines { all ->
-            all.filterNot { line -> SKIPPED.any(line::startsWith) }
-                .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }.toList()
+            all.filterNot { line ->
+                SKIPPED.any(line::startsWith) || line.startsWith("Game folder: ") && " holds " !in line
+            }
+                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ")) it.take(COPY_LINE) + "…" else it }.toList()
         }
         // What matters most goes first: shaders that were left out, then the state of the game files.
         val (shaders, others) = lines.partition { it.startsWith("BAD SHADER") }

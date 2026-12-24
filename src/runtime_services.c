@@ -194,7 +194,8 @@ static ABI int32_t voice_info(uint32_t port,uint32_t *info) {
 typedef struct { const char *name; int initialized, status; uint32_t button; } Dialog;
 static Dialog dialogs[]={{"CommonDialog",0,0,0},{"MsgDialog",0,0,0},{"SaveDataDialog",0,0,0},
                          {"NpProfileDialog",0,0,0},{"NpCommerceDialog",0,0,0},{"ImeDialog",0,0,0},
-                         {"ErrorDialog",0,0,0},{"SigninDialog",0,0,0},{"WebBrowserDialog",0,0,0},{"InvitationDialog",0,0,0}};
+                         {"ErrorDialog",0,0,0},{"SigninDialog",0,0,0},{"WebBrowserDialog",0,0,0},{"InvitationDialog",0,0,0},
+                         {"NpFriendListDialog",0,0,0}};
 #define DIALOG_RUNNING 2
 #define DIALOG_FINISHED 3
 #define DIALOG_NOT_FINISHED ((int32_t)0x80B80005)
@@ -244,7 +245,7 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_open(const void *p) { (void)p; return dialog_open(i); } \
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
-DIALOG(profile,3) DIALOG(commerce,4) DIALOG(error,6) DIALOG(signin,7) DIALOG(browser,8) DIALOG(invitation,9)
+DIALOG(profile,3) DIALOG(commerce,4) DIALOG(error,6) DIALOG(signin,7) DIALOG(browser,8) DIALOG(invitation,9) DIALOG(friends,10)
 /* OrbisMsgDialogParam: BaseParam (48 bytes), size, mode (2 = progress bar).
  * OrbisSaveDataDialogParam: BaseParam, int32 size, mode (5 = progress bar). */
 static int32_t dialog_open_mode(int i, const unsigned char *param, size_t mode_offset, uint32_t progress_mode) {
@@ -677,7 +678,80 @@ static ABI int32_t browser_result(int32_t *out) { if (!out) return DIALOG_ARG_NU
 static ABI int32_t invitation_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[2]=0; out[3]=1; return 0; } /* user data, error, result */
 static ABI int32_t commerce_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[0]=1; return 0; }
 
+/* ---- Functions first met in WWE 2K23: offline answers ---- */
+static ABI int32_t invitation_close(void) { return dialog_close(9); }
+static ABI int32_t commerce_close(void) { return dialog_close(4); }
+static ABI int32_t profile_close(void) { return dialog_close(3); }
+static ABI int32_t friends_result(int32_t *out) { if (!out) return DIALOG_ARG_NULL; out[0]=1; return 0; } /* closed by the player */
+static ABI int32_t resolver_error(int32_t id,int32_t *error) { (void)id; if (!error) return NET_EINVAL; *error=NET_ENETUNREACH; return 0; }
+static ABI int32_t http_errno(int32_t id,int32_t *error) { (void)id; if (error) *error=NET_ENETUNREACH; return 0; }
+static ABI int32_t party_state(uint16_t *state) { if (!state) return NP_INVALID_ARGUMENT; *state=2; return 0; } /* not in a party */
+static ABI int32_t party_none(void) { return (int32_t)0x80552506; } /* NOT_IN_PARTY */
+static ABI int32_t not_supported(void) { return (int32_t)0x8002002d; } /* EOPNOTSUPP */
+/* No sockets: nothing ever becomes ready, so wait for the time asked. */
+static ABI int32_t guest_select(int32_t count,void *readable,void *writable,void *failed,const int64_t *timeout) {
+    void *sets[3]={readable,writable,failed};
+    const size_t bytes=count>0 && count<=1024 ? ((size_t)count+63)/64*8 : 0;
+    for (int i=0;i<3;++i) if (sets[i]) memset(sets[i],0,bytes);
+    int64_t us=timeout ? timeout[0]*1000000+timeout[1] : 100000;
+    if (us>1000000) us=1000000;
+#ifdef _WIN32
+    if (us>0) compat_sleep_ns((uint64_t)us*1000);
+#else
+    if (us>0) { struct timespec t={us/1000000,(us%1000000)*1000}; nanosleep(&t,NULL); }
+#endif
+    return 0;
+}
+static ABI int64_t guest_recvfrom(void) { *runtime_errno()=57; return -1; } /* ENOTCONN */
+static ABI int32_t load_exec(const char *path,char *const *arguments) {
+    (void)arguments;
+    printf("Runtime: the game asked to restart as %s (not supported)\n",path ? path : "(null)");
+    return SYSTEM_PARAMETER;
+}
+
 static const RuntimeExport more[]={
+    {"sceInvitationDialogOpenA",invitation_open}, {"sceInvitationDialogGetResultA",invitation_result}, {"sceInvitationDialogClose",invitation_close},
+    {"sceNpCommerceDialogClose",commerce_close}, {"sceNpProfileDialogClose",profile_close},
+    {"sceNpCommerceHidePsStoreIcon",ok_void}, {"sceNpCommerceShowPsStoreIcon",ok_void},
+    {"sceNpFriendListDialogInitialize",friends_init}, {"sceNpFriendListDialogOpenA",friends_open},
+    {"sceNpFriendListDialogUpdateStatus",friends_status}, {"sceNpFriendListDialogGetResultA",friends_result},
+    {"sceNpFriendListDialogTerminate",friends_term}, {"sceMsgDialogProgressBarInc",msg_progress},
+    {"sceNetResolverGetError",resolver_error}, {"sceHttpGetLastErrno",http_errno}, {"sceHttpAbortRequest",ok_void},
+    {"sceHttpsLoadCert",ok_void}, {"sceHttpsUnloadCert",ok_void}, {"select",guest_select}, {"recvfrom",guest_recvfrom},
+    {"sceNpSetTimeout",ok_void}, {"sceNpAuthAbortRequest",ok_void},
+    {"sceNpMatching2AbortContextStart",ok_void}, {"sceNpMatching2CreateJoinRoomA",np_signed_out},
+    {"sceNpMatching2GetRoomDataExternalList",np_signed_out}, {"sceNpMatching2GetRoomMemberDataInternal",np_signed_out},
+    {"sceNpMatching2JoinRoomA",np_signed_out},
+    {"sceNpPartyInitialize",ok_void}, {"sceNpPartyTerminate",ok_void}, {"sceNpPartyCheckCallback",ok_void},
+    {"sceNpPartyRegisterHandlerA",ok_void}, {"sceNpPartyGetState",party_state},
+    {"sceNpPartyGetMembersA",party_none}, {"sceNpPartyGetMemberVoiceInfo",party_none},
+    {"sceNpTusAbortRequest",ok_void}, {"sceNpTusDeleteNpTitleCtx",ok_void}, {"sceNpTusDeleteRequest",ok_void},
+    {"sceNpTusSetDataA",np_signed_out}, {"sceNpTusGetDataA",np_signed_out}, {"sceNpTusGetDataAAsync",np_signed_out},
+    {"sceNpWebApiClearAllUnusedConnection",ok_void}, {"sceNpWebApiDeleteExtdPushEventFilter",ok_void},
+    {"sceNpWebApiDeleteHandle",ok_void}, {"sceNpWebApiSetRequestTimeout",ok_void},
+    {"sceNpWebApiUnregisterExtdPushEventCallback",ok_void},
+    {"sceNpWordFilterCreateTitleCtxA",np_request}, {"sceNpWordFilterDeleteTitleCtx",ok_void},
+    {"sceNpWordFilterCreateRequest",np_request}, {"sceNpWordFilterCreateAsyncRequest",np_request_ctx},
+    {"sceNpWordFilterDeleteRequest",ok_void}, {"sceNpWordFilterAbortRequest",ok_void}, {"sceNpWordFilterPollAsync",np_poll},
+    {"sceNpWordFilterCensorComment",np_signed_out}, {"sceNpWordFilterSanitizeComment",np_signed_out},
+    {"sceVoiceQoSInit",ok_void}, {"sceVoiceQoSEnd",ok_void}, {"sceVoiceQoSDisconnect",ok_void},
+    {"sceVoiceQoSDeleteLocalEndpoint",ok_void}, {"sceVoiceQoSDeleteRemoteEndpoint",ok_void},
+    {"sceVoiceQoSCreateLocalEndpoint",not_supported}, {"sceVoiceQoSCreateRemoteEndpoint",not_supported},
+    {"sceVoiceQoSConnect",not_supported}, {"sceVoiceQoSGetLocalEndpointAttribute",not_supported},
+    {"sceVoiceQoSGetStatus",not_supported}, {"sceVoiceQoSReadPacket",not_supported},
+    {"sceVoiceQoSSetConnectionAttribute",not_supported}, {"sceVoiceQoSWritePacket",not_supported},
+    {"sceAppContentAddcontEnqueueDownload",not_supported}, {"sceAppContentAddcontUnmount",ok_void},
+    {"sceGameLiveStreamingEnableLiveStreaming",ok_void}, {"sceSharePlaySetProhibition",ok_void}, {"sceSharePlayTerminate",ok_void},
+    {"sceVideoRecordingSetInfo",ok_void}, {"sceVideoRecordingOpen2",not_supported}, {"sceVideoRecordingStart",not_supported},
+    {"sceVideoRecordingStop",not_supported}, {"sceVideoRecordingClose",ok_void}, {"sceVideoRecordingQueryMemSize2",not_supported},
+    {"sceVideoRecordingGetInfo",not_supported}, {"sceVideoRecordingGetStatus",not_supported},
+    {"sceCoredumpAttachUserFile",ok_void}, {"sceCoredumpSetUserDataType",ok_void}, {"sceCoredumpWriteUserData",ok_void},
+    {"sceSystemServiceGetGpuLoadEmulationMode",ok_void}, {"sceSystemServiceSetGpuLoadEmulationMode",ok_void},
+    {"sceSystemServiceReenableMusicPlayer",ok_void}, {"sceSystemServiceLoadExec",load_exec},
+    {"sceKernelGetGPI",ok_void}, {"sceKernelIsAddressSanitizerEnabled",ok_void}, {"sceKernelUtimes",ok_void}, {"sceKernelChmod",ok_void},
+    {"sceKernelGetSanitizerMallocReplaceExternal",ok_void}, {"sceKernelGetSanitizerNewReplaceExternal",ok_void},
+    {"sceKernelInternalMemoryGetModuleSegmentInfo",not_supported}, {"sceKernelLwfsLseek",not_supported},
+    {"sceKernelLwfsSetAttribute",not_supported}, {"sceKernelLwfsWrite",not_supported}, {"sceKernelLwfsAllocateBlock",not_supported},
     {"sceUserServiceGetUserColor",user_color}, {"sceUserServiceGetForegroundUser",user_initial},
     {"sceSystemServiceGetHdrToneMapLuminance",hdr_luminance}, {"sceRemoteplayGetConnectionStatus",remote_play},
     /* Reference counts of the module that registered a thread destructor: nothing is unloaded here. */

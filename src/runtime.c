@@ -293,6 +293,8 @@ uintptr_t runtime_resolve(const char *name, int is_data) {
     if (audio) return audio;
     uintptr_t audio3d = runtime_audio3d_resolve(name);
     if (audio3d) return audio3d;
+    uintptr_t images = runtime_images_resolve(name);
+    if (images) return images;
     uintptr_t pad = runtime_pad_resolve(name);
     if (pad) return pad;
     uintptr_t rtc = runtime_rtc_resolve(name);

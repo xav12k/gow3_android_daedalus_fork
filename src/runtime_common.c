@@ -545,7 +545,7 @@ static const RuntimeExport exports[]={
     {"sceKernelLoadStartModule",load_module}, {"sceKernelDlsym",find_symbol},
     {"sceKernelGetModuleList",module_list}, {"sceKernelGetModuleInfo",module_info},
     {"sceKernelGetModuleList2",module_list}, {"sceKernelGetModuleInfo2",module_info}, {"sceKernelGetModuleInfoInternal",module_info},
-    {"sceKernelGetModuleInfoForUnwind",module_unwind},
+    {"sceKernelGetModuleInfoForUnwind",module_unwind}, {"sceSysmoduleGetModuleInfoForUnwind",module_unwind},
     {"sceSysmoduleLoadModuleInternalWithArg",sysmodule_internal},
     {"sceRandomGetRandomNumber",random_number}, {"sceKernelUuidCreate",uuid_create},
     {"sceKernelConvertUtcToLocaltime",utc_to_local}, {"sceKernelConvertLocaltimeToUtc",local_to_utc},

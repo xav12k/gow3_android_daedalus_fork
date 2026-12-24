@@ -95,13 +95,14 @@ class LogArchiveTest {
     fun shortTextDropsDumpsAndKeepsBothEnds() {
         val log = File(tempDir(), "android-game.log")
         val middle = "Game check: EMPTY FILE, 1 bytes of zeros: pac/a.pac\nGame check (whole game): 9 pac files\n" + (1..4000).joinToString("\n") { "Runtime: open(/app0/file$it.pac) -> fd 3" }
-        log.writeText("first line\nCODE 10:00ff\nMEM rax 0:00\nRuntime: memory pool range reserved at 0x1\n$middle\nGuest fault at the end")
+        log.writeText("first line\nCODE 10:00ff\nMEM sp4 0:00\nGame folder: a.pac 5 bytes\nRuntime: memory pool range reserved at 0x1\n$middle\nGuest fault at the end")
         val text = LogArchive.shortText(log, 10_000)
         assertTrue(text.length <= 10_000)
         assertTrue(text.startsWith("Game check (whole game): 9 pac files\nfirst line\n"))
         assertFalse(text.contains("EMPTY FILE"))
         assertTrue(text.endsWith("Guest fault at the end"))
-        assertFalse(text.contains("CODE 10") || text.contains("MEM rax") || text.contains("memory pool range"))
+        assertFalse(text.contains("MEM sp4") || text.contains("a.pac") || text.contains("memory pool range"))
+        assertTrue(text.contains("CODE 10"))
     }
 
     @Test
