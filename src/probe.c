@@ -261,11 +261,42 @@ static void crash_dump(const char *label, uint64_t addr, uint64_t before, size_t
     out[n++] = '\n';
     ssize_t w_ = write(2, out, n); (void)w_;
 }
+#if defined(__aarch64__) && defined(__linux__)
+/* Ordered loads and stores of our own code (LDAR, LDAPR, STLR) at an unaligned guest address: x86
+ * code may put any object there. Done with plain accesses and barriers, then the thread goes on. */
+static int unaligned_ordered_access(int sig, const siginfo_t *info, void *context) {
+    if (sig != SIGBUS || info->si_code != BUS_ADRALN) return 0;
+    mcontext_t *m = &((ucontext_t *)context)->uc_mcontext;
+    uint32_t op;
+    memcpy(&op, (const void *)(uintptr_t)m->pc, 4);
+    const uint32_t size = op >> 30, form = op & 0x3ffffc00u;
+    const unsigned rn = (op >> 5) & 31, rt = op & 31;
+    if (size < 1) return 0;
+    const int load = form == 0x08dffc00u || form == 0x38bfc000u, store = form == 0x089ffc00u;
+    if (!load && !store) return 0;
+    void *address = (void *)(uintptr_t)(rn == 31 ? m->sp : m->regs[rn]);
+    uint64_t value = 0;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (load) { memcpy(&value, address, (size_t)1 << size); if (rt != 31) m->regs[rt] = value; }
+    else { if (rt != 31) value = m->regs[rt]; memcpy(address, &value, (size_t)1 << size); }
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    m->pc += 4;
+    static atomic_int noted;
+    if (!atomic_exchange(&noted, 1)) {
+        static const char text[] = "Runtime: unaligned ordered access handled\n";
+        ssize_t w_ = write(2, text, sizeof(text) - 1); (void)w_;
+    }
+    return 1;
+}
+#else
+static int unaligned_ordered_access(int sig, const siginfo_t *info, void *context) { (void)sig; (void)info; (void)context; return 0; }
+#endif
 static void fault(int sig, siginfo_t *info, void *context) {
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
     /* Faults the guest CPU itself raises (JIT bookkeeping) are handled and resumed. */
     if (guest_cpu_handle_fault(sig, info, context)) return;
+    if (unaligned_ordered_access(sig, info, context)) return;
     /* A speculative guest memory read (runtime_memory.c) failed: resume its recovery point. */
     if ((sig == SIGSEGV || sig == SIGBUS) && runtime_fault_recover) {
         sigjmp_buf *recover = runtime_fault_recover;

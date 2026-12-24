@@ -91,6 +91,12 @@ static ABI int32_t system_param(int32_t id,int32_t *value) {
     }
     return 0;
 }
+static ABI int32_t system_param_string(int32_t id,char *text,uint64_t size) {
+    if (!text || !size) return SYSTEM_PARAMETER;
+    if (id!=6) { runtime_unsupported("unsupported system parameter string %d",id); return SYSTEM_PARAMETER; }
+    snprintf(text,(size_t)size,"PS4"); /* name of the console */
+    return 0;
+}
 static ABI int32_t system_status(unsigned char *status) {
     if (!status) return SYSTEM_PARAMETER;
     memset(status,0,12); /* event_num=0, no overlay, foreground, normal CPU mode */
@@ -735,7 +741,7 @@ static const RuntimeExport exports[]={
     {"sceUserServiceInitialize",user_initialize}, {"sceUserServiceTerminate",user_terminate},
     {"sceUserServiceGetInitialUser",user_initial}, {"sceUserServiceGetLoginUserIdList",user_list},
     {"sceUserServiceGetUserName",user_name}, {"sceUserServiceGetEvent",user_event},
-    {"sceSystemServiceParamGetInt",system_param}, {"sceSystemServiceGetStatus",system_status},
+    {"sceSystemServiceParamGetInt",system_param}, {"sceSystemServiceParamGetString",system_param_string}, {"sceSystemServiceGetStatus",system_status},
     {"sceSystemServiceReceiveEvent",system_event}, {"sceSystemServiceHideSplashScreen",hide_splash},
     {"sceSystemServiceLaunchWebBrowser",launch_browser},
     {"sceSystemServiceGetDisplaySafeAreaInfo",safe_area}, {"sceSystemServiceDisableMusicPlayer",disable_music_player},
@@ -761,6 +767,14 @@ static const RuntimeExport exports[]={
     {"sceHttpCreateTemplate",http_object}, {"sceHttpDeleteTemplate",ok_void},
     {"sceHttpCreateConnectionWithURL",http_object}, {"sceHttpCreateRequestWithURL",http_object},
     {"sceHttpSendRequest",http_fail}, {"sceHttpCreateEpoll",http_epoll},
+    {"sceHttpSetSendTimeOut",ok_void}, {"sceHttpSetRecvTimeOut",ok_void}, {"sceHttpSetResolveTimeOut",ok_void},
+    {"sceHttpSetResolveRetry",ok_void}, {"sceHttpSetAutoRedirect",ok_void}, {"sceHttpSetAuthEnabled",ok_void},
+    {"sceHttpSetCookieEnabled",ok_void}, {"sceHttpSetResponseHeaderMaxSize",ok_void},
+    {"sceHttpSetRequestStatusCallback",ok_void}, {"sceHttpSetRedirectCallback",ok_void}, {"sceHttpsSetSslCallback",ok_void},
+    {"sceCoredumpRegisterCoredumpHandler",ok_void}, {"sceCoredumpUnregisterCoredumpHandler",ok_void},
+    {"sceGameLiveStreamingInitialize",ok_void}, {"sceGameLiveStreamingTerminate",ok_void},
+    {"sceGameLiveStreamingPermitServerSideRecording",ok_void}, {"sceGameLiveStreamingPermitLiveStreaming",ok_void},
+    {"_sceKernelSetThreadDtors",ok_void}, {"_sceKernelSetThreadAtexitCount",ok_void}, {"_sceKernelSetThreadAtexitReport",ok_void},
     {"sceHttpSetNonblock",ok_void}, {"sceHttpSetConnectTimeOut",ok_void},
     {"sceHttpsEnableOption",ok_void}, {"sceHttpsDisableOption",ok_void},
     {"sceHttpAddRequestHeader",ok_void}, {"sceHttpSetRequestContentLength",ok_void},

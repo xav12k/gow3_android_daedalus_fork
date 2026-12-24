@@ -537,7 +537,7 @@ static const RuntimeExport exports[]={
     {"sceKernelAioWaitRequest",aio_wait}, {"sceKernelAioWaitRequests",aio_wait_all},
     {"sceKernelAioCancelRequest",aio_poll}, {"sceKernelAioCancelRequests",aio_poll_all}, /* too late to cancel */
     {"sceKernelAioDeleteRequest",aio_delete}, {"sceKernelAioDeleteRequests",aio_delete_all},
-    {"sceKernelIsNeoMode",is_base_ps4}, {"sceKernelHasNeoMode",is_base_ps4}, {"sceKernelIsCEX",is_retail},
+    {"sceKernelIsProspero",is_base_ps4}, {"sceKernelIsNeoMode",is_base_ps4}, {"sceKernelHasNeoMode",is_base_ps4}, {"sceKernelIsCEX",is_retail},
     {"sceKernelGetCpumode",cpu_mode}, {"sceKernelGetCompiledSdkVersion",compiled_sdk},
     {"sceKernelGetSystemSwVersion",system_software}, {"sceKernelGetMainSocId",main_soc},
     {"sceKernelGetCpuFrequency",cpu_frequency}, {"sceKernelGetFsSandboxRandomWord",sandbox_word},

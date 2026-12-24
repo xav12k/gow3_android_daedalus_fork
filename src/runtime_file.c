@@ -326,10 +326,12 @@ static void touch_for_write(void *buffer,uint64_t size) {
         *b=*b;
     }
 }
-/* Diagnostics: who read which bytes, and what the first bytes of the data look like. */
+/* Diagnostics (GOW3_TRACE_READS=count): who read which bytes, and what the first bytes of the data look like. */
 static void trace_head(const char *kind,int fd,uint64_t size,int64_t offset,int64_t n,const void *buffer) {
-    static unsigned traced;
-    if (traced>=400 || fd<0 || fd>=MAX_FILES) return;
+    static int limit=-1;
+    static int traced;
+    if (limit<0) { const char *v=getenv("GOW3_TRACE_READS"); limit=v ? atoi(v) : 0; }
+    if (traced>=limit || fd<0 || fd>=MAX_FILES) return;
     ++traced;
     char thread[32]="?"; 
 #ifdef __ANDROID__

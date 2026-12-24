@@ -75,10 +75,26 @@ static ABI int32_t mutex_init(GuestMutex **out, GuestAttr **attr, const char *na
     *out = mutex; ++created; return 0;
 }
 static pthread_mutex_t static_init = PTHREAD_MUTEX_INITIALIZER;
+/* Games keep handles in packed structures: x86 reads them at any address, while an ordered ARM64
+ * access faults (SIGBUS) when it is not aligned. Those handles are read under the lock that also
+ * covers their creation. */
+static uintptr_t handle_load(const void *handle) {
+    if (!((uintptr_t)handle & (sizeof(uintptr_t)-1))) return __atomic_load_n((const uintptr_t *)handle, __ATOMIC_ACQUIRE);
+    uintptr_t value;
+    pthread_mutex_lock(&static_init);
+    memcpy(&value, handle, sizeof(value));
+    pthread_mutex_unlock(&static_init);
+    return value;
+}
+/* Called with static_init held. */
+static void handle_store(void *handle, const void *object) {
+    if (!((uintptr_t)handle & (sizeof(uintptr_t)-1))) __atomic_store_n((uintptr_t *)handle, (uintptr_t)object, __ATOMIC_RELEASE);
+    else { uintptr_t value=(uintptr_t)object; __atomic_thread_fence(__ATOMIC_RELEASE); memcpy(handle, &value, sizeof(value)); }
+}
 /* Statically initialized handles (0/1) are created once, even under contention. */
 static int32_t ensure_mutex(GuestMutex **mutex) {
     if (!mutex) return orbis_error(EINVAL);
-    uintptr_t value = __atomic_load_n((uintptr_t *)mutex, __ATOMIC_ACQUIRE);
+    uintptr_t value = handle_load(mutex);
     if (value == 2) return orbis_error(EINVAL);
     if (value >= 2) return 0;
     pthread_mutex_lock(&static_init);
@@ -86,7 +102,7 @@ static int32_t ensure_mutex(GuestMutex **mutex) {
     if ((uintptr_t)*mutex < 2) {
         GuestMutex *created_mutex = NULL;
         e = mutex_init(&created_mutex, NULL, NULL);
-        if (!e) __atomic_store_n(mutex, created_mutex, __ATOMIC_RELEASE);
+        if (!e) handle_store(mutex, created_mutex);
     }
     pthread_mutex_unlock(&static_init);
     return e;
@@ -165,13 +181,13 @@ static ABI int32_t cond_init(GuestCond **out, GuestCondAttr **attr, const char *
 }
 static int32_t ensure_cond(GuestCond **cond) {
     if (!cond) return orbis_error(EINVAL);
-    if (__atomic_load_n((uintptr_t *)cond, __ATOMIC_ACQUIRE) >= 2) return 0;
+    if (handle_load(cond) >= 2) return 0;
     pthread_mutex_lock(&static_init);
     int32_t e = 0;
     if ((uintptr_t)*cond < 2) {
         GuestCond *c = NULL;
         e = cond_init(&c, NULL, NULL);
-        if (!e) __atomic_store_n(cond, c, __ATOMIC_RELEASE);
+        if (!e) handle_store(cond, c);
     }
     pthread_mutex_unlock(&static_init);
     return e;

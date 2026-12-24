@@ -33,6 +33,11 @@ done
     "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" "$prefix/lib/libswscale.a" \
     "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" -L"$out/lib" -lgow3gpu -lgow3cpu -lc++_shared \
     -lm -ldl -pthread -Wl,--exclude-libs,libavcodec.a:libavformat.a:libavutil.a:libswscale.a:libswresample.a -rdynamic -pie -Wl,-rpath,'$ORIGIN/../lib' -o "$out/bin/gow3-probe"
+# Addresses of the runtime's own functions, to read "gow3-probe+0x..." in a crash report.
+echo "::group::Function addresses of gow3-probe"
+"$llvm/bin/llvm-nm" --defined-only --format=just-symbols "${objects[@]}" 2>/dev/null | sort -u > "$out/runtime-objects/names.txt"
+"$llvm/bin/llvm-nm" -n --defined-only "$out/bin/gow3-probe" | awk 'NR==FNR { own[$1]=1; next } tolower($2)=="t" && ($3 in own) { print "FN", $1, $3 }' "$out/runtime-objects/names.txt" - || true
+echo "::endgroup::"
 "${cc[@]}" -std=c11 -O2 -Wall -Wextra -Werror -pie tools/android/build/kgsl_chip_id.c -o "$out/bin/kgsl-chip-id"
 "${cc[@]}" -std=c11 -O2 -g -Wall -Wextra -Werror -fPIC -shared -Itools/android/present \
     tools/android/bionic/present/gow3present.c -lnativewindow -landroid -llog -ldl -o "$out/lib/libgow3present.so"
