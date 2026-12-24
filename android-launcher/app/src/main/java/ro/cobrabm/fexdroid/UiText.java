@@ -16,7 +16,7 @@ final class UiText {
         PT.put("Resume game", "Continuar jogo");
         PT.put("Restart game", "Reiniciar jogo");
         PT.put("Unsaved progress is lost", "O progresso não salvo será perdido");
-        PT.put("Restart WWE 2K22?", "Reiniciar WWE 2K22?");
+        PT.put("Restart WWE 2K23?", "Reiniciar WWE 2K23?");
         PT.put("Any unsaved progress will be lost.", "Todo progresso não salvo será perdido.");
         PT.put("Cancel", "Cancelar");
         PT.put("Restart", "Reiniciar");
@@ -29,11 +29,11 @@ final class UiText {
         PT.put("Drag and resize the buttons", "Arraste e redimensione os botões");
         PT.put("Reset controller layout", "Restaurar layout dos controles");
         PT.put("Quit game", "Sair do jogo");
-        PT.put("Quit WWE 2K22?", "Sair de WWE 2K22?");
+        PT.put("Quit WWE 2K23?", "Sair de WWE 2K23?");
         PT.put("Quit", "Sair");
-        PT.put("WWE 2K22 for Android", "WWE 2K22 para Android");
-        PT.put("Restarting WWE 2K22…", "Reiniciando WWE 2K22…");
-        PT.put("Starting WWE 2K22…", "Iniciando WWE 2K22…");
+        PT.put("WWE 2K23 for Android", "WWE 2K23 para Android");
+        PT.put("Restarting WWE 2K23…", "Reiniciando WWE 2K23…");
+        PT.put("Starting WWE 2K23…", "Iniciando WWE 2K23…");
         PT.put("No upscaling", "Sem ampliação");
         PT.put("no FPS limit", "sem limite de FPS");
         PT.put(" FPS limit", " FPS de limite");
@@ -100,7 +100,7 @@ final class UiText {
                 return entry.getValue().toUpperCase(new Locale("pt", "BR"));
         }
         // Dynamic subtitles retain their numbers and version identifiers.
-        for (String key : new String[]{"WWE 2K22 for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: "})
+        for (String key : new String[]{"WWE 2K23 for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: "})
             text = text.replace(key, PT.get(key));
         return text;
     }

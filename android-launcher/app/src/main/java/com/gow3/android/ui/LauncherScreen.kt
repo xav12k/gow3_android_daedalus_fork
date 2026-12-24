@@ -154,7 +154,7 @@ internal fun LauncherScreen(
     Box(Modifier.fillMaxSize().background(Color(0xFF07050F))) {
         // Arena art (original), title on the left, everything else in one rail along the bottom.
         Image(
-            painter = painterResource(R.drawable.wwe2k22_home),
+            painter = painterResource(R.drawable.wwe2k23_home),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,

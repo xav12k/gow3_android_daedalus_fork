@@ -75,7 +75,7 @@ public final class RuntimeInstaller {
             String identity = new String(Files.readAllBytes(path(root,"runtime-manifest.json").toPath()),
                     StandardCharsets.UTF_8);
             if (!identity.contains("\"schema\": 1") || !identity.contains("\"runtime_backend\": \"bionic\"") ||
-                    !identity.contains("\"application_id\": \"com.wwe2k22.volvisionmods\"") ||
+                    !identity.contains("\"application_id\": \"com.wwe2k23.volvisionmods\"") ||
                     !identity.contains("\"java_package\": \"ro.cobrabm.fexdroid\""))
                 throw new IllegalStateException("Incompatible Bionic runtime identity");
             requireDirectory(root,"home/gow3port"); return;
@@ -239,7 +239,7 @@ public final class RuntimeInstaller {
             catch (Exception ignored) { /* stale marker: reinstall from the signed asset */ }
         }
 
-        status.accept("Installing WWE 2K22 runtime…");
+        status.accept("Installing WWE 2K23 runtime…");
         File archive = new File(files, "runtime.tar.gz.part");
         File stage = new File(files, ".runtime-staging-" + expected);
         deleteTree(stage);

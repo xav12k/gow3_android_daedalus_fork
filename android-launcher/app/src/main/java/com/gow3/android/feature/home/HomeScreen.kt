@@ -230,7 +230,7 @@ private fun PlayHero(ready: Boolean, ini: Map<String, String>, onStartGame: () -
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 16.dp)) {
             Text("WWE", color = Color(0xFFFFC23D), fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = 7.sp)
-            Text("2K22", color = Color.White, fontSize = 62.sp, lineHeight = 62.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp)
+            Text("2K23", color = Color.White, fontSize = 62.sp, lineHeight = 62.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 RopeColors.forEach { Box(Modifier.size(width = 44.dp, height = 3.dp).background(it)) }
             }

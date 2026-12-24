@@ -19,7 +19,7 @@ class PkgVerifierTest {
             putLong(0x410, offset.toLong())
             putLong(0x418, image.size.toLong())
         }
-        "UP1001-CUSA25882_00-TESTTESTTESTTEST".toByteArray().copyInto(all, 0x40)
+        "UP1001-CUSA34179_00-TESTTESTTESTTEST".toByteArray().copyInto(all, 0x40)
         MessageDigest.getInstance("SHA-256").digest(image).copyInto(all, 0x440)
         image.copyInto(all, offset)
         return File.createTempFile("check", ".pkg").apply { deleteOnExit(); writeBytes(change(all)) }
@@ -30,7 +30,7 @@ class PkgVerifierTest {
         val percents = mutableListOf<Int>()
         val good = PkgVerifier.run(pkg()) { percents += it }
         assertEquals(State.GOOD, good.state)
-        assertEquals("CUSA25882", good.title)
+        assertEquals("CUSA34179", good.title)
         assertEquals(0L, good.emptyBytes)
         assertEquals(100, percents.last())
         val hole = PkgVerifier.run(pkg { it.fill(0, 0x2000 + 0x100000, 0x2000 + 0x140000); it })

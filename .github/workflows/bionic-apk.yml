@@ -2,7 +2,7 @@ name: Daedalus Fork Bionic APK
 
 on:
   push:
-    branches: [android, experimental-bionic, wwe2k22]
+    branches: [android, experimental-bionic, wwe2k23]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/experimental-bionic' || github.ref == 'refs/heads/wwe2k22'
+    if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/experimental-bionic' || github.ref == 'refs/heads/wwe2k23'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -120,10 +120,10 @@ jobs:
           bash tools/android/bionic/build_apk.sh --package-only
       - uses: actions/upload-artifact@v4
         with:
-          name: WWE-2K22-Android-arm64
+          name: WWE-2K23-Android-arm64
           path: |
-            out/release/WWE-2K22-Android-v*-arm64.apk
-            out/release/WWE-2K22-Android-v*-arm64.apk.sha256
+            out/release/WWE-2K23-Android-v*-arm64.apk
+            out/release/WWE-2K23-Android-v*-arm64.apk.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
