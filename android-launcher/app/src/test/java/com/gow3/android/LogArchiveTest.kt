@@ -116,14 +116,18 @@ class LogArchiveTest {
         File(game, "sce_sys").mkdirs()
         File(game, "sce_sys/zero.bin").writeBytes(ByteArray(100))
         val big = ByteArray(40 * 1024 * 1024) { (it % 251 + 1).toByte() }
+        "FDIR".forEachIndexed { i, c -> big[i] = c.code.toByte() }
         File(game, "good.cak").writeBytes(big)
+        big[0] = 'X'.code.toByte()
+        File(game, "scrambled.cak").writeBytes(big)
         big.fill(0, 8 * 1024 * 1024, 20 * 1024 * 1024)
         File(game, "hole.cak").writeBytes(big)
         big.fill(1)
         big.fill(0, big.size - 65536, big.size)
         File(game, "tail.cak").writeBytes(big)
         val result = GameFileCheck.run(game)
-        assertEquals(7, result.files) // sce_sys is left out
+        assertEquals(8, result.files) // sce_sys is left out
+        assertEquals(1, result.wrongStart) // scrambled.cak
         assertEquals(2, result.empty) // empty.pac and note.txt
         assertEquals(3, result.partlyEmpty) // late.pac, hole.cak and tail.cak
         assertEquals(0, result.unreadable)

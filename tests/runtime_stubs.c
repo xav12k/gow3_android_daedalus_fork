@@ -25,6 +25,7 @@ int gow3gpu_init(const Gow3GpuConfig *config) { (void)config; return 1; }
 int gow3gpu_handle_fault(void *context, void *address) { (void)context; (void)address; return 0; }
 void gow3gpu_dump_guest_writes(void *context) { (void)context; }
 unsigned gow3gpu_symbol_count(void) { return 0; }
+uint64_t gow3gpu_flip_count(void) { return 0; }
 ABI float gow3_orbs_gain(void *player, float requested) { (void)player; return requested; }
 void gow3_orbs_status(int supported) { (void)supported; }
 uintptr_t gow3_cheat_flag(unsigned id) { (void)id; return 0; }

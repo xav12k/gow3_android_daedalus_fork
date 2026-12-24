@@ -1,6 +1,6 @@
 /* Guest file system: PS4 mount points mapped onto host directories.
  *   /app0, /hostapp  -> game package root (read-only by convention)
- *   /temp0, /download0, /data, and mounts added by SaveData -> user directory
+ *   /temp0, /download0, /download1, /data, and mounts added by SaveData -> user directory
  * Guest descriptors are small integers in our own table; stdio 0-2 pass through.
  * Paths containing ".." components are rejected rather than normalized. */
 #define _GNU_SOURCE
@@ -90,9 +90,9 @@ void runtime_file_configure(const char *app0,const char *user) {
     snprintf(user_root,sizeof(user_root),"%s",user);
     runtime_file_mount("/app0",app0);
     runtime_file_mount("/hostapp",app0);
-    const char *writable[]={"temp0","download0","data"};
+    const char *writable[]={"temp0","download0","download1","data"};
     mkdir(user,0755);
-    for (int i=0;i<3;++i) {
+    for (int i=0;i<4;++i) {
         snprintf(path,sizeof(path),"%s/%s",user,writable[i]);
         mkdir(path,0755);
         char guest[32]; snprintf(guest,sizeof(guest),"/%s",writable[i]);
@@ -155,12 +155,14 @@ static void *check_archives(void *folder) {
         char start[33]="";
         ssize_t n=pread(h,block,(size_t)edge,0);
         const int start_empty=n!=edge || all_zero(block,n);
+        /* Every archive starts with this mark; the game takes no other. */
+        const int marked=n>=4 && !memcmp(block,"FDIR",4);
         for (int i=0;i<16 && i<n;++i) snprintf(start+i*2,3,"%02x",block[i]);
         n=pread(h,block,(size_t)edge,size-edge);
         const int end_empty=n!=edge || all_zero(block,n);
         close(h);
         printf("Game check: %s %s, %lld bytes, %u of %u places empty, %u unreadable, first empty at %lld MiB, start %s, end %s, first bytes %s\n",
-            e->d_name,empty*20>=samples || failed || start_empty || end_empty ? "DAMAGED" : "ok",(long long)size,empty,samples,failed,
+            e->d_name,empty*20>=samples || failed || start_empty || end_empty ? "DAMAGED" : marked ? "ok" : "WRONG START (no FDIR mark)",(long long)size,empty,samples,failed,
             (long long)(first_empty<0 ? -1 : first_empty>>20),start_empty ? "EMPTY" : "ok",end_empty ? "EMPTY" : "ok",start);
     }
     if (d) closedir(d);
@@ -666,6 +668,9 @@ int64_t runtime_file_stat(const char *p,void *s) { return do_stat(p,s); }
 int64_t runtime_file_fstat(int fd,void *s) { return do_fstat(fd,s); }
 int64_t runtime_file_getdents(int fd,char *b,uint64_t n,int64_t *base) { return do_getdents(fd,b,n,base); }
 int runtime_file_translate(const char *guest,char *out,size_t size) { return translate(guest,out,size); }
+void runtime_file_totals(uint64_t *count,uint64_t *bytes) {
+    *count=__atomic_load_n(&reads,__ATOMIC_RELAXED); *bytes=__atomic_load_n(&bytes_read,__ATOMIC_RELAXED);
+}
 void runtime_file_report(void) {
     printf("Runtime: files opened=%zu, reads=%zu (%llu bytes), writes=%zu, not found=%zu\n",
            opens,reads,(unsigned long long)bytes_read,writes,missing);

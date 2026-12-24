@@ -337,6 +337,19 @@ static void *host_start(void *p) {
     pthread_mutex_lock(&lock); t->finished=1; ++exited; pthread_mutex_unlock(&lock);
     return t->result;
 }
+/* How often a thread of this name was created, this one included (for the log). */
+static unsigned times_created(const char *name) {
+    static struct { char name[32]; unsigned times; } seen[96];
+    static pthread_mutex_t seen_lock=PTHREAD_MUTEX_INITIALIZER;
+    unsigned times=1;
+    pthread_mutex_lock(&seen_lock);
+    for (size_t i=0;i<sizeof(seen)/sizeof(*seen);++i) {
+        if (!seen[i].times) snprintf(seen[i].name,sizeof(seen[i].name),"%s",name);
+        if (!strncmp(seen[i].name,name,sizeof(seen[i].name)-1)) { times=++seen[i].times; break; }
+    }
+    pthread_mutex_unlock(&seen_lock);
+    return times;
+}
 static int32_t create(GuestThread **out,ThreadAttr **attr_slot,GuestEntry entry,void *argument,const char *name) {
     if (!out || !entry) return ERR(22);
     ThreadAttr *a=NULL;
@@ -374,7 +387,8 @@ static int32_t create(GuestThread **out,ThreadAttr **attr_slot,GuestEntry entry,
     if (e) { fprintf(stderr,"STOP: host pthread_create failed: %d\n",e); exit(21); }
     if (t->detached) pthread_detach(t->host);
     pthread_mutex_lock(&lock); ++created; pthread_mutex_unlock(&lock);
-    printf("Runtime: guest thread '%s' created (stack=%llu, prio=%d)\n",t->name,(unsigned long long)stack,t->attr.prio);
+    const unsigned times=times_created(t->name);
+    if (times<=4) printf("Runtime: guest thread '%s' created (stack=%llu, prio=%d)%s\n",t->name,(unsigned long long)stack,t->attr.prio,times==4 ? "; not listed again" : "");
     return 0;
 }
 static ABI int32_t thread_create(GuestThread **out,ThreadAttr **attr,GuestEntry entry,void *argument,const char *name) {

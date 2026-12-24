@@ -8,9 +8,15 @@ import java.io.RandomAccessFile
  * right name and size but no content, and the game then crashes far away from the cause.
  */
 internal object GameFileCheck {
-    data class Result(val files: Int, val empty: Int, val partlyEmpty: Int, val unreadable: Int, val firstBad: String?) {
-        val damaged: Boolean get() = empty + partlyEmpty + unreadable > 0
+    data class Result(
+        val files: Int, val empty: Int, val partlyEmpty: Int, val unreadable: Int, val firstBad: String?,
+        val wrongStart: Int = 0,
+    ) {
+        val damaged: Boolean get() = empty + partlyEmpty + unreadable + wrongStart > 0
     }
+
+    /** Every .cak archive starts with this; the game leaves out one that does not. */
+    private val CAK_MARK = "FDIR".toByteArray(Charsets.US_ASCII)
 
     private const val HEAD = 4096
     private const val BLOCK = 65536
@@ -24,6 +30,7 @@ internal object GameFileCheck {
         var empty = 0
         var partly = 0
         var unreadable = 0
+        var wrongStart = 0
         var firstBad: String? = null
         val block = ByteArray(BLOCK)
         gameDir.walkTopDown().onEnter { it.name != "sce_sys" }.filter { it.isFile && it.length() > 0 }.forEach { file ->
@@ -33,19 +40,24 @@ internal object GameFileCheck {
                 State.EMPTY -> ++empty
                 State.PARTLY -> ++partly
                 State.UNREADABLE -> ++unreadable
+                State.WRONG_START -> ++wrongStart
             }
             if (firstBad == null) firstBad = file.relativeTo(gameDir).invariantSeparatorsPath
         }
-        return Result(files, empty, partly, unreadable, firstBad)
+        return Result(files, empty, partly, unreadable, firstBad, wrongStart)
     }
 
-    private enum class State { GOOD, EMPTY, PARTLY, UNREADABLE }
+    private enum class State { GOOD, EMPTY, PARTLY, UNREADABLE, WRONG_START }
 
     private fun classify(file: File, block: ByteArray): State = RandomAccessFile(file, "r").use { input ->
         var count = input.read(block, 0, HEAD)
         if (count <= 0) return@use State.UNREADABLE
         val pac = file.extension.equals("pac", ignoreCase = true)
-        if (!pac && input.length() >= BIG) return@use sample(input, block)
+        val marked = !file.extension.equals("cak", ignoreCase = true) || CAK_MARK.indices.all { it < count && block[it] == CAK_MARK[it] }
+        if (!pac && input.length() >= BIG) {
+            val state = sample(input, block)
+            return@use if (state == State.GOOD && !marked) State.WRONG_START else state
+        }
         if (!allZero(block, count)) return@use State.GOOD
         do {
             count = input.read(block, 0, BLOCK)
@@ -91,6 +103,7 @@ internal object GameFileCheck {
         else -> "DAMAGED: ${result.empty} of ${result.files} data files are empty" +
             (if (result.partlyEmpty > 0) ", ${result.partlyEmpty} more are partly empty" else "") +
             (if (result.unreadable > 0) ", ${result.unreadable} cannot be read" else "") +
+            (if (result.wrongStart > 0) ", ${result.wrongStart} have the wrong data at the start" else "") +
             ". First one: ${result.firstBad}"
     }
 }

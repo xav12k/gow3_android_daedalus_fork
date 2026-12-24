@@ -72,6 +72,8 @@ uintptr_t runtime_services_resolve(const char *name);
 uintptr_t runtime_common_resolve(const char *name);
 void runtime_common_configure(uint32_t attributes);
 void runtime_file_report(void);
+/* Reads by the game so far. */
+void runtime_file_totals(uint64_t *count, uint64_t *bytes);
 void runtime_file_configure(const char *app0, const char *user);
 int runtime_file_mount(const char *guest, const char *host);
 void runtime_file_unmount(const char *guest);

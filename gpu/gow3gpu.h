@@ -43,6 +43,8 @@ void gow3gpu_pad_publish(uint32_t buttons);
 int gow3gpu_overlay_captures_input(void);
 /* Number of symbols registered by the vendored libraries (diagnostics). */
 unsigned gow3gpu_symbol_count(void);
+/* Frames the game has shown so far. */
+uint64_t gow3gpu_flip_count(void);
 #ifdef __cplusplus
 }
 #endif

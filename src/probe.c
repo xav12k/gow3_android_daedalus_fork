@@ -31,13 +31,17 @@
 #include <ucontext.h>
 #include <fcntl.h>
 #include <dlfcn.h>
+#include <sys/prctl.h>
 #ifdef __ANDROID__
 #include <unwind.h>
-#include <sys/prctl.h>
 #else
 #include <execinfo.h>
 #endif
 #include <sys/syscall.h>
+#include <dirent.h>
+#include <errno.h>
+#include <pthread.h>
+#include <time.h>
 #include <sys/uio.h>
 #endif
 
@@ -501,7 +505,77 @@ static void dump_frames(ucontext_t *uc) {
         rbp=frame[0]; rip=frame[1];
     }
 }
-static void thread_dump(int sig, siginfo_t *info, void *context) { (void)sig; (void)info; dump_frames(context); }
+/* One line with the image offsets of the frames, for the status lines (the game goes on). */
+static atomic_int short_stacks;
+static void short_stack(ucontext_t *uc) {
+    char line[24*9+64]="Status: stack of ";
+    size_t at=strlen(line);
+    prctl(PR_GET_NAME,(unsigned long)(line+at),0,0,0); at+=strnlen(line+at,16);
+    line[at++]=':';
+    GuestRegs regs;
+    if (!guest_cpu_signal_regs(uc,&regs)) return; /* a thread of the port itself */
+    {
+        uintptr_t rip=(uintptr_t)regs.rip, rbp=(uintptr_t)regs.gpr[GUEST_RBP];
+        for (int depth=0;depth<24;++depth) {
+            const uint64_t offset=rip-(uintptr_t)image; char hex[16]; write_hex(hex,offset);
+            line[at++]=' ';
+            if (offset>>32) line[at++]='-'; else { memcpy(line+at,hex+8,8); at+=8; }
+            uintptr_t frame[2];
+            struct iovec local={frame,sizeof(frame)}, remote={(void *)rbp,sizeof(frame)};
+            if (!rbp || process_vm_readv(getpid(),&local,1,&remote,1,0)!=(ssize_t)sizeof(frame) || frame[0]<=rbp) break;
+            rbp=frame[0]; rip=frame[1];
+        }
+    }
+    line[at++]='\n';
+    ssize_t written_=write(2,line,at); (void)written_;
+}
+static void thread_dump(int sig, siginfo_t *info, void *context) {
+    (void)sig; (void)info;
+    const int saved=errno;
+    if (atomic_load(&short_stacks)) short_stack(context); else dump_frames(context);
+    errno=saved;
+}
+/* Every 10 seconds a line that tells a loading game from a waiting or a stuck one. When the game reads nothing for
+ * a while, also where its threads are. */
+static void *status_thread(void *unused) {
+    (void)unused;
+    prctl(PR_SET_NAME,(unsigned long)"StatusLines",0,0,0);
+    enum { STEP=10, QUIET=4, REPORTS=3 };
+    uint64_t last_frames=0, last_reads=0, last_bytes=0;
+    unsigned quiet=0, reports=0;
+    for (unsigned seconds=STEP;;seconds+=STEP) {
+        for (struct timespec left={STEP,0}; nanosleep(&left,&left) && errno==EINTR;) {}
+        uint64_t count, bytes; runtime_file_totals(&count,&bytes);
+        const uint64_t frames=gow3gpu_flip_count();
+        printf("Status: %u s, %.1f frames per second (%llu shown), read %llu MiB (+%.1f), %llu reads (+%llu)\n",seconds,
+            (double)(frames-last_frames)/STEP,(unsigned long long)frames,(unsigned long long)(bytes>>20),
+            (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads));
+        fflush(stdout);
+        quiet=bytes==last_bytes ? quiet+1 : 0;
+        last_frames=frames; last_reads=count; last_bytes=bytes;
+        if (quiet!=QUIET || reports>=REPORTS) continue;
+        ++reports;
+        atomic_store(&short_stacks,1);
+        for (int sample=0;sample<3;++sample) {
+            DIR *tasks=opendir("/proc/self/task");
+            for (struct dirent *e; tasks && (e=readdir(tasks));) {
+                const pid_t tid=(pid_t)strtol(e->d_name,NULL,10);
+                char path[64], name[32]="";
+                if (tid<=0) continue;
+                snprintf(path,sizeof(path),"/proc/self/task/%d/comm",(int)tid);
+                FILE *f=fopen(path,"r");
+                if (f) { if (!fgets(name,sizeof(name),f)) name[0]=0; fclose(f); }
+                name[strcspn(name,"\n")]=0;
+                /* The first time every thread of the game, to see who waits for whom. */
+                if ((reports==1 && !sample) || !strcmp(name,"MainThread") || !strcmp(name,"CRenderThread")) syscall(SYS_tgkill,getpid(),tid,SIGUSR2);
+            }
+            if (tasks) closedir(tasks);
+            struct timespec pause={0,500000000}; nanosleep(&pause,NULL);
+        }
+        atomic_store(&short_stacks,0);
+    }
+    return NULL;
+}
 static void watchdog(int sig, siginfo_t *info, void *context) {
     (void)info;
     const char head[]="STOP: watchdog timeout; thread stacks:\n";
@@ -1169,6 +1243,9 @@ int main(int argc, char **argv) {
     }
     printf("Entering original x86-64 code at guest offset 0x%" PRIx64 "\n", entry);
     entered_game=1;
+#ifndef _WIN32
+    if (gpu_enabled) { pthread_t status; if (!pthread_create(&status,NULL,status_thread,NULL)) pthread_detach(status); }
+#endif
     /* Static: the host stack may lie above 47-bit guest addresses (arm64 hosts). */
     static struct { uint64_t argc; const char *argv[2]; } params = {1, {"/app0/eboot.bin", NULL}};
 #ifdef _WIN32

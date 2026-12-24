@@ -30,7 +30,11 @@ static ABI int32_t module_load(uint16_t id) {
     if (module_refs[id]==UINT32_MAX) { fputs("STOP: module reference overflow\n",stderr); exit(21); }
     ++module_refs[id];
     if (id==0xb4) { refs=module_refs[id]; printf("Runtime: AppContent host provider loaded; references=%u\n",refs); }
-    else printf("Runtime: system module 0x%x loaded (host implementation)\n",id);
+    else {
+        /* Online logins load the same module again for every try. */
+        static unsigned char noted[0x10000];
+        if (noted[id]<2) { ++noted[id]; printf("Runtime: system module 0x%x loaded (host implementation)\n",id); }
+    }
     return 0;
 }
 static ABI int32_t module_loaded(uint16_t id) {
