@@ -19,6 +19,10 @@ void Translator::EmitFlowControl(const GcnInst& inst) {
     case Opcode::S_TRAP:
         LOG_WARNING(Render_Vulkan, "S_TRAP instruction!");
         return;
+    case Opcode::S_SLEEP:
+        LOG_WARNING(Render_Vulkan,
+                    "S_SLEEP instruction ignored (wave scheduling delay is not emulated).");
+        return;
     case Opcode::S_GETPC_B64:
         return S_GETPC_B64(inst);
     case Opcode::S_SETPC_B64:
@@ -46,6 +50,11 @@ void Translator::S_BARRIER() {
 }
 
 void Translator::S_GETPC_B64(const GcnInst& inst) {
+    if (inst.dst[0].field == OperandField::VccLo) {
+        ir.SetVccLo(ir.GetPcLo(ir.Imm32(pc)));
+        ir.SetVccHi(ir.Imm32(0));
+        return;
+    }
     const IR::ScalarReg dst{inst.dst[0].code};
     ir.SetScalarReg(dst, ir.GetPcLo(ir.Imm32(pc)));
     ir.SetScalarReg(dst + 1, ir.Imm32(0));
@@ -63,6 +72,10 @@ void Translator::S_SENDMSG(const GcnInst& inst) {
             break;
         case SendMsgSimm::GsOp::Emit:
             ir.EmitVertex();
+            break;
+        case SendMsgSimm::GsOp::EmitCut:
+            ir.EmitVertex();
+            ir.EmitPrimitive();
             break;
         default:
             UNREACHABLE();

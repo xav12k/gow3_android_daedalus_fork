@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include "common/logging/classes.h"
 #include "shader_recompiler/frontend/control_flow_graph.h"
 #include "shader_recompiler/frontend/decode.h"
@@ -41,7 +42,7 @@ void EmitControlFlowGraph(IR::Program& program, Pools& pools, Gcn::CFG& cfg,
         ir_block->cfg_block = &block;
         block.ir_block = ir_block;
         translator.Translate(ir_block, block.begin, block.cond,
-                             std::span{program.ins_list}.subspan(start, size));
+                             std::span{program.ins_list}.subspan(start, size), &cfg);
         program.blocks.push_back(ir_block);
     }
     translator.EmitPrologue(program.blocks.front());
@@ -55,6 +56,9 @@ void EmitControlFlowGraph(IR::Program& program, Pools& pools, Gcn::CFG& cfg,
         if (block.branch_false) {
             auto* false_block = block.branch_false->ir_block;
             ir_block->AddBranch(false_block);
+        }
+        for (auto* target : block.table_targets) {
+            ir_block->AddBranch(target->ir_block);
         }
     }
     program.post_order_blocks = Shader::IR::PostOrder(program.blocks.front());
@@ -83,7 +87,13 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
 
     // Create control flow graph
     Common::ObjectPool<Gcn::Block> gcn_block_pool{64};
-    Gcn::CFG cfg{gcn_block_pool, program.ins_list};
+    // gow3: code can be a copy that ends with the shader, while jump tables follow the original.
+    const auto* guest_code = reinterpret_cast<const u32*>(info.ProgramBase());
+    if (guest_code && guest_code != code.data() &&
+        std::memcmp(guest_code, code.data(), code.size_bytes()) != 0) {
+        guest_code = nullptr;
+    }
+    Gcn::CFG cfg{gcn_block_pool, program.ins_list, code, guest_code};
     EmitControlFlowGraph(program, pools, cfg, runtime_info, profile);
 
     // On NVIDIA GPUs HW interpolation of clip distance values seems broken, and we need to emulate

@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <condition_variable>
 #include <thread>
+#include "common/assert_scope.h"
 #include "common/elf_info.h"
 #include "video_core/renderer_vulkan/driver_cache_file.h"
 #include "gow3_threads.h"
@@ -576,6 +577,34 @@ struct PhaseTimer {
     }
     ~PhaseTimer() { Stop(); }
 };
+// gow3: one shader that cannot be translated is left out instead of ending the game. The report
+// has what is needed to add it: "BAD SHADER" lines go into the short log, "SHADER CODE" lines (the
+// first few shaders in full) into the complete one.
+void ReportBadShader(std::span<const u32> code, u64 hash, Shader::HwStage stage,
+                     const std::string& reason) {
+    static std::mutex mutex;
+    static std::unordered_set<u64> reported;
+    std::scoped_lock lock{mutex};
+    if (!reported.insert(hash).second) {
+        return;
+    }
+    const auto name = fmt::format("{}", stage);
+    std::fprintf(stderr, "BAD SHADER %zu: %s 0x%016llx, %zu bytes, skipped: %s\n", reported.size(),
+                 name.c_str(), static_cast<unsigned long long>(hash), code.size_bytes(),
+                 reason.c_str());
+    constexpr size_t MaxShaders = 8, MaxDwords = 8192;
+    if (reported.size() > MaxShaders) {
+        return;
+    }
+    const size_t count = std::min(code.size(), MaxDwords);
+    for (size_t i = 0; i < count; i += 16) {
+        std::string line;
+        for (size_t k = i; k < std::min(i + 16, count); ++k) {
+            line += fmt::format(" {:08x}", code[k]);
+        }
+        std::fprintf(stderr, "SHADER CODE %zu %05zx%s\n", reported.size(), i * 4, line.c_str());
+    }
+}
 struct CompileTimer {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~CompileTimer() {
@@ -619,6 +648,7 @@ bool PipelineCache::QueueShader(Program& program, HwStage stage, SwStage l_stage
     AsyncJob<bool> capture_job;
     if (!capture_job.Start(*capture_compiler, [this, build, binding] {
         PhaseTimer capture{g_gow3_capture_ns};
+        AssertThrowScope skip_on_failure;
         auto [pools, reused] = compiler_pools.Acquire();
         build->pools = std::move(pools);
         if (reused) {
@@ -646,10 +676,12 @@ bool PipelineCache::QueueShader(Program& program, HwStage stage, SwStage l_stage
         }
         LOG_ERROR(Render_Vulkan, "gow3: shader {:#x}/{} capture failed: {}", params.hash,
                   permutation, capture_job.Error());
+        ReportBadShader(params.code, params.hash, stage, capture_job.Error());
         return false;
     }
     const bool queued = build->job.Start(*compiler, [this, build] {
         PhaseTimer compile{g_gow3_async_ns};
+        AssertThrowScope skip_on_failure;
         Shader::Gcn::ScopedFetchShaderSnapshot snapshot{build->fetch};
         auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, build->runtime, *build->ir,
                                                     build->binding);
@@ -695,6 +727,7 @@ void PipelineCache::PublishShaders(bool wait) {
                 program->pending.reset();
                 LOG_ERROR(Render_Vulkan, "gow3: shader {:#x}/{} compilation failed: {}", hash,
                           build->permutation, build->job.Error());
+                ReportBadShader(build->code, hash, build->info.hw_stage, build->job.Error());
                 retire();
             } else {
                 ++i;
@@ -1375,8 +1408,17 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             return {};
         }
         auto start = binding;
-        const auto module =
-            CompileModule(new_program->info, runtime_info, params.code, 0, binding);
+        vk::ShaderModule module;
+        try {
+            AssertThrowScope skip_on_failure;
+            module = CompileModule(new_program->info, runtime_info, params.code, 0, binding);
+        } catch (const std::exception& e) {
+            ReportBadShader(params.code, params.hash, hw_stage, e.what());
+            new_program->compilation_failed = true;
+            std::unique_lock lock{programs_mutex};
+            program_cache.emplace(params.hash, std::move(new_program));
+            return {};
+        }
         auto spec = Shader::StageSpecialization(new_program->info, runtime_info, profile, start);
         const auto perm_hash = HashCombine(params.hash, 0);
 
@@ -1435,7 +1477,15 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             return {};
         }
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
-        module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        try {
+            AssertThrowScope skip_on_failure;
+            module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        } catch (const std::exception& e) {
+            ReportBadShader(params.code, params.hash, hw_stage, e.what());
+            spec.info = &info;
+            program->failed_permutations.push_back(std::move(spec));
+            return {};
+        }
 
         RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
         std::unique_lock lk{programs_mutex};

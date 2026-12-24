@@ -140,6 +140,8 @@ static bool SrtWalkerSignalHandler(void* context, void* fault_address) {
     return true;
 }
 
+} // namespace
+
 #else
 
 namespace {

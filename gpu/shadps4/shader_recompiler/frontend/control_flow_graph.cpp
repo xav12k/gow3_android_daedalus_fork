@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "shader_recompiler/frontend/control_flow_graph.h"
+#include "shader_recompiler/frontend/jump_table.h"
 #include "shader_recompiler/ir/condition.h"
 
 namespace Shader::Gcn {
@@ -103,8 +106,9 @@ static std::optional<u32> ResolveSetPcTarget(std::span<const GcnInst> list, u32 
 
 static constexpr size_t LabelReserveSize = 32;
 
-CFG::CFG(Common::ObjectPool<Block>& block_pool_, std::span<const GcnInst> inst_list_)
-    : block_pool{block_pool_}, inst_list{inst_list_} {
+CFG::CFG(Common::ObjectPool<Block>& block_pool_, std::span<const GcnInst> inst_list_,
+         std::span<const u32> code_, const u32* guest_code_)
+    : block_pool{block_pool_}, inst_list{inst_list_}, code{code_}, guest_code{guest_code_} {
     index_to_pc.resize(inst_list.size() + 1);
     labels.reserve(LabelReserveSize);
     EmitLabels();
@@ -119,16 +123,45 @@ void CFG::EmitLabels() {
     u32 pc = 0;
     AddLabel(pc);
 
-    // Iterate instruction list and add labels to branch targets.
+    // gow3: jump tables are resolved with the addresses of the whole shader.
+    bool has_setpc = false;
     for (u32 i = 0; i < inst_list.size(); i++) {
         index_to_pc[i] = pc;
+        pc += inst_list[i].length;
+        has_setpc |= inst_list[i].opcode == Opcode::S_SETPC_B64;
+    }
+    index_to_pc[inst_list.size()] = pc;
+    std::optional<JumpResolver> resolver;
+    if (has_setpc) {
+        resolver.emplace(inst_list, index_to_pc, code, guest_code);
+    }
+
+    // Iterate instruction list and add labels to branch targets.
+    pc = 0;
+    for (u32 i = 0; i < inst_list.size(); i++) {
         const GcnInst inst = inst_list[i];
         if (inst.IsUnconditionalBranch()) {
             u32 target = inst.BranchTarget(pc);
             if (inst.opcode == Opcode::S_SETPC_B64) {
                 if (auto t = ResolveSetPcTarget(inst_list, i, index_to_pc)) {
                     target = *t;
+                    jump_targets[i] = target;
+                } else if (auto fixed = resolver->FixedTarget(i)) {
+                    target = *fixed;
+                    jump_targets[i] = target;
+                } else if (auto table = resolver->Table(i)) {
+                    for (const auto& entry : table->targets) {
+                        AddLabel(entry.pc);
+                    }
+                    AddLabel(pc + inst.length);
+                    const auto [it, _] = jump_tables.emplace(i, std::move(*table));
+                    if (it->second.load) {
+                        table_loads[it->second.load->index] = &it->second;
+                    }
+                    pc += inst.length;
+                    continue;
                 } else {
+                    resolver->Report(i);
                     ASSERT_MSG(
                         false,
                         "S_SETPC_B64 without a resolvable offset at PC {:#x} (Index {}): Involved "
@@ -153,7 +186,6 @@ void CFG::EmitLabels() {
 
         pc += inst.length;
     }
-    index_to_pc[inst_list.size()] = pc;
 
     // Sort labels to make sure block insertion is correct.
     std::ranges::sort(labels);
@@ -192,7 +224,7 @@ void CFG::SplitDivergenceScopes() {
             if ((is_close || index == blk->end_index) && curr_begin != -1) {
                 // If there are no instructions inside scope don't do anything.
                 if (index - curr_begin == 1 && is_close) {
-                    curr_begin = -1;
+                    curr_begin = is_open_scope(inst) ? static_cast<s32>(index) : -1;
                     continue;
                 }
                 // If all instructions in the scope ignore exec masking, we shouldn't insert a
@@ -233,6 +265,8 @@ void CFG::SplitDivergenceScopes() {
                         epi_block->end_class = blk->end_class;
                         epi_block->branch_true = blk->branch_true;
                         epi_block->branch_false = blk->branch_false;
+                        epi_block->jump_table = std::exchange(blk->jump_table, nullptr);
+                        epi_block->table_targets = std::exchange(blk->table_targets, {});
                         epi_block->num_predecessors = 2;
                         blocks.insert_before(next_blk, *epi_block);
 
@@ -323,6 +357,7 @@ void CFG::LinkBlocks() {
         // need to link with the next block.
         if (!end_inst.IsTerminateInstruction()) {
             auto* next_block = get_block(block.end);
+            block.cond = IR::Condition::True;
             block.branch_true = next_block;
             block.end_class = EndClass::Branch;
             next_block->num_predecessors++;
@@ -333,13 +368,20 @@ void CFG::LinkBlocks() {
         // Note: Block end address is one instruction after end_inst.
         const u32 branch_pc = block.end - end_inst.length;
         u32 target_pc = 0;
+        if (const auto table = jump_tables.find(block.end_index); table != jump_tables.end()) {
+            block.cond = IR::Condition::True;
+            block.end_class = EndClass::IndirectBranch;
+            block.jump_table = &table->second;
+            for (const auto& entry : table->second.targets) {
+                auto* target_block = get_block(entry.pc);
+                block.table_targets.push_back(target_block);
+                target_block->num_predecessors++;
+            }
+            continue;
+        }
         if (end_inst.opcode == Opcode::S_SETPC_B64) {
-            auto tgt = ResolveSetPcTarget(inst_list, block.end_index, index_to_pc);
-            ASSERT_MSG(tgt,
-                       "S_SETPC_B64 without a resolvable offset at PC {:#x} (Index {}): Involved "
-                       "instructions not recognized or invalid pattern",
-                       branch_pc, block.end_index);
-            target_pc = *tgt;
+            // EmitLabels stops when a jump has neither a table nor a fixed target.
+            target_pc = jump_targets.at(block.end_index);
         } else {
             target_pc = end_inst.BranchTarget(branch_pc);
         }
@@ -407,6 +449,11 @@ std::string CFG::Dot() const {
             }
             if (block.cond != IR::Condition::True) {
                 add_branch(block.branch_false, false);
+            }
+            break;
+        case EndClass::IndirectBranch:
+            for (Block* target : block.table_targets) {
+                add_branch(target, false);
             }
             break;
         case EndClass::Exit:

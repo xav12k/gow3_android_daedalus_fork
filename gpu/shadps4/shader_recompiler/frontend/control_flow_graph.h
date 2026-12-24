@@ -4,8 +4,11 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
+#include <vector>
 #include <boost/container/small_vector.hpp>
 #include <boost/intrusive/set.hpp>
 
@@ -25,8 +28,27 @@ using Hook =
     boost::intrusive::set_base_hook<boost::intrusive::link_mode<boost::intrusive::normal_link>>;
 
 enum class EndClass {
-    Branch, ///< Block ends with a (un)conditional branch.
-    Exit,   ///< Block ends with an exit instruction.
+    Branch,         ///< Block ends with a (un)conditional branch.
+    Exit,           ///< Block ends with an exit instruction.
+    IndirectBranch, ///< Block ends with an S_SETPC_B64 through a jump table.
+};
+
+/// gow3: S_SETPC_B64 through a jump table, resolved at compile time. The idea of reading the table
+/// and turning the jump into compares is from shadPS4 PR #5580 (TrapEmAll); the resolver here
+/// follows the register values instead of one fixed instruction sequence.
+struct JumpTable {
+    struct Target {
+        u32 pc;
+        std::vector<u32> values; ///< Contents of offset_reg that lead to pc.
+    };
+    struct Load {
+        u32 index;     ///< Instruction index of the table read.
+        u32 index_reg; ///< SGPR with the byte offset of the table entry.
+    };
+    u32 offset_reg{};    ///< SGPR that selects the target.
+    u32 sample_index{};  ///< offset_reg is read right before this instruction.
+    std::optional<Load> load{}; ///< Set when offset_reg comes from a table in shader memory.
+    std::vector<Target> targets{}; ///< The last one is taken when no other matches.
 };
 
 /// A block represents a linear range of instructions.
@@ -49,6 +71,8 @@ struct Block : Hook {
     Block* branch_false{};
     IR::Block* ir_block{};
     bool is_dummy{};
+    const JumpTable* jump_table{};    ///< gow3: only with EndClass::IndirectBranch.
+    std::vector<Block*> table_targets; ///< gow3: blocks of jump_table->targets, same order.
 };
 
 class CFG {
@@ -57,7 +81,10 @@ class CFG {
     using iterator = BlockList::iterator;
 
 public:
-    explicit CFG(Common::ObjectPool<Block>& block_pool, std::span<const GcnInst> inst_list);
+    /// gow3: code is the shader, guest_code the same shader in guest memory (or null): jump tables
+    /// are stored behind the end of the shader.
+    explicit CFG(Common::ObjectPool<Block>& block_pool, std::span<const GcnInst> inst_list,
+                 std::span<const u32> code = {}, const u32* guest_code = nullptr);
 
     [[nodiscard]] iterator begin() {
         return blocks.begin();
@@ -67,6 +94,12 @@ public:
     }
 
     [[nodiscard]] std::string Dot() const;
+
+    /// gow3: the jump table whose entry is read by this instruction, if any.
+    [[nodiscard]] const JumpTable* TableLoadedAt(u32 index) const {
+        const auto it = table_loads.find(index);
+        return it != table_loads.end() ? it->second : nullptr;
+    }
 
 private:
     void EmitLabels();
@@ -94,6 +127,11 @@ private:
 public:
     Common::ObjectPool<Block>& block_pool;
     std::span<const GcnInst> inst_list;
+    std::span<const u32> code;
+    const u32* guest_code;
+    std::map<u32, u32> jump_targets;       ///< gow3: S_SETPC_B64 index -> fixed target.
+    std::map<u32, JumpTable> jump_tables;  ///< gow3: S_SETPC_B64 index -> table.
+    std::map<u32, const JumpTable*> table_loads;
     std::vector<u32> index_to_pc;
     boost::container::small_vector<Label, 16> labels;
     BlockList blocks;

@@ -410,6 +410,28 @@ private:
                 }
                 break;
             }
+            case EndClass::IndirectBranch: {
+                // gow3: one conditional goto per target; the last one takes everything else.
+                const auto& conds = block.ir_block->jump_table_conds;
+                const auto& targets = block.table_targets;
+                ASSERT(!targets.empty() && conds.size() + 1 == targets.size());
+                for (size_t i = 0; i < targets.size(); i++) {
+                    Statement* cond;
+                    if (i < conds.size()) {
+                        IR::Inst* const cond_ref = conds[i].Inst();
+                        cond = pool.Create(Identity{}, cond_ref->Arg(0), IR::Condition::True,
+                                           &root_stmt);
+                        cond_ref->Invalidate();
+                    } else {
+                        cond = pool.Create(Identity{}, IR::Value{true}, IR::Condition::True,
+                                           &root_stmt);
+                    }
+                    const Node target_label{local_labels.at(targets[i])};
+                    gotos.push_back(
+                        root.insert(ip, *pool.Create(Goto{}, cond, target_label, &root_stmt)));
+                }
+                break;
+            }
             case EndClass::Exit:
                 root.insert(ip, *pool.Create(Return{}, &root_stmt));
                 break;
@@ -573,6 +595,11 @@ private:
         if (forward_node->type == StatementType::Code) {
             return &*forward_node;
         }
+        if (forward_node->type == StatementType::Break ||
+            forward_node->type == StatementType::Return ||
+            forward_node->type == StatementType::Unreachable) {
+            return nullptr;
+        }
         ++forward_node;
     }
     return nullptr;
@@ -628,6 +655,9 @@ private:
                 // Labels can be ignored
                 break;
             case StatementType::Code: {
+                if (current_block && current_block != stmt.block->ir_block) {
+                    current_block->AddBranch(stmt.block->ir_block);
+                }
                 current_block = stmt.block->ir_block;
                 insert_point = current_block->end();
                 for (auto& node : syntax_list) {

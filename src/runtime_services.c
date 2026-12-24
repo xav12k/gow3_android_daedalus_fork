@@ -674,6 +674,8 @@ static ABI int32_t commerce_result(int32_t *out) { if (!out) return DIALOG_ARG_N
 static const RuntimeExport more[]={
     {"sceUserServiceGetUserColor",user_color}, {"sceUserServiceGetForegroundUser",user_initial},
     {"sceSystemServiceGetHdrToneMapLuminance",hdr_luminance}, {"sceRemoteplayGetConnectionStatus",remote_play},
+    /* Reference counts of the module that registered a thread destructor: nothing is unloaded here. */
+    {"_sceKernelRtldThreadAtexitIncrement",ok_void}, {"_sceKernelRtldThreadAtexitDecrement",ok_void},
     {"sceNetCtlInit",ok_void}, {"sceNetCtlTerm",ok_void}, {"sceNetCtlGetResult",netctl_result},
     {"sceNpCreateRequest",np_request}, {"sceNpWaitAsync",np_poll},
     {"sceNpCheckNpAvailabilityA",np_signed_out}, {"sceNpCheckNpReachability",np_signed_out},

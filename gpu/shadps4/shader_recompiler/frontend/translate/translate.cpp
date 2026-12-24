@@ -4,6 +4,7 @@
 #include "common/io_file.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"
+#include "shader_recompiler/frontend/control_flow_graph.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "shader_recompiler/frontend/translate/translate.h"
 #include "shader_recompiler/info.h"
@@ -1200,14 +1201,29 @@ void Translator::LogMissingOpcode(const GcnInst& inst) {
 }
 
 void Translator::Translate(IR::Block* block, u32 start_pc, IR::Condition cond,
-                           std::span<const GcnInst> inst_list) {
+                           std::span<const GcnInst> inst_list, const CFG* cfg) {
     if (inst_list.empty()) {
         return;
     }
     ir = IR::IREmitter{*block, block->begin()};
     pc = start_pc;
+    // gow3: jump tables (control_flow_graph.h).
+    const Block* const cfg_block = cfg ? block->cfg_block : nullptr;
+    const JumpTable* const table = cfg_block ? cfg_block->jump_table : nullptr;
+    IR::U32 table_offset;
+    u32 index = cfg_block ? cfg_block->begin_index : 0;
     for (const auto& inst : inst_list) {
         pc += inst.length;
+        const u32 inst_index = index++;
+        if (table && inst_index == table->sample_index) {
+            table_offset = ir.GetScalarReg(IR::ScalarReg(table->offset_reg));
+        }
+        if (const auto* loaded = cfg ? cfg->TableLoadedAt(inst_index) : nullptr) {
+            // The table was read at compile time: keep the index instead of the entry.
+            const IR::ScalarReg dst{loaded->offset_reg};
+            ir.SetScalarReg(dst, ir.GetScalarReg(IR::ScalarReg(loaded->load->index_reg)));
+            continue;
+        }
 
         // Special case for emitting fetch shader.
         if (inst.opcode == Opcode::S_SWAPPC_B64) {
@@ -1221,6 +1237,17 @@ void Translator::Translate(IR::Block* block, u32 start_pc, IR::Condition cond,
     }
     if (cond != IR::Condition::True && cond != IR::Condition::False) {
         block->branch_cond = ir.ConditionRef(ir.Condition(cond));
+    }
+    if (table) {
+        ASSERT_MSG(!table_offset.IsEmpty(), "Jump table index is not read in the block of the jump");
+        for (size_t i = 0; i + 1 < table->targets.size(); i++) {
+            IR::U1 match;
+            for (const u32 value : table->targets[i].values) {
+                const IR::U1 equal = ir.IEqual(table_offset, ir.Imm32(value));
+                match = match.IsEmpty() ? equal : ir.LogicalOr(match, equal);
+            }
+            block->jump_table_conds.push_back(ir.ConditionRef(match));
+        }
     }
 }
 

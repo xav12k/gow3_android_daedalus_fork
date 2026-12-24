@@ -3,9 +3,15 @@
 #include <cstdlib>
 #include <stdexcept>
 #include "common/assert.h"
+#include "common/assert_scope.h"
 #include "common/logging/log.h"
 
+thread_local int AssertThrowScope::depth = 0;
+
 void assert_fail_impl() {
+    if (AssertThrowScope::Active()) {
+        throw std::runtime_error("assertion failed, see the GPU line above");
+    }
     std::fflush(stdout);
     std::fputs("STOP: GPU library assertion failed (see GPU log above)\n", stderr);
     std::_Exit(23);

@@ -125,4 +125,21 @@ class LogArchiveTest {
         assertEquals(0, result.unreadable)
         assertTrue(result.damaged)
     }
+
+    @Test
+    fun shortTextPutsSkippedShadersFirstAndLeavesTheirCodeOut() {
+        val log = File.createTempFile("runtime", ".log")
+        try {
+            log.writeText(
+                "first line\nRuntime: direct allocation offset=0x0, size=65536 bytes, type=0\n" +
+                    "Runtime: mapped direct memory 0x100, size=65536, prot=0x32\n" +
+                    "SHADER CODE 1 00000 beeb03ff\nBAD SHADER 1: cs 0x1, 64 bytes, skipped: x\nlast line\n"
+            )
+            assertEquals(
+                "BAD SHADER 1: cs 0x1, 64 bytes, skipped: x\nfirst line\nlast line", LogArchive.shortText(log)
+            )
+        } finally {
+            log.delete()
+        }
+    }
 }

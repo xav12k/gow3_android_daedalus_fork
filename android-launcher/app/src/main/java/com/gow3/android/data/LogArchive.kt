@@ -30,6 +30,13 @@ internal object LogArchive {
     const val COPY_LIMIT = 60_000
     private const val COPY_HEAD = 8_000
     private const val COPY_LINE = 300
+    private const val COPY_SHADERS = 60
+    /** Lines that are long or many and only useful in the complete log. */
+    private val SKIPPED = listOf(
+        "CODE ", "MEM ", "SHADER CODE ", "Runtime: memory pool range ",
+        "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
+        "Game check: EMPTY FILE", "Game check: starts with zeros",
+    )
 
     /**
      * A short version of [log] for the clipboard: the raw code and memory dumps and the memory pool chatter are
@@ -38,17 +45,18 @@ internal object LogArchive {
      * top, without its list of files. The full log goes out through share or export.
      */
     fun shortText(log: File, limit: Int = COPY_LIMIT): String {
-        val (check, lines) = log.useLines { all ->
-            all.filterNot {
-                it.startsWith("CODE ") || it.startsWith("MEM ") || it.startsWith("Runtime: memory pool range ") ||
-                    it.startsWith("Game check: EMPTY FILE") || it.startsWith("Game check: starts with zeros")
-            }
-                .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }
-                .partition { it.startsWith("Game check") || it.startsWith("Game folder: ") && " holds " in it }
+        val lines = log.useLines { all ->
+            all.filterNot { line -> SKIPPED.any(line::startsWith) }
+                .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }.toList()
         }
-        val text = (check.take(40) + lines).joinToString("\n")
+        // What matters most goes first: shaders that were left out, then the state of the game files.
+        val (shaders, others) = lines.partition { it.startsWith("BAD SHADER") }
+        val (check, rest) = others.partition {
+            it.startsWith("Game check") || it.startsWith("Game folder: ") && " holds " in it
+        }
+        val text = (shaders.take(COPY_SHADERS) + check.take(40) + rest).joinToString("\n")
         if (text.length <= limit) return text
-        val head = text.take(minOf(COPY_HEAD, limit / 4)).substringBeforeLast('\n')
+        val head = text.take(minOf(COPY_HEAD + shaders.take(COPY_SHADERS).sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
         val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
         return head + note + tail
