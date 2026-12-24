@@ -18,6 +18,7 @@ uintptr_t runtime_audio_resolve(const char *name) { (void)name; return 0; }
 void runtime_audio_report(void) {}
 uintptr_t runtime_pad_resolve(const char *name) { (void)name; return 0; }
 void runtime_pad_report(void) {}
+void runtime_pad_presses(char *out, size_t size) { if (size) *out=0; }
 #ifdef WITH_PROBE
 int vulkan_smoke(void) { return 0; }
 void gow3gpu_register_kernel(void) {}
