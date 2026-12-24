@@ -27,7 +27,7 @@ internal object LogArchive {
     fun stamp(now: Date = Date()): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
 
     /** Longest text put on the clipboard: Android refuses a transaction near 1 MB (two bytes per character). */
-    const val COPY_LIMIT = 60_000
+    const val COPY_LIMIT = 80_000
     private const val COPY_HEAD = 8_000
     private const val COPY_LINE = 300
     private const val COPY_SHADERS = 60

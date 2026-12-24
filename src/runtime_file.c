@@ -127,6 +127,14 @@ static void list_folder(const char *dir,const char *shown,int depth,unsigned *li
     closedir(d);
     printf("Game folder: %s holds %u entries, %llu MiB in files\n",*shown ? shown : "(top)",files,(unsigned long long)(bytes>>20));
 }
+/* Every byte value about equally often (chi-square near 255). */
+static int is_noise(const unsigned char *b,int n) {
+    unsigned counts[256]={0};
+    for (int i=0;i<n;++i) ++counts[b[i]];
+    const double expected=n/256.0; double chi=0;
+    for (int i=0;i<256;++i) chi+=(counts[i]-expected)*(counts[i]-expected);
+    return chi/expected<340;
+}
 static int all_zero(const unsigned char *b,ssize_t n) { for (ssize_t i=0;i<n;++i) if (b[i]) return 0; return 1; }
 /* The big .cak archives of the WWE 2K games hold everything. A bad unpack leaves stretches of zeros (or a cut end)
  * in a file of the right name and size, and the game then skips the archive without a word. One small read per
@@ -134,6 +142,7 @@ static int all_zero(const unsigned char *b,ssize_t n) { for (ssize_t i=0;i<n;++i
 static void *check_archives(void *folder) {
     enum { SAMPLE=4096, EDGE=65536 };
     const int64_t step=4<<20;
+    const int64_t wide_step=16<<20; /* noise test */
     unsigned char *block=malloc(EDGE);
     DIR *d=block ? opendir(folder) : NULL;
     for (struct dirent *e; d && (e=readdir(d));) {
@@ -151,6 +160,13 @@ static void *check_archives(void *folder) {
             if (n!=SAMPLE) ++failed;
             else if (all_zero(block,n)) { ++empty; if (first_empty<0) first_empty=at; }
         }
+        /* Noise (scrambled data) per 256 MiB: 0 none ... 9 nearly all, # all of it. Packed data is not quite noise. */
+        char noise[160]; int shown=0; unsigned noisy=0, taken=0;
+        for (int64_t at=0;at+EDGE<=size && shown<(int)sizeof(noise)-2;at+=wide_step) {
+            if (pread(h,block,EDGE,at)==EDGE && is_noise(block,EDGE)) ++noisy;
+            if (++taken==16 || at+wide_step+EDGE>size) { noise[shown++]=noisy==taken ? '#' : (char)('0'+noisy*10/taken); noisy=taken=0; }
+        }
+        noise[shown]=0;
         const int64_t edge=size<EDGE ? size : EDGE;
         char start[33]="";
         ssize_t n=pread(h,block,(size_t)edge,0);
@@ -161,9 +177,9 @@ static void *check_archives(void *folder) {
         n=pread(h,block,(size_t)edge,size-edge);
         const int end_empty=n!=edge || all_zero(block,n);
         close(h);
-        printf("Game check: %s %s, %lld bytes, %u of %u places empty, %u unreadable, first empty at %lld MiB, start %s, end %s, first bytes %s\n",
+        printf("Game check: %s %s, %lld bytes, %u of %u places empty, %u unreadable, first empty at %lld MiB, start %s, end %s, first bytes %s, noise %s\n",
             e->d_name,empty*20>=samples || failed || start_empty || end_empty ? "DAMAGED" : marked ? "ok" : "WRONG START (no FDIR mark)",(long long)size,empty,samples,failed,
-            (long long)(first_empty<0 ? -1 : first_empty>>20),start_empty ? "EMPTY" : "ok",end_empty ? "EMPTY" : "ok",start);
+            (long long)(first_empty<0 ? -1 : first_empty>>20),start_empty ? "EMPTY" : "ok",end_empty ? "EMPTY" : "ok",start,noise);
     }
     if (d) closedir(d);
     free(block); free(folder);

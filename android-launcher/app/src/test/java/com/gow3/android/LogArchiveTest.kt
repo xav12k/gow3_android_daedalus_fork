@@ -106,6 +106,31 @@ class LogArchiveTest {
     }
 
     @Test
+    fun gameFileCheckFindsScrambledPart() {
+        val game = tempDir()
+        val mib = 1024 * 1024
+        val random = java.util.Random(7)
+        // Packed data: not every byte value equally often.
+        val packed = ByteArray(mib) { (random.nextInt(256) and random.nextInt(1024)).toByte() }
+        val noise = ByteArray(mib).also(random::nextBytes)
+        fun write(name: String, noisy: IntRange) = File(game, name).outputStream().use { out ->
+            for (i in 0 until 200) {
+                val part = (if (i in noisy) noise else packed).copyOf()
+                if (i == 0) "FDIR".forEachIndexed { k, c -> part[k] = c.code.toByte() }
+                out.write(part)
+            }
+        }
+        write("bakedfile51.cak", IntRange.EMPTY)
+        write("bakedfile52.cak", 100..199)
+        write("bakedfile54.cak", 50..60)
+        val result = GameFileCheck.run(game)
+        assertEquals(listOf(GameFileCheck.Stretch("bakedfile52.cak", 100L * mib, 200L * mib)), result.scrambled)
+        assertTrue(result.damaged)
+        val text = GameFileCheck.describe(result)
+        assertTrue(text, text.contains("bakedfile52.cak: scrambled from 0.10 GB to 0.21 GB"))
+    }
+
+    @Test
     fun gameFileCheckFindsEmptyFiles() {
         val game = tempDir()
         val pac = File(game, "pac/menu").apply { mkdirs() }

@@ -269,6 +269,22 @@ static void crash_dump(const char *label, uint64_t addr, uint64_t before, size_t
     out[n++] = '\n';
     ssize_t w_ = write(2, out, n); (void)w_;
 }
+/* "CODEW <offset>:<base64>": the crashed function and what follows it, to work out a fix. */
+static void crash_code(uint64_t offset) {
+    static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint64_t from=offset>0x1000 ? (offset-0x1000) & ~UINT64_C(63) : 0;
+    for (uint64_t row=from;row<offset+0x2400;row+=192) {
+        unsigned char code[192]; char line[300];
+        if (crash_copy(code,(uint64_t)(uintptr_t)image+row,sizeof(code))) continue;
+        int n=snprintf(line,sizeof(line),"CODEW %lx:",(unsigned long)row);
+        for (int i=0;i<192;i+=3) {
+            const unsigned v=(unsigned)code[i]<<16 | (unsigned)code[i+1]<<8 | code[i+2];
+            for (int k=0;k<4;++k) line[n++]=digits[v>>(18-6*k) & 63];
+        }
+        line[n++]='\n';
+        ssize_t w_=write(2,line,(size_t)n); (void)w_;
+    }
+}
 #if defined(__aarch64__) && defined(__linux__)
 /* Ordered loads and stores of our own code (LDAR, LDAPR, STLR) at an unaligned guest address: x86
  * code may put any object there. Done with plain accesses and barriers, then the thread goes on. */
@@ -316,6 +332,14 @@ static void fault(int sig, siginfo_t *info, void *context) {
         siglongjmp(*recover, 1);
     }
     /* The process is terminating: dladdr/snprintf are acceptable here. */
+    static atomic_int reporting;
+    if (atomic_exchange(&reporting,1)) {
+        /* Another thread crashed as well (often for the same reason): let the first one finish its report. */
+        static const char text[]="Another thread crashed at the same time\n";
+        ssize_t w_=write(2,text,sizeof(text)-1); (void)w_;
+        for (int i=0;i<50;++i) { struct timespec t={0,100000000}; nanosleep(&t,NULL); }
+        _exit(128+sig);
+    }
     GuestRegs regs;
     const int in_guest = guest_cpu_signal_regs(context, &regs);
     uintptr_t rip = in_guest == GUEST_CPU_IN_GUEST ? (uintptr_t)regs.rip : guest_cpu_host_pc(context);
@@ -359,10 +383,10 @@ static void fault(int sig, siginfo_t *info, void *context) {
             uint64_t targets[3]={rip,0,0};
             const uint64_t *fp=(const uint64_t *)(uintptr_t)regs.gpr[GUEST_RBP];
             if ((uintptr_t)fp>=0x800000000ull) { targets[1]=fp[1]; const uint64_t *fp2=(const uint64_t *)(uintptr_t)fp[0]; if ((uintptr_t)fp2>=0x800000000ull) targets[2]=fp2[1]; }
-            for (int t=0;t<3;++t) {
+            crash_code(rip-(uintptr_t)image);
+            for (int t=1;t<3;++t) {
                 if (!targets[t] || targets[t]-(uint64_t)(uintptr_t)image>=0x10000000) continue;
-                /* Most of the crashed function, less of its callers. */
-                const uint64_t before=t ? 0x200 : 0x400, length=t ? 0x260 : 0x500;
+                const uint64_t before=0x200, length=0x260;
                 if (targets[t]-(uint64_t)(uintptr_t)image<before) continue;
                 const unsigned char *base=(const unsigned char *)(uintptr_t)(targets[t]-before);
                 const uint64_t off=(uint64_t)(base-(const unsigned char *)image);
