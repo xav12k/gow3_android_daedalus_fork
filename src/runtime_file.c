@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -50,7 +51,7 @@ typedef struct {
 _Static_assert(sizeof(GuestStat)==120,"FreeBSD stat layout");
 
 typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Listing;
-typedef struct { int used, host; Listing *dir; size_t position; char path[512]; } File;
+typedef struct { int used, host; Listing *dir; size_t position; int archive_reads; char path[512]; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -82,6 +83,7 @@ static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
 #ifndef _WIN32
 static void list_folder(const char *dir,const char *shown,int depth,unsigned *lines);
+static void *check_archives(void *folder);
 #endif
 void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
@@ -97,7 +99,11 @@ void runtime_file_configure(const char *app0,const char *user) {
         runtime_file_mount(guest,path);
     }
 #ifndef _WIN32
-    if (app0) { unsigned lines=0; list_folder(app0,"",0,&lines); }
+    if (app0) {
+        unsigned lines=0; list_folder(app0,"",0,&lines);
+        char *folder=strdup(app0); pthread_t thread;
+        if (folder) { if (pthread_create(&thread,NULL,check_archives,folder)) free(folder); else pthread_detach(thread); }
+    }
 #endif
 }
 #ifndef _WIN32
@@ -121,7 +127,62 @@ static void list_folder(const char *dir,const char *shown,int depth,unsigned *li
     closedir(d);
     printf("Game folder: %s holds %u entries, %llu MiB in files\n",*shown ? shown : "(top)",files,(unsigned long long)(bytes>>20));
 }
+static int all_zero(const unsigned char *b,ssize_t n) { for (ssize_t i=0;i<n;++i) if (b[i]) return 0; return 1; }
+/* The big .cak archives of the WWE 2K games hold everything. A bad unpack leaves stretches of zeros (or a cut end)
+ * in a file of the right name and size, and the game then skips the archive without a word. One small read per
+ * 4 MiB finds that. Runs beside the game start. */
+static void *check_archives(void *folder) {
+    enum { SAMPLE=4096, EDGE=65536 };
+    const int64_t step=4<<20;
+    unsigned char *block=malloc(EDGE);
+    DIR *d=block ? opendir(folder) : NULL;
+    for (struct dirent *e; d && (e=readdir(d));) {
+        const char *dot=strrchr(e->d_name,'.');
+        if (!dot || strcasecmp(dot,".cak")) continue;
+        char path[1400]; struct stat s;
+        if ((size_t)snprintf(path,sizeof(path),"%s/%s",(const char *)folder,e->d_name)>=sizeof(path)) continue;
+        const int h=open(path,O_RDONLY|O_CLOEXEC);
+        if (h<0 || fstat(h,&s)) { printf("Game check: %s cannot be opened (error %d)\n",e->d_name,errno); if (h>=0) close(h); continue; }
+        const int64_t size=s.st_size;
+        unsigned samples=0, empty=0, failed=0; int64_t first_empty=-1;
+        for (int64_t at=0;at+SAMPLE<=size;at+=step) {
+            const ssize_t n=pread(h,block,SAMPLE,at);
+            ++samples;
+            if (n!=SAMPLE) ++failed;
+            else if (all_zero(block,n)) { ++empty; if (first_empty<0) first_empty=at; }
+        }
+        const int64_t edge=size<EDGE ? size : EDGE;
+        char start[33]="";
+        ssize_t n=pread(h,block,(size_t)edge,0);
+        const int start_empty=n!=edge || all_zero(block,n);
+        for (int i=0;i<16 && i<n;++i) snprintf(start+i*2,3,"%02x",block[i]);
+        n=pread(h,block,(size_t)edge,size-edge);
+        const int end_empty=n!=edge || all_zero(block,n);
+        close(h);
+        printf("Game check: %s %s, %lld bytes, %u of %u places empty, %u unreadable, first empty at %lld MiB, start %s, end %s, first bytes %s\n",
+            e->d_name,empty*20>=samples || failed || start_empty || end_empty ? "DAMAGED" : "ok",(long long)size,empty,samples,failed,
+            (long long)(first_empty<0 ? -1 : first_empty>>20),start_empty ? "EMPTY" : "ok",end_empty ? "EMPTY" : "ok",start);
+    }
+    if (d) closedir(d);
+    free(block); free(folder);
+    fflush(stdout);
+    return NULL;
+}
 #endif
+static int is_archive(const char *path) { const size_t n=strlen(path); return n>4 && !strcasecmp(path+n-4,".cak"); }
+/* The game opens an archive, reads its directory and closes it, then opens it a second time to use it. One that is
+ * not opened again was refused, and everything in it is missing for the game. */
+static void note_archive(const char *path) {
+    static char last[128]; static unsigned times;
+    static pthread_mutex_t archive_lock=PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&archive_lock);
+    if (strcmp(last,path)) {
+        if (times==1) printf("Game check: ARCHIVE REFUSED by the game: %s (opened once, not used)\n",last);
+        snprintf(last,sizeof(last),"%s",path); times=0;
+    }
+    ++times;
+    pthread_mutex_unlock(&archive_lock);
+}
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate(const char *guest,char *out,size_t size) {
     if (!guest || !*guest) return ENOENT;
@@ -276,6 +337,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     snprintf(files[fd].path,sizeof(files[fd].path),"%s",guest);
     const size_t opened=++opens;
     pthread_mutex_unlock(&lock);
+    if (is_archive(guest)) note_archive(guest);
     if (opened<=300) printf("Runtime: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
     if (audio_trace() && strstr(guest,"sound/")) printf("Audio trace: open(%s) -> fd %d, %lld bytes\n",guest,fd,(long long)s.st_size);
     const char *mod_trace=getenv("GOW3_MOD_TRACE"), *mod_root=getenv("GOW3_MODS_DIR");
@@ -326,8 +388,19 @@ static void touch_for_write(void *buffer,uint64_t size) {
         *b=*b;
     }
 }
+/* The first reads of every opened archive: its header and directory, the part that decides whether the game takes it. */
+static void trace_archive(int fd,uint64_t size,int64_t offset,int64_t n,const void *buffer) {
+    enum { SHOWN=4 };
+    if (fd<3 || fd>=MAX_FILES || files[fd].archive_reads>=SHOWN || !is_archive(files[fd].path)) return;
+    ++files[fd].archive_reads;
+    char hex[65]; hex[0]=0;
+    for (int i=0;i<32 && i<n;++i) snprintf(hex+i*2,3,"%02x",((const unsigned char *)buffer)[i]);
+    const char *name=strrchr(files[fd].path,'/');
+    printf("Archive read: %s %llu @%lld -> %lld %s\n",name ? name+1 : files[fd].path,(unsigned long long)size,(long long)offset,(long long)n,hex);
+}
 /* Diagnostics (GOW3_TRACE_READS=count): who read which bytes, and what the first bytes of the data look like. */
 static void trace_head(const char *kind,int fd,uint64_t size,int64_t offset,int64_t n,const void *buffer) {
+    trace_archive(fd,size,offset,n,buffer);
     static int limit=-1;
     static int traced;
     if (limit<0) { const char *v=getenv("GOW3_TRACE_READS"); limit=v ? atoi(v) : 0; }

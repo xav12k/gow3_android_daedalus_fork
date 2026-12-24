@@ -95,13 +95,13 @@ class LogArchiveTest {
     fun shortTextDropsDumpsAndKeepsBothEnds() {
         val log = File(tempDir(), "android-game.log")
         val middle = "Game check: EMPTY FILE, 1 bytes of zeros: pac/a.pac\nGame check (whole game): 9 pac files\n" + (1..4000).joinToString("\n") { "Runtime: open(/app0/file$it.pac) -> fd 3" }
-        log.writeText("first line\nCODE 10:00ff\nMEM sp4 0:00\nGame folder: a.pac 5 bytes\nRuntime: memory pool range reserved at 0x1\n$middle\nGuest fault at the end")
+        log.writeText("first line\nCODE 10:00ff\nMEM sp4 0:00\nGame folder: a.pac 5 bytes\nRuntime: memory pool range reserved at 0x1\nCODE64 d90000:AAAA\n$middle\nArchive read: a.cak 16 @0 -> 16 00\nGuest fault at the end")
         val text = LogArchive.shortText(log, 10_000)
         assertTrue(text.length <= 10_000)
-        assertTrue(text.startsWith("Game check (whole game): 9 pac files\nfirst line\n"))
+        assertTrue(text.startsWith("Game check (whole game): 9 pac files\nArchive read: a.cak 16 @0 -> 16 00\nfirst line\n"))
         assertFalse(text.contains("EMPTY FILE"))
         assertTrue(text.endsWith("Guest fault at the end"))
-        assertFalse(text.contains("MEM sp4") || text.contains("a.pac") || text.contains("memory pool range"))
+        assertFalse(text.contains("CODE64") || text.contains("MEM sp4") || text.contains("a.pac") || text.contains("memory pool range"))
         assertTrue(text.contains("CODE 10"))
     }
 
@@ -119,10 +119,13 @@ class LogArchiveTest {
         File(game, "good.cak").writeBytes(big)
         big.fill(0, 8 * 1024 * 1024, 20 * 1024 * 1024)
         File(game, "hole.cak").writeBytes(big)
+        big.fill(1)
+        big.fill(0, big.size - 65536, big.size)
+        File(game, "tail.cak").writeBytes(big)
         val result = GameFileCheck.run(game)
-        assertEquals(6, result.files) // sce_sys is left out
+        assertEquals(7, result.files) // sce_sys is left out
         assertEquals(2, result.empty) // empty.pac and note.txt
-        assertEquals(2, result.partlyEmpty) // late.pac and hole.cak
+        assertEquals(3, result.partlyEmpty) // late.pac, hole.cak and tail.cak
         assertEquals(0, result.unreadable)
         assertTrue(result.damaged)
     }

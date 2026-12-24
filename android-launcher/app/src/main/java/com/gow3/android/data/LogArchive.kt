@@ -31,9 +31,10 @@ internal object LogArchive {
     private const val COPY_HEAD = 8_000
     private const val COPY_LINE = 300
     private const val COPY_SHADERS = 60
+    private const val COPY_ARCHIVES = 80
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(
-        "MEM sp", "MEM vt", "SHADER CODE ", "Runtime: memory pool range ",
+        "MEM sp", "MEM vt", "SHADER CODE ", "CODE64 ", "Runtime: memory pool range ",
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros",
     )
@@ -56,9 +57,12 @@ internal object LogArchive {
         val (check, rest) = others.partition {
             it.startsWith("Game check") || it.startsWith("Game folder: ") && " holds " in it
         }
-        val text = (shaders.take(COPY_SHADERS) + check.take(40) + rest).joinToString("\n")
+        // Then how the game read the headers of its big archives.
+        val (archives, remaining) = rest.partition { it.startsWith("Archive read: ") }
+        val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES)
+        val text = (first + remaining).joinToString("\n")
         if (text.length <= limit) return text
-        val head = text.take(minOf(COPY_HEAD + shaders.take(COPY_SHADERS).sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
+        val head = text.take(minOf(COPY_HEAD + first.sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
         val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
         return head + note + tail

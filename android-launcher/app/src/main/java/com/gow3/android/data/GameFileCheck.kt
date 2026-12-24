@@ -57,6 +57,13 @@ internal object GameFileCheck {
     private fun sample(input: RandomAccessFile, block: ByteArray): State {
         var samples = 0
         var zero = 0
+        // The header and the end (where such archives keep their directory) must have content.
+        input.seek(0)
+        input.readFully(block)
+        var edgeEmpty = allZero(block, BLOCK)
+        input.seek(input.length() - BLOCK)
+        input.readFully(block)
+        if (allZero(block, BLOCK)) edgeEmpty = true
         var at = 0L
         while (at + BLOCK <= input.length()) {
             input.seek(at)
@@ -67,7 +74,7 @@ internal object GameFileCheck {
         }
         return when {
             zero == samples -> State.EMPTY
-            zero * 20 >= samples -> State.PARTLY // 5% or more
+            edgeEmpty || zero * 20 >= samples -> State.PARTLY // 5% or more
             else -> State.GOOD
         }
     }
