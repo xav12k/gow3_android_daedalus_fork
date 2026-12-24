@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
                     onInstallBasePkg = { pkgInstallManager.pickBasePkg() },
                     onInstallUpdatePkg = { pkgInstallManager.pickUpdatePkg() },
                     onRepairFromPkg = { pkgInstallManager.pickRepairPkg() },
+                    onCheckPkg = { pkgInstallManager.pickPkgToCheck() },
                     pkgInstallBusy = pkgBusy.value,
                     pkgInstallMessage = pkgMessage.value,
                     pkgGeneration = pkgGeneration.intValue,

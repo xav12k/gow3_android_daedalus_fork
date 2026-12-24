@@ -55,7 +55,7 @@ internal fun ModsScreen() {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(option.label), Modifier.weight(1f), color = LauncherColors.textPrimary)
-                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = !saving && context.packageName != "com.wwe2k19.volvisionmods",
+                Switch(checked = (ini[option.key] ?: option.default) == "1", enabled = !saving && context.packageName != "com.wwe2k22.volvisionmods",
                     onCheckedChange = { enabled ->
                         saving = true
                         scope.launch {

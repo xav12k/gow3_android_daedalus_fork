@@ -44,7 +44,7 @@ internal object LogArchive {
                     it.startsWith("Game check: EMPTY FILE") || it.startsWith("Game check: starts with zeros")
             }
                 .map { if (it.length > COPY_LINE) it.take(COPY_LINE) + "…" else it }
-                .partition { it.startsWith("Game check") || it.contains("ltst_lt_wwe19_ps4.pac is ") }
+                .partition { it.startsWith("Game check") || it.startsWith("Game folder: ") && " holds " in it }
         }
         val text = (check.take(40) + lines).joinToString("\n")
         if (text.length <= limit) return text

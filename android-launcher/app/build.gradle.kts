@@ -19,10 +19,10 @@ android {
         versionName = "2.1.6-daedalus.4"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         if (bionicRuntime) {
-            applicationId = "com.wwe2k19.volvisionmods"
+            applicationId = "com.wwe2k22.volvisionmods"
             minSdk = 30
-            versionName = "0.2.0-wwe2k19"
-            manifestPlaceholders["appLabel"] = "WWE 2K19"
+            versionName = "0.1.0-wwe2k22"
+            manifestPlaceholders["appLabel"] = "WWE 2K22"
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

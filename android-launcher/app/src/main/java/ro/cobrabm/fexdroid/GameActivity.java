@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** WWE 2K19-only Android player. Keeps the game surface alive beneath its sliding drawer. */
+/** WWE 2K22-only Android player. Keeps the game surface alive beneath its sliding drawer. */
 public final class GameActivity extends Activity {
     /** The app's files (application id com.gow3.android), its Linux rootfs and gow3port runtime.
      *  Rootfs programs are launched through the in-tree loader when their PT_INTERP slot cannot
@@ -92,7 +92,7 @@ public final class GameActivity extends Activity {
         immersive();
     }
 
-    private boolean bionicRuntime() { return "com.wwe2k19.volvisionmods".equals(getPackageName()); }
+    private boolean bionicRuntime() { return "com.wwe2k22.volvisionmods".equals(getPackageName()); }
 
     private boolean runtimeReady;
 
@@ -111,7 +111,7 @@ public final class GameActivity extends Activity {
             try {
                 boolean installed=RuntimeInstaller.ensure(GameActivity.this, new File(FILES),
                     message -> main.post(() -> status.setText(UiText.get(GameActivity.this, message))));
-                android.util.Log.i("WWE 2K19","runtime installed="+installed);
+                android.util.Log.i("WWE 2K22","runtime installed="+installed);
                 main.post(() -> {
                     startingX=false;
                     if (destroyed) return;
@@ -190,7 +190,7 @@ public final class GameActivity extends Activity {
                 XInput.button(1,false);
             return true;
         });
-        status=text("Starting WWE 2K19…",18,0xffc6ad76); status.setGravity(Gravity.CENTER);
+        status=text("Starting WWE 2K22…",18,0xffc6ad76); status.setGravity(Gravity.CENTER);
         screen.addView(status,frame(-1,-1,Gravity.CENTER));
         status.setClickable(false);
 
@@ -245,7 +245,7 @@ public final class GameActivity extends Activity {
         });
          */
         menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Restart WWE 2K19?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
+            .setTitle(UiText.get(this, "Restart WWE 2K22?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show());
 
         section("Graphics");
@@ -283,7 +283,7 @@ public final class GameActivity extends Activity {
         });
 
         menuItem("ic_exit","Quit game",null,() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Quit WWE 2K19?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
+            .setTitle(UiText.get(this, "Quit WWE 2K22?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Quit"),(dialog,which) -> finish()).show());
 
         // The version, pinned under the scrolling menu.
@@ -298,7 +298,7 @@ public final class GameActivity extends Activity {
     }
 
     private void restartGame() {
-        closeDrawer(); status.setText(UiText.get(this, "Restarting WWE 2K19…")); status.setVisibility(View.VISIBLE);
+        closeDrawer(); status.setText(UiText.get(this, "Restarting WWE 2K22…")); status.setVisibility(View.VISIBLE);
         if (!runtimeReady) { startPending(); return; }
         worker.execute(() -> { stopGame(); startGame(); });
     }
@@ -531,13 +531,13 @@ public final class GameActivity extends Activity {
             if (!new File(ROOT,"usr/bin/Xvfb").canExecute() ||
                     !new File(BASE,"arm64/bin/gow3-probe").canExecute() ||
                     !new File(BASE,"run-gow3.sh").isFile())
-                throw new java.io.IOException("The WWE 2K19 runtime is missing. Install the runtime bundle.");
+                throw new java.io.IOException("The WWE 2K22 runtime is missing. Install the runtime bundle.");
             new File(FILES,"home/gow3port").mkdirs();
             try (PrintWriter passwd=new PrintWriter(new File(ROOT,"etc/passwd"));
                  PrintWriter group=new PrintWriter(new File(ROOT,"etc/group"))) {
                 int uid=android.os.Process.myUid();
                 passwd.println("root:x:0:0:root:/root:/bin/sh");
-                passwd.println("user:x:"+uid+":"+uid+":WWE 2K19:"+FILES+"/home/gow3port:"+ROOT+"/bin/sh");
+                passwd.println("user:x:"+uid+":"+uid+":WWE 2K22:"+FILES+"/home/gow3port:"+ROOT+"/bin/sh");
                 group.println("root:x:0:"); group.println("user:x:"+uid+":");
             }
             new File(ROOT,"tmp/.X0-lock").delete(); new File(ROOT,"tmp/.X11-unix/X0").delete();
@@ -553,7 +553,7 @@ public final class GameActivity extends Activity {
             {
                 String line;
                 while ((line=r.readLine())!=null && !destroyed) {
-                    android.util.Log.i("WWE 2K19-X11",line);
+                    android.util.Log.i("WWE 2K22-X11",line);
                     Matcher m=ready.matcher(line);
                     if (m.find()) {
                         shmid=Integer.parseInt(m.group(1));
@@ -571,7 +571,7 @@ public final class GameActivity extends Activity {
     private void attach(SurfaceHolder holder) {
         if (destroyed || !holder.getSurface().isValid()) return;
         String result=DisplayBridge.start(holder.getSurface(),ROOT+"/tmp/.fxshm/sock",shmid,60,ROOT+"/tmp/fxpresent.sock");
-        android.util.Log.i("WWE 2K19",result);
+        android.util.Log.i("WWE 2K22",result);
         if (!result.startsWith("bridge running:")) { error(result); return; }
         XInput.connect(0);
         if (!displayOnly && game==null) worker.execute(() -> startGame());
@@ -605,10 +605,10 @@ public final class GameActivity extends Activity {
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE},REQUEST_STORAGE);
             return;
         }
-        status.setText(UiText.get(this, change ? "Choose the WWE 2K19 game folder." :
-            "Choose your WWE 2K19 game folder (the folder with eboot.bin)."));
+        status.setText(UiText.get(this, change ? "Choose the WWE 2K22 game folder." :
+            "Choose your WWE 2K22 game folder (the folder with eboot.bin)."));
         status.setVisibility(View.VISIBLE);
-        new AlertDialog.Builder(this).setTitle(UiText.get(this, "WWE 2K19 game folder"))
+        new AlertDialog.Builder(this).setTitle(UiText.get(this, "WWE 2K22 game folder"))
             .setMessage(UiText.get(this, "Select the extracted game folder (the one that contains eboot.bin) or the folder "
                 +"that holds it, in your phone's storage."+(gameDir!=null ? "\n\nCurrent: "+gameDir : "")))
             .setPositiveButton(UiText.get(this, "Choose folder"),(d,w) -> {
@@ -624,7 +624,7 @@ public final class GameActivity extends Activity {
         if (code!=REQUEST_STORAGE) return;
         if (results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) {
             if (hasGame()) startPending(); else askGameFolder(false);
-        } else error("WWE 2K19 needs storage access to read the game folder.");
+        } else error("WWE 2K22 needs storage access to read the game folder.");
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
@@ -634,7 +634,7 @@ public final class GameActivity extends Activity {
         if (dir!=null && !isGame(dir))
             dir=onlyGameIn(dir);
         if (!isGame(dir)) {
-            new AlertDialog.Builder(this).setTitle(UiText.get(this, "Not a WWE 2K19 folder"))
+            new AlertDialog.Builder(this).setTitle(UiText.get(this, "Not a WWE 2K22 folder"))
                 .setMessage(UiText.get(this, (dir==null ? "That location" : dir.getPath())+" has no eboot.bin."))
                 .setPositiveButton(UiText.get(this, "Choose again"),(d,w) -> askGameFolder(gameDir!=null)).show();
             return;
@@ -642,7 +642,7 @@ public final class GameActivity extends Activity {
         boolean changed=gameDir!=null && !gameDir.equals(dir.getPath());
         gameDir=dir.getPath();
         getSharedPreferences("gow3",MODE_PRIVATE).edit().putString("game_dir",gameDir).apply();
-        status.setText(UiText.get(this, "Starting WWE 2K19…"));
+        status.setText(UiText.get(this, "Starting WWE 2K22…"));
         if (changed && game!=null) restartGame(); else startPending();
     }
     /** A storage folder of the picker (tree document "primary:Path" or "XXXX-XXXX:Path") as a path. */
@@ -679,7 +679,7 @@ public final class GameActivity extends Activity {
                 String title=r.readLine(), initial=r.readLine();
                 request.delete();
                 showIme(Math.max(1,max),title==null ? "" : title,initial==null ? "" : initial);
-            } catch (Exception ex) { android.util.Log.e("WWE 2K19","text request: "+ex); request.delete(); }
+            } catch (Exception ex) { android.util.Log.e("WWE 2K22","text request: "+ex); request.delete(); }
         }
         main.postDelayed(this::pollIme,250);
     }
@@ -725,8 +725,8 @@ public final class GameActivity extends Activity {
         File temporary=new File(BASE,"ime.request.result.tmp"), result=new File(BASE,"ime.request.result");
         try (java.io.Writer w=new java.io.OutputStreamWriter(new java.io.FileOutputStream(temporary),"UTF-8")) {
             w.write((ok ? "ok" : "cancel")+"\n"+value.replace('\n',' ')+"\n");
-        } catch (Exception ex) { android.util.Log.e("WWE 2K19","text answer: "+ex); return; }
-        if (!temporary.renameTo(result)) android.util.Log.e("WWE 2K19","text answer: rename failed");
+        } catch (Exception ex) { android.util.Log.e("WWE 2K22","text answer: "+ex); return; }
+        if (!temporary.renameTo(result)) android.util.Log.e("WWE 2K22","text answer: rename failed");
     }
     /** The last value of a gow3.ini setting (as run-gow3.sh reads it), or null. */
     private String setting(String key) {
@@ -762,12 +762,12 @@ public final class GameActivity extends Activity {
                     // interrupted then, after the next game started. Only the current game's errors show.
                     if (!destroyed && game==launched) error(ex.toString());
                 }
-            },"WWE 2K19-log"); log.setDaemon(true); log.start();
+            },"WWE 2K22-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
     }
     private void error(String message) {
         hadError=true;
-        android.util.Log.e("WWE 2K19",message);
+        android.util.Log.e("WWE 2K22",message);
         main.post(() -> { if (!destroyed) { status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
     }
     private void stopGame() {

@@ -30,7 +30,7 @@ internal class LogManager(private val activity: Activity) {
     companion object {
         /** 区别于 GameFolderManager 的 1001/1002 和 SaveManager 的 1004/1005。 */
         const val REQUEST_EXPORT = 1006
-        private const val DEFAULT_EXPORT_NAME = "WWE2K19-Logs"
+        private const val DEFAULT_EXPORT_NAME = "WWE2K22-Logs"
         private const val GAME_LOG = "android-game.log"
         /** Below cacheDir; must match res/xml/shared_logs.xml. */
         private const val SHARE_DIR = "shared-logs"

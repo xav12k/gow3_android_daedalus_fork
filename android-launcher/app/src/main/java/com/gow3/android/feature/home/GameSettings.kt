@@ -49,15 +49,15 @@ import com.gow3.android.data.LaunchParams
 
 /** Colours of the in-game style settings page: light grey, dark ink, pink selection. */
 internal object SettingsColors {
-    val page = Color(0xFFE3E3E6)
-    val pageDark = Color(0xFFD3D3D8)
+    val page = Color(0xFFE7E4F1)
+    val pageDark = Color(0xFFD6D0E8)
     val header = Color(0xFFF6F6F7)
     val row = Color(0xFFFFFFFF)
     val line = Color(0xFF2A2A30)
-    val ink = Color(0xFF17171B)
+    val ink = Color(0xFF1A0B3D)
     val muted = Color(0xFF6C6C75)
     val faint = Color(0xFFB4B4BC)
-    val pink = Color(0xFFFF2D6A)
+    val pink = Color(0xFF7A3CFF) // the accent: violet in this design
 }
 
 /** Which row of a settings list is selected (thick pink border). */

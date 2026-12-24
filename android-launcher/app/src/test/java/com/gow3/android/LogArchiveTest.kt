@@ -112,10 +112,16 @@ class LogArchiveTest {
         File(pac, "empty.pac").writeBytes(ByteArray(12288))
         File(pac, "late.pac").writeBytes(ByteArray(70000).also { it[69999] = 1 })
         File(pac, "note.txt").writeBytes(ByteArray(10))
+        File(game, "sce_sys").mkdirs()
+        File(game, "sce_sys/zero.bin").writeBytes(ByteArray(100))
+        val big = ByteArray(40 * 1024 * 1024) { (it % 251 + 1).toByte() }
+        File(game, "good.cak").writeBytes(big)
+        big.fill(0, 8 * 1024 * 1024, 20 * 1024 * 1024)
+        File(game, "hole.cak").writeBytes(big)
         val result = GameFileCheck.run(game)
-        assertEquals(3, result.files)
-        assertEquals(1, result.empty)
-        assertEquals(1, result.partlyEmpty)
+        assertEquals(6, result.files) // sce_sys is left out
+        assertEquals(2, result.empty) // empty.pac and note.txt
+        assertEquals(2, result.partlyEmpty) // late.pac and hole.cak
         assertEquals(0, result.unreadable)
         assertTrue(result.damaged)
     }

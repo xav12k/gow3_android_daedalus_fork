@@ -1,4 +1,4 @@
-> **Branch `wwe2k19`: WWE 2K19 for Android, in development, made by Shadow Xavier.**
+> **Branch `wwe2k22`: WWE 2K22 for Android, in development, made by Shadow Xavier.**
 > The game does not run yet. This branch changes the project described below (since December 2026): new
 > app name, icon and launcher, a loader that accepts games other than God of War III, and more PS4
 > system functions (`src/runtime_common.c`). It contains no game files: you need a dump of your own copy.

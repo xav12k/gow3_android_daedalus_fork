@@ -49,14 +49,16 @@ internal class PkgInstallManager(
         const val REQUEST_ALL_FILES_ACCESS = 1012
         const val REQUEST_STORAGE = 1014
         const val REQUEST_REPAIR_PKG = 1016
+        const val REQUEST_CHECK_PKG = 1017
         private val TITLE_PATTERN = Regex("^CUSA[0-9]{5}$", RegexOption.IGNORE_CASE)
     }
 
-    private data class Selection(val pkg: Uri, val update: Boolean, val repair: Boolean = false)
+    private data class Selection(val pkg: Uri, val update: Boolean, val repair: Boolean = false, val check: Boolean = false)
     private var selected: Selection? = null
     private var selectedDestination: Uri? = null
     private var pendingPermissionUpdate: Boolean? = null
     private var pendingPermissionRepair = false
+    private var pendingPermissionCheck = false
     private val installing = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
     private val preferences get() = activity.getSharedPreferences("gow3", Activity.MODE_PRIVATE)
@@ -68,7 +70,9 @@ internal class PkgInstallManager(
     fun pickUpdatePkg() = pick(true)
     fun pickRepairPkg() = pick(update = false, repair = true)
 
-    private fun pick(update: Boolean, repair: Boolean = false) {
+    fun pickPkgToCheck() = pick(update = false, check = true)
+
+    private fun pick(update: Boolean, repair: Boolean = false, check: Boolean = false) {
         if (installing.get() || selected != null || pendingPermissionUpdate != null) {
             Toast.makeText(activity, localized("Finish the current selection before installing another PKG", "Finalize a seleção anterior antes de instalar outro PKG"),
                 Toast.LENGTH_SHORT).show()
@@ -95,6 +99,7 @@ internal class PkgInstallManager(
              activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)) {
             pendingPermissionUpdate = update
             pendingPermissionRepair = repair
+            pendingPermissionCheck = check
             activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE)
             return
@@ -103,7 +108,7 @@ internal class PkgInstallManager(
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, if (repair) REQUEST_REPAIR_PKG else if (update) REQUEST_UPDATE_PKG else REQUEST_BASE_PKG)
+        }, if (check) REQUEST_CHECK_PKG else if (repair) REQUEST_REPAIR_PKG else if (update) REQUEST_UPDATE_PKG else REQUEST_BASE_PKG)
     }
 
     fun onPermissionResult(request: Int, grantResults: IntArray) {
@@ -111,7 +116,7 @@ internal class PkgInstallManager(
         val update = pendingPermissionUpdate ?: return
         pendingPermissionUpdate = null
         if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            pick(update, pendingPermissionRepair)
+            pick(update, pendingPermissionRepair, pendingPermissionCheck)
         } else {
             error(localized("Storage permission was not granted. Installation has not started.", "Permissão de armazenamento não concedida. A instalação não foi iniciada."))
         }
@@ -119,6 +124,13 @@ internal class PkgInstallManager(
 
     fun onPickerResult(request: Int, result: Int, data: Intent?): Boolean {
         when (request) {
+            REQUEST_CHECK_PKG -> {
+                if (result != Activity.RESULT_OK || data?.data == null) return true
+                selected = Selection(data.data!!, update = false, check = true)
+                selectedDestination = Uri.EMPTY // nothing is written
+                startSelectedInstall()
+                return true
+            }
             REQUEST_REPAIR_PKG -> {
                 if (result != Activity.RESULT_OK || data?.data == null) return true
                 val base = preferences.getString("game_dir", null)?.let(::File) ?: return true
@@ -228,6 +240,7 @@ internal class PkgInstallManager(
         onState(true, localized("Extracting PKG directly into the selected folder…", "Extraindo PKG diretamente na pasta selecionada…"))
         val dialog = AlertDialog.Builder(activity)
             .setTitle(when {
+                choice.check -> localized("Checking PKG", "Verificando PKG")
                 choice.repair -> localized("Repairing game files", "Reparando arquivos do jogo")
                 choice.update -> localized("Installing update PKG", "Instalando atualização PKG")
                 else -> localized("Installing game PKG", "Instalando jogo PKG")
@@ -240,6 +253,15 @@ internal class PkgInstallManager(
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         worker.execute {
             val result = runCatching {
+                if (choice.check) {
+                    return@runCatching check(choice.pkg) { percent ->
+                        activity.runOnUiThread {
+                            val progress = localized("Reading the PKG: $percent%\nKeep the app open.", "Lendo o PKG: $percent%\nMantenha o aplicativo aberto.")
+                            dialog.setMessage(progress)
+                            onState(true, progress)
+                        }
+                    }
+                }
                 // PKG setup is available before GameActivity has ever run.
                 // Install/validate the signed runtime first, on this worker.
                 RuntimeInstaller.ensure(activity, activity.filesDir) { _ ->
@@ -273,13 +295,15 @@ internal class PkgInstallManager(
                     onSuccess = { it },
                     onFailure = {
                         val reason = it.message ?: it.javaClass.simpleName
-                        if (choice.repair) localized("Repair not finished: $reason", "Reparo não concluído: $reason")
+                        if (choice.check) localized("Check not finished: $reason", "Verificação não concluída: $reason")
+                        else if (choice.repair) localized("Repair not finished: $reason", "Reparo não concluído: $reason")
                         else localized("PKG not installed: $reason", "PKG não instalado: $reason")
                     },
                 )
                 onState(false, message)
                 AlertDialog.Builder(activity)
                     .setTitle(when {
+                        choice.check -> localized("PKG check", "Verificação do PKG")
                         choice.repair -> localized("Repair result", "Resultado do reparo")
                         result.isSuccess -> localized("PKG installed", "PKG instalado")
                         else -> localized("PKG installation incomplete", "Instalação PKG não concluída")
@@ -300,6 +324,16 @@ internal class PkgInstallManager(
         if (!helper.isFile || !helper.canExecute() || !loader.isFile)
             throw IOException(localized("The runtime does not contain the ARM64 PKG extractor", "O runtime não contém o extrator PKG ARM64"))
         return loader to helper
+    }
+
+    /** Reads the whole PKG and compares it with its own checksum. Runs on the worker thread. */
+    private fun check(sourceUri: Uri, onPercent: (Int) -> Unit): String {
+        val pkg = localDocumentFile(sourceUri, directory = false)
+            ?: throw IOException(localized("The PKG must be on accessible local storage.", "O PKG precisa estar num armazenamento local acessível."))
+        if (!pkg.isFile || !pkg.canRead())
+            throw IOException(localized("Original PKG unavailable: ${pkg.path}", "PKG original indisponível: ${pkg.path}"))
+        onPercent(0)
+        return PkgVerifier.describe(PkgVerifier.run(pkg, onPercent))
     }
 
     /** Makes the selected game folder match the PKG again. Runs on the worker thread. */

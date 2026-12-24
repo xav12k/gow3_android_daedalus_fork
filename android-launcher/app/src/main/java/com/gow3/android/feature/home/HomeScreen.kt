@@ -54,6 +54,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
@@ -71,6 +74,7 @@ internal fun HomeScreen(
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
     onRepairFromPkg: () -> Unit,
+    onCheckPkg: () -> Unit,
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
@@ -151,7 +155,11 @@ internal fun HomeScreen(
                 checkMessage?.let { SettingsNote(it) }
                 SettingsHeading("Install from a package")
                 ActionRow(
-                    "pkg", focus, stringResource(R.string.pkg_install), "Install the base game from a .pkg file.",
+                    "pkgcheck", focus, "1. Check PKG", "Do this first. Finds out if the PKG was damaged, before you unpack it.",
+                    "CHECK", enabled = !checking && !pkgInstallBusy, onClick = onCheckPkg,
+                )
+                ActionRow(
+                    "pkg", focus, "2. " + stringResource(R.string.pkg_install), "Install the base game from a .pkg file.",
                     "INSTALL", enabled = !pkgInstallBusy, onClick = onInstallBasePkg,
                 )
                 ActionRow(
@@ -169,7 +177,7 @@ internal fun HomeScreen(
         }
         HomeSection.GRAPHICS -> GraphicsSettings(iniValues, ::save, ::saveAll)
         HomeSection.DRIVER -> Box(
-            Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF140708)),
+            Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF120A26)),
         ) {
             ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) { GpuDriverCard() }
         }
@@ -209,7 +217,7 @@ private fun currentUpdateDir(context: Context): String? =
 
 private fun clockText(): String = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
 
-/** Corner details over the cover art: status chips and clock on top, quality chips and PLAY below. */
+/** Title and status on top of the arena art, and the big PLAY card at the bottom left. The rail is in LauncherScreen. */
 @Composable
 private fun PlayHero(ready: Boolean, ini: Map<String, String>, onStartGame: () -> Unit) {
     val context = LocalContext.current
@@ -220,80 +228,85 @@ private fun PlayHero(ready: Boolean, ini: Map<String, String>, onStartGame: () -
         while (true) { clock = clockText(); delay(20_000) }
     }
     Box(Modifier.fillMaxSize()) {
+        Column(Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = 16.dp)) {
+            Text("WWE", color = Color(0xFFFFC23D), fontSize = 17.sp, fontWeight = FontWeight.Black, letterSpacing = 7.sp)
+            Text("2K22", color = Color.White, fontSize = 62.sp, lineHeight = 62.sp, fontWeight = FontWeight.Black, letterSpacing = (-2).sp)
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                RopeColors.forEach { Box(Modifier.size(width = 44.dp, height = 3.dp).background(it)) }
+            }
+            Text(
+                "ANDROID PORT BY SHADOW XAVIER", color = LauncherColors.textMuted, fontSize = 9.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 9.dp),
+            )
+        }
         Row(
-            Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 18.dp),
+            Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             StatusChip("GAME", ready)
             StatusChip("CODE", codeReady)
             StatusChip("GRAPHICS", graphicsReady)
-            Text(clock, color = LauncherColors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+            Text(clock, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp))
         }
-        Column(
-            Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 14.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LaunchParams.all.filter { it.key == "render_resolution" || it.key == "fps_limit" }.forEach { param ->
+        Column(Modifier.align(Alignment.BottomStart).padding(start = PlayCardStart, bottom = RailBottom).width(PlayCardWidth)) {
+            Text(
+                stringResource(if (ready) R.string.wwe_ready else R.string.wwe_missing),
+                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                LaunchParams.all.filter { it.key == "render_resolution" || it.key == "fps_limit" }.map { param ->
                     val option = LaunchParams.selectedOption(ini, param)
-                    Text(
-                        (if (option != null) stringResource(option.labelRes) else LaunchParams.valueOf(ini, param)).uppercase(),
-                        color = LauncherColors.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .background(Color(0xCC140607))
-                            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.85f)))
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
-            Text("NATIVE ARM64 · VULKAN", color = LauncherColors.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (ready) LauncherColors.ready else LauncherColors.crimson))
-                Text(
-                    stringResource(if (ready) R.string.wwe_ready else R.string.wwe_missing),
-                    color = LauncherColors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 7.dp),
-                )
-            }
-            Box(
+                    if (option != null) stringResource(option.labelRes) else LaunchParams.valueOf(ini, param)
+                }.joinToString("  /  ").uppercase(),
+                color = Color(0xFF29D3FF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(top = 2.dp, bottom = 9.dp),
+            )
+            Row(
                 Modifier
-                    .size(width = 190.dp, height = 46.dp)
-                    .clip(PlaySlant)
-                    .background(Color.White)
-                    .clickable(onClick = onStartGame),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .height(RailHeight)
+                    .clip(CardShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFFFFD76A), Color(0xFFF5A300))))
+                    .clickable(onClick = onStartGame)
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    stringResource(R.string.wwe_play).uppercase() + "  \u25B6",
-                    color = Color(0xFFD3170B), fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic,
-                    letterSpacing = 6.sp, maxLines = 1,
-                )
+                Column {
+                    Text(
+                        stringResource(R.string.wwe_play).uppercase(), color = Color(0xFF1A0B3D), fontSize = 34.sp,
+                        lineHeight = 36.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp, maxLines = 1,
+                    )
+                    Text("RING THE BELL", color = Color(0xCC1A0B3D), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                }
+                Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF1A0B3D)), contentAlignment = Alignment.Center) {
+                    Text("\u25B6", color = Color(0xFFFFC23D), fontSize = 17.sp)
+                }
             }
         }
     }
 }
 
-private val PlaySlant = GenericShape { size, _ ->
-    val lean = size.height * 0.22f
-    moveTo(lean, 0f)
-    lineTo(size.width, 0f)
-    lineTo(size.width - lean, size.height)
-    lineTo(0f, size.height)
-    close()
-}
+/** Sizes shared by the PLAY card and the rail next to it. */
+internal val PlayCardStart = 22.dp
+internal val PlayCardWidth = 224.dp
+internal val RailBottom = 16.dp
+internal val RailHeight = 84.dp
+internal val CardShape = CutCornerShape(topEnd = 16.dp)
+internal val RopeColors = listOf(Color(0xFF29D3FF), Color(0xFFFFFFFF), Color(0xFFFFC23D))
 
 @Composable
 private fun StatusChip(label: String, ok: Boolean) {
     Row(
         Modifier
-            .background(Color(0xCC140607))
-            .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.7f)))
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xB3120A26))
+            .border(BorderStroke(1.dp, Color(0x808A5BFF)), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (ok) LauncherColors.ready else LauncherColors.crimson))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (ok) LauncherColors.ready else Color(0xFFFF4D5E)))
         Text(label, color = LauncherColors.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp))
     }
 }

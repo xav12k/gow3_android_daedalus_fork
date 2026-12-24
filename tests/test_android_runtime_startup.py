@@ -56,7 +56,7 @@ class GameActivity {
  boolean destroyed,startingX,runtimeReady,installed;
  int shmid=-1,bionicStarts,xStarts,attachments,errors;
  final String FILES="unused-fixture-path";
- String packageName="com.wwe2k19.volvisionmods";
+ String packageName="com.wwe2k22.volvisionmods";
  Queue main=new Queue(),worker=new Queue();
  SurfaceHolder surface=new SurfaceHolder(); Text status=new Text();
  String getPackageName() { return packageName; }

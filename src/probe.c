@@ -393,20 +393,6 @@ static void fault(int sig, siginfo_t *info, void *context) {
             bt[n++]='\n';
             ssize_t w4_=write(2,bt,n); (void)w4_;
         }
-        /* Code of the crashed function and its callers, for offline disassembly. */
-        {
-            static const struct { uint64_t address, bytes; } extra[]={{0x1ee3000,0x740}};
-            for (unsigned e=0;e<sizeof(extra)/sizeof(*extra);++e) {
-                for (uint64_t row=0;row<extra[e].bytes;row+=32) {
-                    unsigned char buf[32];
-                    if (crash_copy(buf,(uint64_t)(uintptr_t)image+extra[e].address+row,32)) break;
-                    char out[96]; int n=snprintf(out,sizeof(out),"CODE %lx:",(unsigned long)(extra[e].address+row));
-                    for (int k=0;k<32;++k) n+=snprintf(out+n,sizeof(out)-n,"%02x",buf[k]);
-                    out[n++]='\n';
-                    ssize_t w2_=write(2,out,n); (void)w2_;
-                }
-            }
-        }
         crash_dump("frame",regs.gpr[GUEST_RBP],0x80,0x100);
     }
     /* One detector for every unsupported PS4 function: all that the game called before this, with counts. */

@@ -1,7 +1,6 @@
 package com.gow3.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -12,6 +11,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import com.gow3.android.feature.home.CardShape
+import com.gow3.android.feature.home.PlayCardStart
+import com.gow3.android.feature.home.PlayCardWidth
+import com.gow3.android.feature.home.RailBottom
+import com.gow3.android.feature.home.RailHeight
+import com.gow3.android.feature.home.RopeColors
 import com.gow3.android.feature.home.SettingsFrame
 import com.gow3.android.feature.home.SettingsHeading
 import com.gow3.android.feature.home.SettingsList
@@ -29,11 +34,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,12 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +86,7 @@ internal fun LauncherScreen(
     onInstallBasePkg: () -> Unit,
     onInstallUpdatePkg: () -> Unit,
     onRepairFromPkg: () -> Unit,
+    onCheckPkg: () -> Unit,
     pkgInstallBusy: Boolean,
     pkgInstallMessage: String?,
     pkgGeneration: Int,
@@ -100,7 +102,7 @@ internal fun LauncherScreen(
     @Composable
     fun home(section: HomeSection) = HomeScreen(
         section, onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg,
-        onInstallUpdatePkg, onRepairFromPkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration,
+        onInstallUpdatePkg, onRepairFromPkg, onCheckPkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration,
     )
 
     if (settingsOpen && tab != LauncherTab.PLAY) {
@@ -141,7 +143,7 @@ internal fun LauncherScreen(
                     }
                     LauncherTab.DRIVER -> home(HomeSection.DRIVER)
                     LauncherTab.EXTRAS -> Box(
-                        Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF140708)),
+                        Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF120A26)),
                     ) { Extras(saves, logs, onChangeLanguage) }
                 }
             }
@@ -149,24 +151,61 @@ internal fun LauncherScreen(
         return
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Cover art fills the screen; the logo sits top-left, above the menu.
+    Box(Modifier.fillMaxSize().background(Color(0xFF07050F))) {
+        // Arena art (original), title on the left, everything else in one rail along the bottom.
         Image(
-            painter = painterResource(R.drawable.wwe2k19_cover),
+            painter = painterResource(R.drawable.wwe2k22_home),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
         )
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xCC000000), Color(0x55000000), Color(0x00000000)))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0x99000000)))))
-        Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-            SideMenu(selectedTab, Modifier.width(214.dp).fillMaxHeight()) {
-                selectedTab = it
-                // PLAY stays on the key art; every other entry opens the settings page.
-                settingsOpen = it != LauncherTab.PLAY.ordinal
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.62f to Color(0x0007050F), 1f to Color(0xF007050F))))
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            home(HomeSection.PLAY)
+            Row(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = PlayCardStart + PlayCardWidth + 10.dp, end = 22.dp, bottom = RailBottom)
+                    .height(RailHeight),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LauncherTab.entries.filter { it != LauncherTab.PLAY }.forEachIndexed { index, entry ->
+                    RailCard(stringResource(entry.labelRes), RailIcons[index], RopeColors[index % RopeColors.size], Modifier.weight(1f).fillMaxHeight()) {
+                        selectedTab = entry.ordinal
+                        settingsOpen = true
+                    }
+                }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) { home(HomeSection.PLAY) }
+        }
+    }
+}
+
+/** Same order as [LauncherTab] without PLAY. */
+private val RailIcons = listOf(
+    R.drawable.ic_folder, R.drawable.ic_tune, R.drawable.ic_sound, R.drawable.ic_gamepad, R.drawable.ic_chip, R.drawable.ic_settings,
+)
+
+@Composable
+private fun RailCard(label: String, icon: Int, rope: Color, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(CardShape)
+            .background(Color(0xD9150C2E))
+            .border(1.dp, Color(0x668A5BFF), CardShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().height(4.dp).background(rope))
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 9.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Image(painterResource(icon), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(rope))
+            Text(
+                label.uppercase(), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Black,
+                letterSpacing = 0.3.sp, maxLines = 1,
+            )
         }
     }
 }
@@ -190,68 +229,5 @@ private fun Extras(saves: SaveManager, logs: LogManager, onChangeLanguage: (Stri
         Box(Modifier.weight(1f)) {
             if (showMods) ModsScreen() else AboutScreen(saves, logs, onChangeLanguage)
         }
-    }
-}
-
-/** Parallelogram leaning right, like the buttons of the wrestling game's own menus. */
-private val SlantShape = GenericShape { size, _ ->
-    val lean = size.height * 0.22f
-    moveTo(lean, 0f)
-    lineTo(size.width, 0f)
-    lineTo(size.width - lean, size.height)
-    lineTo(0f, size.height)
-    close()
-}
-
-@Composable
-private fun SideMenu(selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
-    Column(modifier, verticalArrangement = Arrangement.Bottom) {
-        Column(
-            Modifier.fillMaxWidth().fillMaxHeight(0.64f).padding(start = 10.dp, end = 6.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            LauncherTab.entries.forEachIndexed { index, tab ->
-                MenuItem(stringResource(tab.labelRes), index == selected, Modifier.weight(1f).fillMaxWidth()) { onSelect(index) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuItem(label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val fill = if (active) Brush.horizontalGradient(listOf(Color(0xFFFF2E1F), Color(0xFFB3170E)))
-    else Brush.horizontalGradient(listOf(Color(0xE6140607), Color(0xB3240A0B)))
-    Box(
-        modifier
-            .clip(SlantShape)
-            .background(fill)
-            .border(1.dp, if (active) Color(0xFFFF7A6D) else LauncherColors.gold.copy(alpha = 0.85f), SlantShape)
-            .clickable(onClick = onClick)
-            .padding(start = 20.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Bolt(if (active) Color.White else LauncherColors.textMuted)
-            Spacer(Modifier.width(11.dp))
-            Text(
-                label.uppercase(),
-                color = if (active) Color.White else LauncherColors.textPrimary,
-                fontSize = 14.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic,
-                letterSpacing = 1.sp, maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Bolt(color: Color) {
-    Canvas(Modifier.size(width = 9.dp, height = 14.dp)) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.65f, 0f); lineTo(0f, h * 0.58f); lineTo(w * 0.45f, h * 0.58f)
-            lineTo(w * 0.3f, h); lineTo(w, h * 0.38f); lineTo(w * 0.55f, h * 0.38f); close()
-        }
-        drawPath(path, color)
     }
 }

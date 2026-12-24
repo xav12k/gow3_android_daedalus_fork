@@ -81,7 +81,7 @@ void runtime_file_unmount(const char *guest) {
 static char user_root[512]="user";
 const char *runtime_file_user_dir(void) { return user_root; }
 #ifndef _WIN32
-static void start_game_check(const char *app0);
+static void list_folder(const char *dir,const char *shown,int depth,unsigned *lines);
 #endif
 void runtime_file_configure(const char *app0,const char *user) {
     char path[600];
@@ -97,130 +97,31 @@ void runtime_file_configure(const char *app0,const char *user) {
         runtime_file_mount(guest,path);
     }
 #ifndef _WIN32
-    if (app0) start_game_check(app0);
+    if (app0) { unsigned lines=0; list_folder(app0,"",0,&lines); }
 #endif
-}
-/* WWE 2K19: one tested copy of the game has a ltst_lt_wwe19_ps4.pac that is scrambled from its first byte (no
- * container magic, uniform bytes). The game parses it as plain data, reads a huge element count and crashes.
- * EXPERIMENT: exactly that content is reported as missing; any other copy of the file is used normally. */
-static int pac_magic(const unsigned char *b) { return !memcmp(b,"SHDC",4) || !memcmp(b,"PACH",4); }
-static int read_head(const char *path,unsigned char *head,size_t size) {
-    FILE *in=fopen(path,"rb");
-    if (!in) return 0;
-    const size_t n=fread(head,1,size,in);
-    fclose(in);
-    return n==size;
 }
 #ifndef _WIN32
-/* Damaged copies of the game: a bad dump leaves files that hold only zeros or scrambled bytes, and the game then
- * crashes far away from the cause. This reads the start of every .pac once, in the background, and lists them. */
-enum { CHECK_BLOCK=65536, CHECK_KINDS=32 };
-typedef struct {
-    unsigned char *block;
-    char root[512];
-    unsigned files, unreadable, zero, zero_start, listed, kinds;
-    struct { unsigned char head[4]; unsigned count; char example[160]; } kind[CHECK_KINDS];
-    struct timespec begin;
-} GameCheck;
-static double check_seconds(const GameCheck *c) {
-    struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
-    return (double)(now.tv_sec-c->begin.tv_sec)+(double)(now.tv_nsec-c->begin.tv_nsec)/1e9;
-}
-static int all_zero(const unsigned char *p,size_t n) { return !n || (!p[0] && !memcmp(p,p+1,n-1)); }
-static void check_file(GameCheck *c,const char *path) {
-    const char *name=path+strlen(c->root)+1;
-    const int fd=open(path,O_RDONLY|O_CLOEXEC);
-    ssize_t n=fd<0 ? -1 : pread(fd,c->block,4096,0);
-    ++c->files;
-    if (n<=0) { ++c->unreadable; if (c->listed++<200) printf("Game check: cannot read %s (%zd bytes)\n",name,n); if (fd>=0) close(fd); return; }
-    if (all_zero(c->block,(size_t)n)) {
-        int64_t at=0;
-        while ((n=pread(fd,c->block,CHECK_BLOCK,(off_t)at))>0 && all_zero(c->block,(size_t)n)) at+=n;
-        const int whole=n<=0;
-        if (whole) ++c->zero; else ++c->zero_start;
-        if (c->listed++<200) {
-            if (whole) printf("Game check: EMPTY FILE, %lld bytes of zeros: %s\n",(long long)at,name);
-            else printf("Game check: starts with zeros (data only after %lld KiB): %s\n",(long long)at/1024,name);
-        }
-        close(fd); return;
-    }
-    close(fd);
-    for (unsigned i=0;i<c->kinds;++i) if (!memcmp(c->kind[i].head,c->block,4)) { ++c->kind[i].count; return; }
-    if (c->kinds==CHECK_KINDS) return;
-    memcpy(c->kind[c->kinds].head,c->block,4); c->kind[c->kinds].count=1;
-    snprintf(c->kind[c->kinds].example,sizeof(c->kind[0].example),"%s",name);
-    ++c->kinds;
-}
-/* first: only pac/menu and pac/misc; then everything else under pac. */
-static void check_tree(GameCheck *c,const char *dir,int depth,int skip_first) {
-    DIR *d=depth<12 ? opendir(dir) : NULL; if (!d) return;
-    for (struct dirent *e; (e=readdir(d)) && check_seconds(c)<120;) {
+/* Once per start: the names and sizes in the game folder (two levels), to learn how this game stores its data. */
+static void list_folder(const char *dir,const char *shown,int depth,unsigned *lines) {
+    DIR *d=opendir(dir); if (!d) return;
+    unsigned files=0; uint64_t bytes=0;
+    for (struct dirent *e; (e=readdir(d));) {
         if (e->d_name[0]=='.') continue;
-        if (skip_first && !depth && (!strcmp(e->d_name,"menu") || !strcmp(e->d_name,"misc"))) continue;
-        char path[1400];
-        if ((size_t)snprintf(path,sizeof(path),"%s/%s",dir,e->d_name)>=sizeof(path)) continue;
-        int is_dir=e->d_type==DT_DIR;
-        if (e->d_type==DT_UNKNOWN || e->d_type==DT_LNK) { struct stat s; is_dir=!stat(path,&s) && S_ISDIR(s.st_mode); }
-        const size_t n=strlen(e->d_name);
-        if (is_dir) check_tree(c,path,depth+1,skip_first);
-        else if (n>4 && !strcmp(e->d_name+n-4,".pac")) check_file(c,path);
+        char path[1400], name[600]; struct stat s;
+        if ((size_t)snprintf(path,sizeof(path),"%s/%s",dir,e->d_name)>=sizeof(path) || stat(path,&s)) continue;
+        snprintf(name,sizeof(name),"%s%s",shown,e->d_name);
+        if (S_ISDIR(s.st_mode)) {
+            if (depth<1 && strlen(name)<sizeof(name)-2) { strcat(name,"/"); list_folder(path,name,depth+1,lines); }
+            else ++files;
+            continue;
+        }
+        ++files; bytes+=(uint64_t)s.st_size;
+        if ((*lines)++<120) printf("Game folder: %s %lld bytes\n",name,(long long)s.st_size);
     }
     closedir(d);
-}
-static void check_summary(const GameCheck *c,const char *what) {
-    printf("Game check (%s): %u pac files, %u empty, %u starting with zeros, %u unreadable, %.1f s\n",
-           what,c->files,c->zero,c->zero_start,c->unreadable,check_seconds(c));
-    for (unsigned i=0;i<c->kinds;++i) {
-        const unsigned char *h=c->kind[i].head;
-        char text[5]; for (int k=0;k<4;++k) text[k]=h[k]>=32 && h[k]<127 ? (char)h[k] : '.';
-        text[4]=0;
-        printf("Game check: header %02x%02x%02x%02x '%s' x%u, for example %s\n",h[0],h[1],h[2],h[3],text,c->kind[i].count,c->kind[i].example);
-    }
-}
-static void *check_thread(void *p) {
-    GameCheck *c=p;
-    char dir[600];
-    clock_gettime(CLOCK_MONOTONIC,&c->begin);
-    {   /* Which copy of the game is this? The folder may be reached through a link. */
-        char real[PATH_MAX]; struct stat s; struct tm t;
-        char when[32]="?";
-        snprintf(dir,sizeof(dir),"%s/pac",c->root);
-        const char *shown=realpath(dir,real) ? real : dir;
-        if (!stat(dir,&s) && localtime_r(&s.st_mtime,&t)) strftime(when,sizeof(when),"%Y-%m-%d %H:%M",&t);
-        printf("Game check: folder %s, written %s\n",shown,when);
-    }
-    snprintf(dir,sizeof(dir),"%s/pac/menu",c->root); check_tree(c,dir,0,0);
-    snprintf(dir,sizeof(dir),"%s/pac/misc",c->root); check_tree(c,dir,0,0);
-    check_summary(c,"pac/menu and pac/misc");
-    snprintf(dir,sizeof(dir),"%s/pac",c->root); check_tree(c,dir,0,1);
-    check_summary(c,check_seconds(c)<120 ? "whole game" : "stopped after 120 s");
-    free(c->block); free(c);
-    return NULL;
-}
-static void start_game_check(const char *app0) {
-    char probe[600]; struct stat s;
-    snprintf(probe,sizeof(probe),"%s/pac/menu",app0);
-    if (stat(probe,&s) || !S_ISDIR(s.st_mode)) return; /* another game */
-    GameCheck *c=calloc(1,sizeof(*c));
-    if (!c || !(c->block=malloc(CHECK_BLOCK))) { free(c); return; }
-    snprintf(c->root,sizeof(c->root),"%s",app0);
-    pthread_t t;
-    if (pthread_create(&t,NULL,check_thread,c)) { free(c->block); free(c); return; }
-    pthread_detach(t);
+    printf("Game folder: %s holds %u entries, %llu MiB in files\n",*shown ? shown : "(top)",files,(unsigned long long)(bytes>>20));
 }
 #endif
-static int scrambled_ltst(const char *guest,const char *path) {
-    static const unsigned char bad[16]={0x05,0x6f,0xfa,0x9b,0x28,0xb2,0x93,0x52,0xda,0xb6,0x23,0x34,0x42,0xd1,0x38,0xb6};
-    static int reported;
-    unsigned char h[16];
-    if (!strstr(guest,"/ltst_lt_wwe19_ps4.pac") || !read_head(path,h,sizeof(h))) return 0;
-    const int hide=!memcmp(h,bad,sizeof(bad));
-    if (!__atomic_exchange_n(&reported,1,__ATOMIC_RELAXED)) {
-        printf("Runtime: ltst_lt_wwe19_ps4.pac is %s\n",hide ? "the scrambled copy: EXPERIMENT, reported to the game as missing" :
-               pac_magic(h) ? "a normal pac" : "a copy with an unknown header, used as it is");
-    }
-    return hide;
-}
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate(const char *guest,char *out,size_t size) {
     if (!guest || !*guest) return ENOENT;
@@ -240,7 +141,6 @@ static int translate(const char *guest,char *out,size_t size) {
     else if ((size_t)snprintf(out,size,"%s%s",m->host,buffer+best)>=size) result=ENAMETOOLONG;
     pthread_mutex_unlock(&lock);
     if (result==ENOENT) fprintf(stderr,"Runtime: no mount for guest path %s\n",guest);
-    if (!result && scrambled_ltst(guest,out)) return ENOENT;
     return result;
 }
 static int host_flags(int flags) {
@@ -439,23 +339,6 @@ static void trace_head(const char *kind,int fd,uint64_t size,int64_t offset,int6
     if (n>=48 && buffer) { const unsigned char *b=buffer; for (int i=0;i<48;++i) snprintf(hex+i*2,sizeof(hex)-i*2,"%02x",b[i]); }
     printf("Runtime: %s(%s, %llu @%lld) -> %lld [%s] head=%s\n",kind,files[fd].path,(unsigned long long)size,(long long)offset,(long long)n,thread,hex);
 }
-/* Diagnostics: copy the bytes of a few files, as the game read them, into the exported logs folder. */
-static void dump_file_read(int fd,int64_t offset,int64_t n,const void *buffer) {
-    static const char *const wanted[]={"ltst_lt_wwe19_ps4.pac","chunk0.arc","chunk1.arc","/_startup.pac"};
-    static unsigned done;
-    if (fd<0 || fd>=MAX_FILES || n<=0 || offset!=0 || !buffer || done>=8) return;
-    const char *path=files[fd].path, *socket=getenv("GOW3_PRESENT_SOCKET");
-    if (!socket) return;
-    int match=0; for (unsigned i=0;i<sizeof(wanted)/sizeof(*wanted);++i) if (strstr(path,wanted[i])) match=1;
-    if (!match) return;
-    ++done;
-    char dir[512]; snprintf(dir,sizeof(dir),"%s",socket);
-    char *slash=strrchr(dir,'/'); if (!slash) return; *slash=0;
-    const char *base=strrchr(path,'/'); base=base ? base+1 : path;
-    char target[768]; snprintf(target,sizeof(target),"%s/logs/dump-%s.bin",dir,base);
-    FILE *out=fopen(target,"wb");
-    if (out) { fwrite(buffer,1,(size_t)n,out); fclose(out); printf("Runtime: saved %lld bytes of %s for the log export\n",(long long)n,base); }
-}
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int h=host_fd(fd);
     if (h<0) return -EBADF;
@@ -472,7 +355,6 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     touch_for_write(buffer,size);
     ssize_t n=pread(h,buffer,size,offset);
     trace_head("pread",fd,size,offset,n,buffer);
-    dump_file_read(fd,offset,n,buffer);
     if (n<0) { if (audio_trace()) printf("Audio trace: pread(fd %d, %llu @%lld) failed, errno %d\n",fd,(unsigned long long)size,(long long)offset,errno); return -errno; }
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;

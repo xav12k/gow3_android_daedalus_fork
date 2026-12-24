@@ -14,8 +14,11 @@ internal object GameFileCheck {
 
     private const val HEAD = 4096
     private const val BLOCK = 65536
+    /** Big archives are not read whole: one block out of every [STEP] bytes is enough to find a damaged stretch. */
+    private const val BIG = 16L * 1024 * 1024
+    private const val STEP = 4L * 1024 * 1024
 
-    /** Reads the start of every .pac below [gameDir]/pac. Only files that start with zeros are read further. */
+    /** Reads the start of every data file. Only files that start with zeros are read further; big ones are sampled. */
     fun run(gameDir: File): Result {
         var files = 0
         var empty = 0
@@ -23,7 +26,7 @@ internal object GameFileCheck {
         var unreadable = 0
         var firstBad: String? = null
         val block = ByteArray(BLOCK)
-        File(gameDir, "pac").walkTopDown().filter { it.isFile && it.extension.equals("pac", ignoreCase = true) }.forEach { file ->
+        gameDir.walkTopDown().onEnter { it.name != "sce_sys" }.filter { it.isFile && it.length() > 0 }.forEach { file ->
             ++files
             when (runCatching { classify(file, block) }.getOrDefault(State.UNREADABLE)) {
                 State.GOOD -> return@forEach
@@ -41,11 +44,32 @@ internal object GameFileCheck {
     private fun classify(file: File, block: ByteArray): State = RandomAccessFile(file, "r").use { input ->
         var count = input.read(block, 0, HEAD)
         if (count <= 0) return@use State.UNREADABLE
+        val pac = file.extension.equals("pac", ignoreCase = true)
+        if (!pac && input.length() >= BIG) return@use sample(input, block)
         if (!allZero(block, count)) return@use State.GOOD
         do {
             count = input.read(block, 0, BLOCK)
         } while (count > 0 && allZero(block, count))
-        if (count <= 0) State.EMPTY else State.PARTLY
+        // Other formats may really start with zeros; a .pac never does.
+        if (count <= 0) State.EMPTY else if (pac) State.PARTLY else State.GOOD
+    }
+
+    private fun sample(input: RandomAccessFile, block: ByteArray): State {
+        var samples = 0
+        var zero = 0
+        var at = 0L
+        while (at + BLOCK <= input.length()) {
+            input.seek(at)
+            input.readFully(block)
+            ++samples
+            if (allZero(block, BLOCK)) ++zero
+            at += STEP
+        }
+        return when {
+            zero == samples -> State.EMPTY
+            zero * 20 >= samples -> State.PARTLY // 5% or more
+            else -> State.GOOD
+        }
     }
 
     private fun allZero(block: ByteArray, count: Int): Boolean {
@@ -55,10 +79,10 @@ internal object GameFileCheck {
 
     /** Plain words for the launcher. */
     fun describe(result: Result): String = when {
-        result.files == 0 -> "No game data files (.pac) were found in this folder."
+        result.files == 0 -> "No game files were found in this folder."
         !result.damaged -> "All ${result.files} data files have content. No empty files found."
         else -> "DAMAGED: ${result.empty} of ${result.files} data files are empty" +
-            (if (result.partlyEmpty > 0) ", ${result.partlyEmpty} more have an empty start" else "") +
+            (if (result.partlyEmpty > 0) ", ${result.partlyEmpty} more are partly empty" else "") +
             (if (result.unreadable > 0) ", ${result.unreadable} cannot be read" else "") +
             ". First one: ${result.firstBad}"
     }
