@@ -483,6 +483,15 @@ int guest_cpu_signal_regs(const void* ucontext, GuestRegs* regs) {
     return 0;
 }
 
+void* guest_cpu_current_host_function(void) {
+    const GuestThread* t = self;
+    if (!t || !t->depth) {
+        return nullptr;
+    }
+    const uint64_t offset = t->thread->CurrentFrame->State.rip - reinterpret_cast<uintptr_t>(stubs);
+    return offset < StubBytes && offset % StubSize == SyscallOffset ? stub_functions[offset / StubSize] : nullptr;
+}
+
 uintptr_t guest_cpu_host_pc(const void* ucontext) {
     return static_cast<const ucontext_t*>(ucontext)->uc_mcontext.pc;
 }

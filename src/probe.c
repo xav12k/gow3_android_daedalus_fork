@@ -270,13 +270,12 @@ static void crash_dump(const char *label, uint64_t addr, uint64_t before, size_t
     ssize_t w_ = write(2, out, n); (void)w_;
 }
 /* "CODEW <offset>:<base64>": the crashed function and what follows it, to work out a fix. */
-static void crash_code(uint64_t offset) {
+static void crash_code_rows(const char *label, uint64_t from, uint64_t to) {
     static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const uint64_t from=offset>0x1000 ? (offset-0x1000) & ~UINT64_C(63) : 0;
-    for (uint64_t row=from;row<offset+0x2400;row+=192) {
+    for (uint64_t row=from;row<to;row+=192) {
         unsigned char code[192]; char line[300];
         if (crash_copy(code,(uint64_t)(uintptr_t)image+row,sizeof(code))) continue;
-        int n=snprintf(line,sizeof(line),"CODEW %lx:",(unsigned long)row);
+        int n=snprintf(line,sizeof(line),"%s %lx:",label,(unsigned long)row);
         for (int i=0;i<192;i+=3) {
             const unsigned v=(unsigned)code[i]<<16 | (unsigned)code[i+1]<<8 | code[i+2];
             for (int k=0;k<4;++k) line[n++]=digits[v>>(18-6*k) & 63];
@@ -284,6 +283,9 @@ static void crash_code(uint64_t offset) {
         line[n++]='\n';
         ssize_t w_=write(2,line,(size_t)n); (void)w_;
     }
+}
+static void crash_code(uint64_t offset) {
+    crash_code_rows("CODEW",offset>0x1000 ? (offset-0x1000) & ~UINT64_C(63) : 0,offset+0x2400);
 }
 #if defined(__aarch64__) && defined(__linux__)
 /* Ordered loads and stores of our own code (LDAR, LDAPR, STLR) at an unaligned guest address: x86
@@ -529,29 +531,95 @@ static void dump_frames(ucontext_t *uc) {
         rbp=frame[0]; rip=frame[1];
     }
 }
-/* One line with the image offsets of the frames, for the status lines (the game goes on). */
+/* Where the threads of the game are, for the status lines (the game goes on). The signal handler of every thread
+ * fills one record, the status thread prints them. */
+enum { STACKS=256, STACK_FRAMES=20 };
+typedef struct { atomic_int ready; char name[17]; void *function; uint64_t args[4]; int depth; uint64_t frames[STACK_FRAMES]; } ThreadStack;
+static ThreadStack thread_stacks[STACKS];
+static atomic_uint thread_stack_count;
 static atomic_int short_stacks;
+static uintptr_t *resolved_functions; /* by import, for the names */
 static void short_stack(ucontext_t *uc) {
-    char line[24*9+64]="Status: stack of ";
-    size_t at=strlen(line);
-    prctl(PR_GET_NAME,(unsigned long)(line+at),0,0,0); at+=strnlen(line+at,16);
-    line[at++]=':';
     GuestRegs regs;
     if (!guest_cpu_signal_regs(uc,&regs)) return; /* a thread of the port itself */
-    {
-        uintptr_t rip=(uintptr_t)regs.rip, rbp=(uintptr_t)regs.gpr[GUEST_RBP];
-        for (int depth=0;depth<24;++depth) {
-            const uint64_t offset=rip-(uintptr_t)image; char hex[16]; write_hex(hex,offset);
-            line[at++]=' ';
-            if (offset>>32) line[at++]='-'; else { memcpy(line+at,hex+8,8); at+=8; }
-            uintptr_t frame[2];
-            struct iovec local={frame,sizeof(frame)}, remote={(void *)rbp,sizeof(frame)};
-            if (!rbp || process_vm_readv(getpid(),&local,1,&remote,1,0)!=(ssize_t)sizeof(frame) || frame[0]<=rbp) break;
-            rbp=frame[0]; rip=frame[1];
+    const unsigned index=atomic_fetch_add(&thread_stack_count,1);
+    if (index>=STACKS) return;
+    ThreadStack *s=&thread_stacks[index];
+    prctl(PR_GET_NAME,(unsigned long)s->name,0,0,0);
+    s->function=guest_cpu_current_host_function();
+    s->args[0]=regs.gpr[GUEST_RDI]; s->args[1]=regs.gpr[GUEST_RSI]; s->args[2]=regs.gpr[GUEST_RDX]; s->args[3]=regs.gpr[GUEST_R10];
+    uintptr_t rip=(uintptr_t)regs.rip, rbp=(uintptr_t)regs.gpr[GUEST_RBP];
+    for (s->depth=0;s->depth<STACK_FRAMES;) {
+        s->frames[s->depth++]=rip-(uintptr_t)image;
+        uintptr_t frame[2];
+        struct iovec local={frame,sizeof(frame)}, remote={(void *)rbp,sizeof(frame)};
+        if (!rbp || process_vm_readv(getpid(),&local,1,&remote,1,0)!=(ssize_t)sizeof(frame) || frame[0]<=rbp) break;
+        rbp=frame[0]; rip=frame[1];
+    }
+    atomic_store(&s->ready,1);
+}
+static const char *function_name(const void *function) {
+    if (!function) return "game code";
+    for (uint64_t i=0;resolved_functions && i<import_count;++i)
+        if (resolved_functions[i]==(uintptr_t)function) return runtime_import_name(names[i]);
+    return "?";
+}
+static int same_place(const ThreadStack *a, const ThreadStack *b) {
+    return a->function==b->function && a->depth==b->depth && !memcmp(a->frames,b->frames,sizeof(a->frames[0])*(size_t)a->depth);
+}
+/* Asks the threads (all, or only the main and the render thread) and prints them, those at the same place together.
+ * `code`: also the code around every new place. */
+static void report_threads(int all, int code) {
+    static uint64_t shown[600]; static unsigned shown_count;
+    memset(thread_stacks,0,sizeof(thread_stacks));
+    atomic_store(&thread_stack_count,0);
+    atomic_store(&short_stacks,1);
+    DIR *tasks=opendir("/proc/self/task");
+    for (struct dirent *e; tasks && (e=readdir(tasks));) {
+        const pid_t tid=(pid_t)strtol(e->d_name,NULL,10);
+        char path[64], name[32]="";
+        if (tid<=0) continue;
+        snprintf(path,sizeof(path),"/proc/self/task/%d/comm",(int)tid);
+        FILE *f=fopen(path,"r");
+        if (f) { if (!fgets(name,sizeof(name),f)) name[0]=0; fclose(f); }
+        name[strcspn(name,"\n")]=0;
+        if (all || !strcmp(name,"MainThread") || !strcmp(name,"CRenderThread")) syscall(SYS_tgkill,getpid(),tid,SIGUSR2);
+    }
+    if (tasks) closedir(tasks);
+    struct timespec pause={0,400000000}; nanosleep(&pause,NULL);
+    atomic_store(&short_stacks,0);
+    unsigned count=atomic_load(&thread_stack_count);
+    if (count>STACKS) count=STACKS;
+    static char done[STACKS]; memset(done,0,sizeof(done));
+    for (unsigned i=0;i<count;++i) {
+        const ThreadStack *s=&thread_stacks[i];
+        if (done[i] || !atomic_load(&s->ready)) continue;
+        printf("Thread");
+        for (unsigned k=i;k<count;++k) {
+            if (done[k] || !atomic_load(&thread_stacks[k].ready) || !same_place(s,&thread_stacks[k])) continue;
+            done[k]=1; printf(" %s",thread_stacks[k].name);
+        }
+        printf(": %s",function_name(s->function));
+        if (s->function) printf("(%llx,%llx,%llx,%llx)",(unsigned long long)s->args[0],(unsigned long long)s->args[1],(unsigned long long)s->args[2],(unsigned long long)s->args[3]);
+        printf(" at");
+        for (int d=0;d<s->depth;++d) { if (s->frames[d]>>32) printf(" -"); else printf(" %llx",(unsigned long long)s->frames[d]); }
+        printf("\n");
+    }
+    fflush(stdout);
+    if (!code) return;
+    for (int important=1;important>=0;--important) for (unsigned i=0;i<count;++i) {
+        const ThreadStack *s=&thread_stacks[i];
+        if (!atomic_load(&s->ready) || important!=(!strcmp(s->name,"MainThread") || !strcmp(s->name,"CRenderThread"))) continue;
+        for (int d=0;d<s->depth;++d) {
+            const uint64_t from=(s->frames[d]-0x180) & ~UINT64_C(63);
+            if (s->frames[d]>>32 || s->frames[d]<0x180 || from+576>=0x5120000) continue; /* the game, not its libraries */
+            unsigned k=0;
+            while (k<shown_count && shown[k]!=from) ++k;
+            if (k<shown_count || shown_count>=600) continue;
+            shown[shown_count++]=from;
+            crash_code_rows(important ? "CODEW" : "CODE64",from,from+576);
         }
     }
-    line[at++]='\n';
-    ssize_t written_=write(2,line,at); (void)written_;
 }
 static void thread_dump(int sig, siginfo_t *info, void *context) {
     (void)sig; (void)info;
@@ -564,39 +632,26 @@ static void thread_dump(int sig, siginfo_t *info, void *context) {
 static void *status_thread(void *unused) {
     (void)unused;
     prctl(PR_SET_NAME,(unsigned long)"StatusLines",0,0,0);
-    enum { STEP=10, QUIET=4, REPORTS=3 };
+    enum { STEP=10, QUIET=3, REPORTS=3 };
     uint64_t last_frames=0, last_reads=0, last_bytes=0;
     unsigned quiet=0, reports=0;
     for (unsigned seconds=STEP;;seconds+=STEP) {
         for (struct timespec left={STEP,0}; nanosleep(&left,&left) && errno==EINTR;) {}
         uint64_t count, bytes; runtime_file_totals(&count,&bytes);
         const uint64_t frames=gow3gpu_flip_count();
-        printf("Status: %u s, %.1f frames per second (%llu shown), read %llu MiB (+%.1f), %llu reads (+%llu)\n",seconds,
+        char pressed[160]; runtime_pad_presses(pressed,sizeof(pressed));
+        printf("Status: %u s, %.1f frames per second (%llu shown), read %llu MiB (+%.1f), %llu reads (+%llu)%s%s\n",seconds,
             (double)(frames-last_frames)/STEP,(unsigned long long)frames,(unsigned long long)(bytes>>20),
-            (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads));
+            (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads),
+            *pressed ? ", pressed:" : "",pressed);
         fflush(stdout);
-        quiet=bytes==last_bytes ? quiet+1 : 0;
+        /* Music goes on during a stuck loading: that is less than 1 MiB. */
+        quiet=bytes-last_bytes<(1u<<20) ? quiet+1 : 0;
         last_frames=frames; last_reads=count; last_bytes=bytes;
         if (quiet!=QUIET || reports>=REPORTS) continue;
-        ++reports;
-        atomic_store(&short_stacks,1);
-        for (int sample=0;sample<3;++sample) {
-            DIR *tasks=opendir("/proc/self/task");
-            for (struct dirent *e; tasks && (e=readdir(tasks));) {
-                const pid_t tid=(pid_t)strtol(e->d_name,NULL,10);
-                char path[64], name[32]="";
-                if (tid<=0) continue;
-                snprintf(path,sizeof(path),"/proc/self/task/%d/comm",(int)tid);
-                FILE *f=fopen(path,"r");
-                if (f) { if (!fgets(name,sizeof(name),f)) name[0]=0; fclose(f); }
-                name[strcspn(name,"\n")]=0;
-                /* The first time every thread of the game, to see who waits for whom. */
-                if ((reports==1 && !sample) || !strcmp(name,"MainThread") || !strcmp(name,"CRenderThread")) syscall(SYS_tgkill,getpid(),tid,SIGUSR2);
-            }
-            if (tasks) closedir(tasks);
-            struct timespec pause={0,500000000}; nanosleep(&pause,NULL);
-        }
-        atomic_store(&short_stacks,0);
+        printf("Status: nothing loaded for %d s, the threads of the game:\n",QUIET*STEP);
+        report_threads(1,1);
+        report_threads(0,!reports++);
     }
     return NULL;
 }
@@ -1178,6 +1233,7 @@ int main(int argc, char **argv) {
     /* The stub below jumps here as guest code: on x86-64 this is the raw function; with the JIT
      * it is the guest-callable thunk for it. */
     const uintptr_t handler = guest_cpu_host_function((void *)unresolved);
+    resolved_functions=calloc(import_count ? import_count : 1,sizeof(*resolved_functions));
     for (uint64_t i = 0; i < import_count; ++i) {
         unsigned char *t = traps + i * 32;
         /* SysV: mov edi, index; movabs rax, handler; jmp rax. No fake return values. */
@@ -1195,6 +1251,7 @@ int main(int argc, char **argv) {
             uintptr_t resolved = runtime_resolve(names[relocs[i].value], relocs[i].kind == 2);
             /* Host functions handed to the guest are wrapped: the guest calls them in its own
              * convention, the boundary converts (a plain cast on x86-64 hosts). */
+            if (resolved && relocs[i].kind == 1 && resolved_functions) resolved_functions[relocs[i].value]=resolved;
             if (resolved && relocs[i].kind == 1) value = guest_cpu_host_function((void *)resolved);
             else if (resolved) value = resolved + relocs[i].addend;
             else if (native_libc && bindings[relocs[i].value]) {

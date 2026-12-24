@@ -35,6 +35,7 @@ uint64_t guest_cpu_tsc(void) { return __rdtsc(); }
 void guest_cpu_set_gs(void *base) {
     if (syscall(SYS_arch_prctl,ARCH_SET_GS,(unsigned long)base)) { perror("STOP: arch_prctl(ARCH_SET_GS)"); exit(21); }
 }
+void *guest_cpu_current_host_function(void) { return NULL; }
 int guest_cpu_signal_regs(const void *ucontext, GuestRegs *regs) {
     static const int order[GUEST_GPRS]={REG_RAX,REG_RCX,REG_RDX,REG_RBX,REG_RSP,REG_RBP,REG_RSI,REG_RDI,
                                         REG_R8,REG_R9,REG_R10,REG_R11,REG_R12,REG_R13,REG_R14,REG_R15};

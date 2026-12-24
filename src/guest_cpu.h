@@ -56,6 +56,8 @@ uintptr_t guest_cpu_stack_pointer(void);
  * address into the guest). 0: no guest code below; `regs` holds the host PC and stack pointer. */
 enum { GUEST_CPU_IN_GUEST=1, GUEST_CPU_IN_HOST_CALL=2 };
 int guest_cpu_signal_regs(const void *ucontext, GuestRegs *regs);
+/* The host function that the guest code of this thread is calling now, or NULL (always on x86-64 hosts). */
+void *guest_cpu_current_host_function(void);
 /* The host program counter at a signal. */
 uintptr_t guest_cpu_host_pc(const void *ucontext);
 /* Faults raised by the guest CPU itself (JIT bookkeeping): handled and to be resumed when 1. */

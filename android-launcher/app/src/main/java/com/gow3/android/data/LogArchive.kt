@@ -36,7 +36,8 @@ internal object LogArchive {
     private val SKIPPED = listOf(
         "MEM sp", "MEM vt", "SHADER CODE ", "CODE64 ", "Runtime: memory pool range ",
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
-        "Game check: EMPTY FILE", "Game check: starts with zeros",
+        "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
+        "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
     )
 
     /**

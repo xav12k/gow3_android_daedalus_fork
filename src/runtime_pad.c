@@ -110,6 +110,9 @@ static SDL_Gamepad *current_gamepad(void) {
  * GOW3_KEY_MAP="cross=Q,square=Left Shift" or GOW3_PAD_MAP="cross=b,circle=a": comma-separated
  * <ps4 button>=<SDL key or gamepad button name>. A mapped PS4 button loses its default sources.
  * Sticks, triggers and the overlay shortcuts are not remapped. */
+static pthread_mutex_t presses_lock=PTHREAD_MUTEX_INITIALIZER;
+static char presses[160];
+static void note_presses(uint32_t buttons);
 static const struct { const char *name; uint32_t ps; } ps_names[]={
     {"cross",BTN_CROSS}, {"circle",BTN_CIRCLE}, {"square",BTN_SQUARE}, {"triangle",BTN_TRIANGLE},
     {"l1",BTN_L1}, {"r1",BTN_R1}, {"l2",BTN_L2}, {"r2",BTN_R2}, {"l3",BTN_L3}, {"r3",BTN_R3},
@@ -319,6 +322,19 @@ static void read_inject(void) {
         memcpy(last_stick, injected.stick, sizeof(last_stick));
     }
 }
+static void note_presses(uint32_t buttons) {
+    static uint32_t before;
+    const uint32_t fresh=buttons & ~before;
+    before=buttons;
+    if (!fresh) return;
+    pthread_mutex_lock(&presses_lock);
+    for (size_t i=0;i<sizeof(ps_names)/sizeof(*ps_names);++i) {
+        if (!(fresh & ps_names[i].ps)) continue;
+        const size_t used=strlen(presses);
+        if (used+16<sizeof(presses)) snprintf(presses+used,sizeof(presses)-used," %s",ps_names[i].name);
+    }
+    pthread_mutex_unlock(&presses_lock);
+}
 /* GOW3_PAD_RECORD=<file>: F9 starts and stops recording the pad state (gamepad or keyboard) with
  * the time since F9; GOW3_PAD_REPLAY=<file> plays such a recording back, started by the token
  * "replay" in GOW3_PAD_FILE (scripted tests repeat a route the player ran once). Lines: ms buttons
@@ -427,6 +443,13 @@ static void sample(PadData *d) {
         if (d->buttons) d->buttons=0;
         else hold_after_capture=0;
     }
+    note_presses(d->buttons);
+}
+/* Buttons pressed since the last call, for the status lines: "cross cross up". */
+void runtime_pad_presses(char *out, size_t size) {
+    pthread_mutex_lock(&presses_lock);
+    snprintf(out,size,"%s",presses); presses[0]=0;
+    pthread_mutex_unlock(&presses_lock);
 }
 
 static ABI int32_t pad_init(void) { pthread_mutex_lock(&lock); initialized=1; pthread_mutex_unlock(&lock); return 0; }
