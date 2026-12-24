@@ -253,8 +253,12 @@ static int crash_copy(void *dst, uint64_t src, size_t n) {
 static void crash_dump(const char *label, uint64_t addr, uint64_t before, size_t bytes) {
     unsigned char buf[0x200];
     if (bytes > sizeof(buf)) bytes = sizeof(buf);
-    const uint64_t start = (addr - before) & ~UINT64_C(15);
-    if (crash_copy(buf, start, bytes)) return;
+    uint64_t start = (addr - before) & ~UINT64_C(15);
+    if (crash_copy(buf, start, bytes)) {
+        /* The bytes below can belong to an unmapped page. */
+        start = addr & ~UINT64_C(15);
+        if (crash_copy(buf, start, bytes)) return;
+    }
     char out[0x200 * 2 + 96];
     int n = snprintf(out, sizeof(out), "MEM %s %lx:", label, (unsigned long)start);
     for (size_t k = 0; k < bytes; ++k) n += snprintf(out + n, sizeof(out) - n, "%02x", buf[k]);
@@ -1115,6 +1119,8 @@ int main(int argc, char **argv) {
     }
     const size_t main_stack=process_parameters(procparam,size);
     if (patch_file) apply_patches(patch_file, segments, ns, relocs, nr);
+    for (uint64_t i=0;i<ns;++i)
+        if (segments[i].flags & 1) runtime_wwe2k23_install(image, segments[i].address+segments[i].size);
 #if defined(GUEST_CPU_NATIVE)
     /* These hooks write x86-64 machine-code stubs straight into the image (0xe9 jumps), which is
      * only meaningful when the game's code runs on the host CPU. Under the JIT the image is
