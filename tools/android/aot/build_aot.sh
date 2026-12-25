@@ -26,11 +26,10 @@ echo 'static int alias __attribute__((unused));' > "$out/objects/alias.c"
     -Wl,-z,max-page-size=16384 -o "$out/lib/libbbcpu.so"
 rm -rf "$out/objects"
 "$llvm/bin/llvm-readelf" -d "$out/lib/libgow3cpu.so" "$out/lib/libbbcpu.so" | grep -E 'NEEDED|SONAME'
-# Every helper that a translated library may ask for (the stub it is linked with names them) must be there.
-"$llvm/bin/llvm-nm" -D --defined-only --format=just-symbols "$out/lib/libgow3cpu.so" | sort -u > "$out/lib/.has"
-stub=$(ls "$out"/bundle/libbbcpu*.so | head -n 1)
-"$llvm/bin/llvm-nm" -D --defined-only --format=just-symbols "$stub" | sort -u > "$out/lib/.needs"
-missing=$(comm -23 "$out/lib/.needs" "$out/lib/.has")
-rm -f "$out/lib/.has" "$out/lib/.needs"
-[[ -z $missing ]] || { echo "Missing helpers for translated code: $missing" >&2; exit 1; }
-echo "AOT: $(cat "$out/VERSION"), $(grep -c ^hook "$out/catalog.txt") places, helpers complete"
+# The helpers that translated code asks for at run time (tools/recomp of bb-recomp 1.3.0, lower_*.cpp).
+"$llvm/bin/llvm-nm" -D --defined-only --format=just-symbols "$out/lib/libgow3cpu.so" > "$out/lib/.has"
+for helper in cpuid dirty_entry dispatch dispatch_tail get_rounding pop_rounding processor_id push_rounding rdtsc set_rounding syscall trap unwound xgetbv; do
+    grep -qx "bbr_$helper" "$out/lib/.has" || { echo "Missing helper for translated code: bbr_$helper" >&2; exit 1; }
+done
+rm -f "$out/lib/.has"
+echo "AOT: $(head -n 1 "$out/VERSION"), $(grep -c ^hook "$out/catalog.txt") places, helpers complete"

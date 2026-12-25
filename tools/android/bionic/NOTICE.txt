@@ -9,6 +9,12 @@ Bloodborne-Android, revision 2e4726530b04f76e513e232d272d386e9973c73b (GPL-2.0).
 https://github.com/ducvd89/Bloodborne-Android/tree/2e4726530b04f76e513e232d272d386e9973c73b
 The GoW III preparation format and patch validation remain specific to this fork.
 
+Ahead-of-time code: bb-recomp 1.3.0 by ducvd89 (GPL-3.0-or-later), the unmodified Android package of
+https://github.com/ducvd89/Bloodborne-android-rebuild-tool/releases/tag/v1.3.0 (commit 6ebb33b), as a separate
+program in arm64/aot; see the folder bb-recomp for its licenses and additional terms. The processor part that runs
+its output (cpu/aot in the source) follows Bloodborne-Android, revision 4bbeb78, by the same author.
+https://github.com/ducvd89/Bloodborne-Android
+
 FEX revision fb925d6fc5cc8576bf0f9ae6978fc6d912485593 and its bundled dependencies:
 see third_party/FEX in the source repository for individual licenses.
 

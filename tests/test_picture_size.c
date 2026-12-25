@@ -7,6 +7,7 @@
 #include <unistd.h>
 static int hooks; static uintptr_t hooked; static unsigned char patched[sizeof(size_bytes)];
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { (void)size; (void)hook; ++hooks; hooked=address; return 1; }
+int guest_cpu_ahead(void) { return 0; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { (void)address; if (size==sizeof(patched)) memcpy(patched,bytes,size); return 1; }
 uint64_t gow3gpu_draw_count(void) { return 0; }
 unsigned gow3gpu_frame_limit(void) { return 60; }

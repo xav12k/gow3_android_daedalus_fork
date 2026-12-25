@@ -61,6 +61,7 @@ jobs:
             out/bionic/bin
             out/bionic/lib
             out/bionic/drivers
+            out/bionic/aot
             out/bionic/python
             .local-deps/android/bionic-src/*/LICENSE
             .local-deps/android/bionic-src/*/COPYING.LGPLv2.1
@@ -105,6 +106,7 @@ jobs:
             out/bionic/bin
             out/bionic/lib
             out/bionic/drivers
+            out/bionic/aot
             out/bionic/python
             .local-deps/android/bionic-src/*/LICENSE
             .local-deps/android/bionic-src/*/COPYING.LGPLv2.1

@@ -32,6 +32,11 @@ def main():
             'lib':['libgow3cpu.so','libgow3gpu.so','libgow3present.so','libc++_shared.so']}.items():
             (runtime/directory).mkdir(parents=True)
             for name in names:shutil.copy2(source/directory/name,runtime/directory/name)
+        # Ahead-of-time code: the processor part for it, and the compiler that makes it on the phone.
+        (runtime/'aot').mkdir()
+        shutil.copytree(source/'aot/lib',runtime/'aot/lib')
+        shutil.copytree(source/'aot/bundle',runtime/'aot/bundle')
+        for name in ['libbbrecomp.so','VERSION','catalog.txt']:shutil.copy2(source/'aot'/name,runtime/'aot'/name)
         shutil.copytree(source/'drivers',runtime/'drivers',ignore=shutil.ignore_patterns('.*'))
         # Reproducible Android Python install; keep stdlib modules, not build/test/development files.
         python = runtime/'python'
@@ -54,6 +59,7 @@ def main():
         shutil.copy2(ROOT/'android-launcher/app/src/main/assets/THIRD_PARTY_LICENSES.txt',notices/'THIRD_PARTY_LICENSES.txt')
         shutil.copy2(ROOT/'tools/android/bionic/NOTICE.txt',notices/'BIONIC-NOTICE.txt')
         shutil.copytree(ROOT/'tools/android/bionic/licenses',notices/'driver')
+        shutil.copytree(source/'aot/licenses',notices/'bb-recomp')
         for dep, license in [('fmt-12.1.0','LICENSE'),('zydis-4.1.1','LICENSE'),
                              ('zycore-1.5.2','LICENSE'),('xxhash-0.8.3','LICENSE'),
                              ('miniz-3.1.2','LICENSE'),('ffmpeg-7.1.5','COPYING.LGPLv2.1')]:
@@ -63,7 +69,7 @@ def main():
         for name in ['LICENSE-MIT','LICENSE-APACHE']:
             shutil.copy2(ROOT/'.local-deps/android/orbis-pkg'/name,notices/('orbis-'+name))
         for f in list(runtime.rglob('*')):
-            if 'drivers' not in f.relative_to(runtime).parts and f.is_file() and not f.is_symlink() and not f.name.startswith(".") and f.read_bytes()[:4]==b'\x7fELF':
+            if 'drivers' not in f.relative_to(runtime).parts and (f.relative_to(runtime).parts[0]!='aot' or f.parent.name=='lib') and f.is_file() and not f.is_symlink() and not f.name.startswith(".") and f.read_bytes()[:4]==b'\x7fELF':
                 subprocess.run([str(strip),'--strip-unneeded',str(f)],check=True)
         jni = source/'apk-jni/arm64-v8a'
         jni.mkdir(parents=True,exist_ok=True)

@@ -1,0 +1,190 @@
+"""Ahead-of-time code: the list of changed places agrees with the source, and the on-phone script builds, reuses, repairs and gives up."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'tools/android/aot')]
+import make_catalog
+import native_code
+
+COMPILER = '''#!%s
+import hashlib, json, os, sys
+a = dict(zip(sys.argv[1:], sys.argv[2:]))
+assert open(a['--boot'], 'rb').read(8) == b'BBPROBE5'
+if os.path.exists(os.path.join(os.path.dirname(a['--so']), 'break')):
+    print('no way'); sys.exit(9)
+print('BBR-PROGRESS compile 1 2')
+data = b'\\x7fELF\\x02' + bytes(13) + (183).to_bytes(2, 'little') + (open(a['--extra-entries'], 'rb').read() if '--extra-entries' in a else b'')
+open(a['--so'], 'wb').write(data)
+json.dump({'abi_version': 2, 'so_sha256': hashlib.sha256(data).hexdigest(), 'unit_count': 5}, open(a['--so'][:-3] + '.json', 'w'))
+open(a['--stats'], 'w').write('units with bbr_trap (unsupported ops): 0 (0.00%%)\\n')
+''' % sys.executable
+
+
+class Catalog(unittest.TestCase):
+    source = (ROOT / 'src/runtime_wwe2k23.c').read_text()
+
+    def test_every_hook_of_the_source_is_in_the_list(self):
+        used = set(re.findall(r'guest_cpu_hook\(\(uintptr_t\)(?:base|image)\+(\w+),([\w-]+),', self.source))
+        listed = {(name, size) for name, size, _ in make_catalog.HOOKS}
+        self.assertEqual(used, listed)
+        self.assertEqual(len(re.findall(r'\bguest_cpu_hook\(', self.source)), len(used), 'a hook at a place the test does not see')
+
+    def test_hooks_go_on_only_at_listed_places(self):
+        listed = {re.split(r'[+-]', r)[0] for _, _, resumes in make_catalog.HOOKS for r in resumes}
+        named = set(re.findall(r'regs->rip=\(uintptr_t\)image\+(\w+)', self.source)) - {'function'}
+        for pair in re.findall(r'regs->rip=\(uintptr_t\)image\+\([^?;]*\?\s*(\w+)\s*:\s*(\w+)\)', self.source):
+            named |= set(pair)
+        self.assertGreaterEqual(len(named), 8)
+        self.assertLessEqual(named, listed)
+
+    def test_addresses_and_changes(self):
+        text = make_catalog.make(self.source)
+        self.assertIn('hook 2df05d9 6 regs resume=2df07a0,2df0612,2df23a7\n', text)
+        self.assertIn('hook 1b3079f 6 regs\n', text)
+        writes = re.findall(r'^w (\w+) (\w{8})$', text, re.M)
+        self.assertEqual(len(writes), 13)
+        targets = {int(at, 16) + 4 + struct.unpack('<i', bytes.fromhex(b))[0] for at, b in writes}
+        self.assertEqual(targets, {0x511ef80, 0x511ef84, 0x511ef88, 0x511ef8c})
+
+
+class OnThePhone(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.write('boot.bin', b'G3PROBE5 the game')
+        self.write('catalog.txt', b'group x\n')
+        self.write('compiler', COMPILER.encode()).chmod(0o755)
+        self.write('cpuinfo', b'Features\t: fp asimd crc32 atomics fphp asimdhp asimdrdm\n')
+        self.write('meminfo', b'MemAvailable: 3500000 kB\n')
+        self.out = self.folder / 'native'
+
+    def write(self, name, data):
+        path = self.folder / name
+        path.write_bytes(data)
+        return path
+
+    def run_script(self, *more):
+        f = self.folder
+        return subprocess.run([sys.executable, str(ROOT / 'scripts/native_code.py'), '--out', str(self.out), '--boot', str(f / 'boot.bin'), '--game', str(f),
+                               '--compiler', str(f / 'compiler'), '--bundle', str(f), '--catalog', str(f / 'catalog.txt'), '--misses', str(f / 'misses.log'),
+                               '--cpuinfo', str(f / 'cpuinfo'), '--meminfo', str(f / 'meminfo'), *more], capture_output=True, text=True)
+
+    def test_once_then_kept_until_something_changes(self):
+        first = self.run_script()
+        self.assertEqual((first.returncode, first.stdout.strip()), (0, str(self.out / 'game.so')), first.stderr)
+        self.assertIn('AOT progress: 51', first.stderr)
+        self.assertIn('armv8.2, 3 at a time', first.stderr) if native_code.fast_cores() >= 3 else None
+        self.assertFalse((self.out / 'compiler-input.bin').exists())
+        self.assertNotIn('translating', self.run_script().stderr)
+        self.write('catalog.txt', b'group y\n')
+        self.assertIn('translating', self.run_script().stderr)
+        (self.out / 'game.so').write_bytes(b'damaged')
+        self.assertIn('translating', self.run_script().stderr)
+
+    def test_a_missing_place_is_added_once(self):
+        self.run_script()
+        self.write('misses.log', b'miss +0x1a2b kind=jump thread=x tid=1\npanic +0x99 kind=x\n')
+        self.assertIn('1 missing places are added: 0x1a2b', self.run_script().stderr)
+        self.assertEqual((self.out / 'entries.txt').read_text(), '1a2b\n')
+        self.assertFalse((self.folder / 'misses.log').exists())
+        self.write('misses.log', b'miss +0x1a2b kind=jump thread=x tid=1\n')
+        self.assertEqual(self.run_script().returncode, 4)
+        (self.folder / 'misses.log').unlink()
+        self.assertEqual(self.run_script().returncode, 4, 'stays off for this version')
+
+    def test_two_quick_ends_turn_it_off_and_a_long_run_forgets_them(self):
+        self.run_script()
+        self.run_script('--ended', '139', '20')
+        self.run_script('--ended', '137', '5')  # stopped by the player
+        self.run_script('--ended', '139', '400')
+        self.run_script('--ended', '134', '20')
+        self.assertEqual(self.run_script().returncode, 0)
+        self.run_script('--ended', '139', '30')
+        self.assertEqual(self.run_script().returncode, 4)
+
+    def test_what_the_phone_must_have(self):
+        self.write('meminfo', b'MemAvailable: 900000 kB\n')
+        self.assertEqual(self.run_script().returncode, 3)
+        self.write('meminfo', b'MemAvailable: 3500000 kB\n')
+        self.write('cpuinfo', b'Features\t: fp asimd\nFeatures\t: fp asimd\n')
+        self.assertEqual(self.run_script().returncode, 3)
+
+    def test_a_failure_shows_what_the_compiler_said(self):
+        self.out.mkdir()
+        (self.out / 'break').touch()
+        result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout), (1, ''))
+        self.assertIn('AOT: compiler: no way', result.stderr)
+
+    def start(self, setting, probe, **more):
+        """The end of run-bionic.sh, from the translation on, with a made-up game program."""
+        script = (ROOT / 'tools/android/bionic/run-bionic.sh').read_text()
+        part = script[script.index('native="$files/native-code"'):]
+        base, runtime = self.folder / 'base', self.folder / 'arm64'
+        (runtime / 'aot').mkdir(parents=True, exist_ok=True)
+        (base / 'scripts').mkdir(parents=True, exist_ok=True)
+        fake = f"import sys, runpy\nsys.argv += ['--cpuinfo', '{self.folder}/cpuinfo', '--meminfo', '{self.folder}/meminfo'] if '--boot' in sys.argv else []\n" \
+               f"runpy.run_path('{ROOT}/scripts/native_code.py', run_name='__main__')\n"
+        (base / 'scripts/native_code.py').write_text(fake)
+        (runtime / 'aot/libbbrecomp.so').write_text(more.pop('compiler', COMPILER))
+        (runtime / 'aot/libbbrecomp.so').chmod(0o755)
+        (runtime / 'aot/catalog.txt').write_text('group x\n')
+        self.write('probe', ('#!/bin/sh\n' + probe).encode()).chmod(0o755)
+        (self.folder / 'out').mkdir(exist_ok=True)
+        self.write('out/boot-linked.bin', b'G3PROBE5 the game')
+        head = f"""set -eu; files={self.folder}; base={base}; runtime={runtime}; python={sys.executable}; out={self.folder}/out; game={self.folder}
+probe={self.folder}/probe; two_threads=$out/two; LD_LIBRARY_PATH=; turnip=x; chip=y; setting() {{ echo {setting}; }}; exec 2>&1
+"""
+        return subprocess.Popen(['sh', '-c', head + part], stdout=subprocess.PIPE, text=True, start_new_session=True)
+
+    def test_the_start_script(self):
+        shows = 'echo "library=${BB_AOT:-none} path=$LD_LIBRARY_PATH"; exit %d'
+        off = self.start('0', shows % 0).communicate()[0]
+        self.assertIn('library=none path=\n', off)
+        on = self.start('1', shows % 22)
+        text = on.communicate()[0]
+        self.assertIn(f'library={self.out}-code/game.so path={self.folder}/arm64/aot/lib:', text)
+        self.assertIn('The next start adds it', text)
+        self.assertEqual(on.returncode, 22)
+        for _ in range(2):
+            self.start('1', shows % 139).communicate()
+        self.assertIn('library=none', self.start('1', shows % 0).communicate()[0])
+
+    def test_the_compiler_ends_with_the_app(self):
+        slow = '#!%s\nimport os, time\nopen("%s/pid", "w").write(str(os.getpid()))\ntime.sleep(60)\n' % (sys.executable, self.folder)
+        shell = self.start('1', 'exit 0', compiler=slow)
+        pid = self.folder / 'pid'
+        deadline = time.monotonic() + 10
+        while not (pid.is_file() and pid.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        shell.kill()
+        shell.wait()
+        while time.monotonic() < deadline and self.alive(int(pid.read_text())):
+            time.sleep(0.1)
+        shell.stdout.close()
+        self.assertFalse(self.alive(int(pid.read_text())))
+
+    @staticmethod
+    def alive(pid):
+        try:
+            return Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[0] != 'Z'
+        except OSError:
+            return False
+
+    def test_newer_processors(self):
+        old = 'Features : fp asimd crc32 atomics fphp asimdhp asimdrdm'
+        new = old + ' flagm lrcpc ilrcpc uscat'
+        self.assertEqual(native_code.processor(new + '\n' + new), 'armv8.4')
+        self.assertEqual(native_code.processor(new + '\n' + old), 'armv8.2')
+
+
+if __name__ == '__main__':
+    unittest.main()

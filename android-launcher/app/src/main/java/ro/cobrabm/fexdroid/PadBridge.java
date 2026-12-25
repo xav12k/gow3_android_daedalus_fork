@@ -29,7 +29,9 @@ final class PadBridge {
 
     private String name(KeyEvent e) {
         // Thor's Linux scancodes were verified against its printed Nintendo positions.
-        switch (e.getScanCode()) {
+        // The kernel's driver for PlayStation controllers calls triangle 307 and square 308, the other way round than those
+        // of Xbox pads. Android's own table for these controllers knows that, so its key codes count for them.
+        if (!playStation(e.getDevice())) switch (e.getScanCode()) {
             case 304: return "cross"; case 305: return "circle";
             case 307: return swapFaceButtons ? "triangle" : "square";
             case 308: return swapFaceButtons ? "square" : "triangle";
@@ -58,6 +60,9 @@ final class PadBridge {
             default: return null;
         }
     }
+
+    private static boolean playStation(InputDevice device) { return device!=null && playStation(device.getVendorId()); }
+    static boolean playStation(int vendor) { return vendor==0x054c; }
 
     boolean key(KeyEvent e) {
         String name=name(e);

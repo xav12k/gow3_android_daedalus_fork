@@ -10,6 +10,7 @@
 /* Of the port: here only what the clock needs. */
 static GuestHook hooked;
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { assert(address==(uintptr_t)image+LOOP && size==7); hooked=hook; return 1; }
+int guest_cpu_ahead(void) { return 0; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { memcpy((void *)address,bytes,size); return 1; }
 static uint64_t drawn, bytes_read; static unsigned the_limit=30, the_cap, presses; static int told_30; /* what the other parts say */
 uint64_t gow3gpu_draw_count(void) { return drawn; }

@@ -42,6 +42,15 @@ echo "::endgroup::"
 "${cc[@]}" -std=c11 -O2 -g -Wall -Wextra -Werror -fPIC -shared -Itools/android/present \
     tools/android/bionic/present/gow3present.c -lnativewindow -landroid -llog -ldl -o "$out/lib/libgow3present.so"
 bash tools/android/bionic/build_prepare.sh android
+bash tools/android/aot/build_aot.sh "$out/aot"
+# The game and the renderer run with either processor part: what they use of one, the other must have too.
+"$llvm/bin/llvm-nm" -D --defined-only --format=just-symbols "$out/lib/libgow3cpu.so" | sort -u > "$out/runtime-objects/cpu-fex.txt"
+"$llvm/bin/llvm-nm" -D --defined-only --format=just-symbols "$out/aot/lib/libgow3cpu.so" | sort -u > "$out/runtime-objects/cpu-aot.txt"
+missing=$("$llvm/bin/llvm-nm" -D --undefined-only --format=just-symbols "$out/bin/gow3-probe" "$out/lib/libgow3gpu.so" | sort -u |
+    comm -12 - "$out/runtime-objects/cpu-fex.txt" | comm -23 - "$out/runtime-objects/cpu-aot.txt")
+# Pieces of the C++ library that both the renderer and FEX contain are not meant.
+missing=$(grep -v '^_ZN\?K\?St\|^_ZT\|^_Zn\|^_Zd\|^__' <<<"$missing" || true)
+[[ -z $missing ]] || { echo "Missing in cpu/aot: $missing" >&2; exit 1; }
 python3 tools/android/bionic/verify_bionic.py --ndk "$ndk" --api "$api" --root "$out"
 args=()
 if [[ -n ${GOW3_BIONIC_DRIVER_ZIP:-} ]]; then args=(--archive "$GOW3_BIONIC_DRIVER_ZIP"); fi

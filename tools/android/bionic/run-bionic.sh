@@ -175,8 +175,30 @@ export GOW3_PIPE_VERIFY=${GOW3_PIPE_VERIFY:-1009}
 
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting ${GOW3_GAME_TITLE:-the game} ${GOW3_GAME_VERSION:-}"
+# "Ahead-of-time code": the game's program was translated for this phone before (scripts/native_code.py) and runs with
+# the other processor part (cpu/aot). Without it, or when that fails, FEX translates while the game runs, as always.
+# Outside of gow3port: a new version of the app keeps it.
+native="$files/native-code"
+native_library=
+unset BB_AOT BB_AOT_MISS_LOG
+case "${GOW3_NATIVE_CODE:-$(setting native_code)}" in
+ 1)
+  if native_library=$(exec "$python" "$base/scripts/native_code.py" --out "$native" --boot "$out/boot-linked.bin" --game "$game" \
+      --compiler "$runtime/aot/libbbrecomp.so" --bundle "$runtime/aot/bundle" --catalog "$runtime/aot/catalog.txt" --misses "$native/misses.log")
+  then
+   export BB_AOT="$native_library" BB_AOT_MISS_LOG="$native/misses.log" LD_LIBRARY_PATH="$runtime/aot/lib:$LD_LIBRARY_PATH"
+   echo "AOT: on"
+  else native_library=; echo "AOT: not used this time, the game starts the usual way"; fi ;;
+ *) echo "AOT: off in the settings" ;;
+esac
+echo "AOT progress: 100"
+started_at=$(date +%s)
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" && code=0 || code=$?
+if [ -n "$native_library" ]; then
+ "$python" "$base/scripts/native_code.py" --out "$native" --ended "$code" $(($(date +%s)-started_at)) || true
+ [ "$code" != 22 ] || echo "AOT: a place of the game was not translated yet. The next start adds it."
+fi
 # A crash (not a stop from outside: 130, 137, 143) while the second thread was in use.
 case "$code" in
  13[1-6]|139)

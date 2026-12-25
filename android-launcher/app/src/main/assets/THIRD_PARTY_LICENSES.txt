@@ -18,6 +18,13 @@ fexdroid patches.
 FSR 3.1: AMD FidelityFX (MIT) through
 FireBurn/FSR-Vulkan.
 
+Ahead-of-time code: bb-recomp 1.3.0, Copyright (c) 2026 ducvd89,
+GPL-3.0-or-later with additional terms, unmodified, as a separate program:
+https://github.com/ducvd89/Bloodborne-android-rebuild-tool
+The part that runs its output follows Bloodborne-Android by ducvd89:
+https://github.com/ducvd89/Bloodborne-Android
+License texts: gow3port/licenses/bb-recomp in the app's runtime.
+
 Frame generation: the search for movement follows Bloodframe (MIT License, the
 text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).
 

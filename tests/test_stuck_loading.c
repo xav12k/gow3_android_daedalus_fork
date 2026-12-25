@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { (void)address; (void)size; (void)hook; return 1; }
+int guest_cpu_ahead(void) { return 0; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { (void)address; (void)bytes; (void)size; return 1; }
 uint64_t gow3gpu_draw_count(void) { return 0; }
 unsigned gow3gpu_frame_limit(void) { return 60; }

@@ -34,9 +34,9 @@ int main(void) {
             'android/os/Looper.java':'package android.os; public class Looper { public static Looper getMainLooper(){return null;} }',
             'android/os/Handler.java':'package android.os; public class Handler { public Handler(Looper l){} public void postDelayed(Runnable r,int n){} }',
             'android/util/Log.java':'package android.util; public class Log { public static int e(String a,String b,Throwable c){return 0;} }',
-            'android/view/InputDevice.java':'package android.view; public class InputDevice {public static final int SOURCE_JOYSTICK=1;}',
+            'android/view/InputDevice.java':'package android.view; public class InputDevice {public static final int SOURCE_JOYSTICK=1; int vendor; public InputDevice(int v){vendor=v;} public int getVendorId(){return vendor;}}',
             'android/view/MotionEvent.java':'package android.view; public class MotionEvent {public static final int '+constants('MotionEvent')+'; public boolean isFromSource(int s){return false;} public float getAxisValue(int a){return 0;}}',
-            'android/view/KeyEvent.java':'package android.view; public class KeyEvent {public static final int '+constants('KeyEvent')+'; int scan,key; public KeyEvent(int s,int k){scan=s;key=k;} public int getScanCode(){return scan;} public int getKeyCode(){return key;} public int getAction(){return ACTION_DOWN;}}',
+            'android/view/KeyEvent.java':'package android.view; public class KeyEvent {public static final int '+constants('KeyEvent')+'; int scan,key; InputDevice device; public KeyEvent(int s,int k){scan=s;key=k;} public KeyEvent(int s,int k,int vendor){this(s,k); device=new InputDevice(vendor);} public InputDevice getDevice(){return device;} public int getScanCode(){return scan;} public int getKeyCode(){return key;} public int getAction(){return ACTION_DOWN;}}',
             'ro/cobrabm/fexdroid/PadBridge.java':production,
             'ro/cobrabm/fexdroid/Harness.java':'''package ro.cobrabm.fexdroid;
 import java.io.*; import android.view.KeyEvent; import java.nio.file.Files; import java.util.Set;
@@ -44,6 +44,10 @@ class Harness { public static void main(String[] args) throws Exception {
  File state=new File(args[0],"pad.state"); PadBridge pad=new PadBridge(state);
  var name=PadBridge.class.getDeclaredMethod("name",KeyEvent.class); name.setAccessible(true);
  assert name.invoke(pad,new KeyEvent(307,0)).equals("square");
+ // A PlayStation controller: its triangle is 307 for the kernel, Y for Android. An Xbox pad: Y is 308.
+ assert name.invoke(pad,new KeyEvent(307,KeyEvent.KEYCODE_BUTTON_Y,0x054c)).equals("triangle");
+ assert name.invoke(pad,new KeyEvent(308,KeyEvent.KEYCODE_BUTTON_X,0x054c)).equals("square");
+ assert name.invoke(pad,new KeyEvent(308,KeyEvent.KEYCODE_BUTTON_Y,0x045e)).equals("triangle");
  pad.setSwapFaceButtons(true);
  assert name.invoke(pad,new KeyEvent(307,0)).equals("triangle");
  assert name.invoke(pad,new KeyEvent(308,0)).equals("square");

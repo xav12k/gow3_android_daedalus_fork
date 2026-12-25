@@ -771,7 +771,13 @@ public final class GameActivity extends Activity {
                      PrintWriter out=new PrintWriter(GameLogs.file(logs,0))) {
                     startNotes(out); out.flush();
                     int states=0;
+                    String translation="";
                     for (String line; (line=r.readLine())!=null;) {
+                        if (line.startsWith("AOT progress: ")) {
+                            translationProgress(launched,line.substring(14));
+                            if (!line.matches("AOT progress: \\d*0( .*)?")) continue;
+                        } else if (line.startsWith("AOT: not used")) translationFailed(translation);
+                        else if (line.startsWith("AOT: ")) translation=line.substring(5);
                         out.println(GameLogs.withMemory(line,meminfo));
                         if (line.startsWith("Status: ") && line.contains(" frames per second") && states++%3==0) out.println(heat());
                         out.flush();
@@ -793,6 +799,19 @@ public final class GameActivity extends Activity {
                 }
             },"WWE 2K23-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
+    }
+    /** The first start with ahead-of-time code: "<percent>" or "<percent> <minutes left>" from scripts/native_code.py. */
+    private void translationProgress(Process from, String text) {
+        String[] parts=text.trim().split(" ");
+        String shown=parts[0].equals("100") ? "Starting WWE 2K23…"
+            : "Translating the game for your phone: "+parts[0]+" %\n"
+                +(parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This takes about 10 to 25 minutes")
+                +"\n\nOnly needed once. Keep the app open and the charger connected.\nThe phone gets warm.";
+        main.post(() -> { if (!destroyed && !hadError && game==from) { status.setText(shown); status.setVisibility(View.VISIBLE); } });
+    }
+    private void translationFailed(String reason) {
+        main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Ahead-of-time code is not used this time: "+reason,
+            android.widget.Toast.LENGTH_LONG).show(); });
     }
     private String heat() {
         int battery=0, level=-1; boolean charging=false;

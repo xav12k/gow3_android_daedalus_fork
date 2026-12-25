@@ -391,6 +391,13 @@ static void fault(int sig, siginfo_t *info, void *context) {
     else
         snprintf(line, sizeof(line), "Fault (signal %d) at RIP %p, address %p\n", sig, (void *)rip, info->si_addr);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
+    /* Code that was translated ahead of time: which of its functions this was (cpu/aot). */
+    if (guest_cpu_ahead()) {
+        void (*aot_report)(const void *)=NULL;
+        void *const found=dlsym(RTLD_DEFAULT,"bbaot_crash_report");
+        memcpy(&aot_report,&found,sizeof(found));
+        if (aot_report) aot_report(context);
+    }
     const int64_t missing = atomic_load_explicit(&last_missing, memory_order_relaxed);
     if (missing >= 0) {
         snprintf(line, sizeof(line), "Last missing PS4 function called before this: %s (%s)\n",

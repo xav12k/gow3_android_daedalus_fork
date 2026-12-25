@@ -21,6 +21,8 @@ def validate_payload(payload, expected_hash):
             if name.startswith('rootfs/') or Path(name).name.lower() in {
                     'eboot.bin','eboot.elf','boot-linked.bin','content.bin','patches.bin','lossless.dll'}:
                 raise ValueError(f'Unexpected game/glibc content: {name}')
+            if Path(name).name in {'game.so','libbbaot.so','libgow3aot.so','compiler-input.bin'}:
+                raise ValueError(f'Translated game code must never be packaged: {name}')
             if any('lsfg' in part.lower() for part in Path(name).parts):
                 raise ValueError(f'Removed frame-generation component in runtime: {name}')
             if name.endswith('.pkg'):
@@ -30,6 +32,8 @@ def validate_payload(payload, expected_hash):
                     'gow3port/arm64/bin/orbis-pkg-util','gow3port/arm64/bin/kgsl-chip-id',
                     'gow3port/arm64/lib/libgow3cpu.so','gow3port/arm64/lib/libgow3gpu.so',
                     'gow3port/arm64/lib/libgow3present.so','gow3port/arm64/lib/libc++_shared.so',
+                    'gow3port/arm64/aot/libbbrecomp.so','gow3port/arm64/aot/catalog.txt',
+                    'gow3port/arm64/aot/lib/libgow3cpu.so','gow3port/arm64/aot/lib/libbbcpu.so',
                     'gow3port/arm64/python/bin/python3.13',
                     'gow3port/arm64/python/lib/libpython3.13.so',
                     'gow3port/scripts/patches.py','gow3port/scripts/game_update.py',
@@ -38,7 +42,7 @@ def validate_payload(payload, expected_hash):
             if name not in members or not members[name].isfile():
                 raise ValueError(f'Missing Bionic runtime file: {name}')
         for name in required:
-            if '/bin/' in name or name.endswith('/run-bionic.sh'):
+            if '/bin/' in name or name.endswith('/libbbrecomp.so') or name.endswith('/run-bionic.sh'):
                 if not members[name].mode & 0o111:
                     raise ValueError(f'Runtime executable bit missing: {name}')
         identity = json.load(archive.extractfile('runtime-manifest.json'))

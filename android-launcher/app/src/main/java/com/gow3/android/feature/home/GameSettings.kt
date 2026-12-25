@@ -475,6 +475,13 @@ internal fun GraphicsSettings(
             iniOr(ini, "frame_gen", "1"),
             "Makes a picture between every two in a match: 30 FPS look like 60. It starts by itself when the phone has room for it: a smaller picture size helps.",
         ) { save("frame_gen", it) }
+        SettingsHeading("Processor")
+        SegmentRow(
+            "native_code", focus, "Ahead-of-time code",
+            listOf("1" to "On", "0" to "Off"),
+            iniOr(ini, "native_code", "0"),
+            "Translates the whole game once (10 to 25 minutes, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
+        ) { save("native_code", it) }
         SettingsHeading("More")
         SegmentRow(
             "steady_fps", focus, "Steady FPS",
