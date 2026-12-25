@@ -309,6 +309,18 @@ extern "C" uint64_t gow3gpu_draw_count(void) {
     return Gow3Stats::draws.load(std::memory_order_relaxed);
 }
 
+extern "C" unsigned gow3gpu_frame_limit(void) {
+    return Gow3Rate::limit.load(std::memory_order_relaxed);
+}
+
+extern "C" void gow3gpu_cap_frame_rate(unsigned fps) {
+    Gow3Rate::cap.store(fps, std::memory_order_relaxed);
+}
+
+extern "C" int gow3gpu_renderer_at_30(void) {
+    return Gow3Tune::On(Gow3Tune::RendererAt30) ? 1 : 0;
+}
+
 extern "C" unsigned gow3gpu_symbol_count(void) {
     return unsigned(g_symbols.size());
 }

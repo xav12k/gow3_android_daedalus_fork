@@ -674,9 +674,13 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // and the uncapped presets keep their fixed limit.
     const bool fixed_limit = std::getenv("GOW3_FPS_LIMIT") || EmulatorSettings.GetVblankFrequency() == 480;
     const auto current_limit = [&] {
-        return fixed_limit ? EmulatorSettings.GetFrameLimit()
-                           : u32(Gow3Graphics::PresentLimit(Gow3Settings::Get().fps_limit.load(),
-                                                            Gow3Settings::Get().applied_engine_fps.load()));
+        const u32 wanted = fixed_limit ? EmulatorSettings.GetFrameLimit()
+                                       : u32(Gow3Graphics::PresentLimit(Gow3Settings::Get().fps_limit.load(),
+                                                                        Gow3Settings::Get().applied_engine_fps.load()));
+        Gow3Rate::limit.store(wanted, std::memory_order_relaxed);
+        // A game that counts with 30 pictures per second runs too fast with more (runtime_wwe2k23.c).
+        const u32 cap = Gow3Rate::cap.load(std::memory_order_relaxed);
+        return cap && (!wanted || wanted > cap) ? cap : wanted;
     };
     u32 frame_limit = current_limit();
     auto frame_period = frame_limit ? std::chrono::nanoseconds(1000000000 / frame_limit)

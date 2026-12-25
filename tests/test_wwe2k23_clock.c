@@ -1,16 +1,24 @@
-/* The clock of a match (src/runtime_wwe2k23.c): whole steps of 1/60 s that add up to the time that passed. */
+/* The clock of the game (src/runtime_wwe2k23.c): whole steps of 1/60 s that add up to the time that passed, and the plans for the
+ * game's own 30 pictures per second. The time is made up: nothing here waits. */
 #include "../src/runtime_wwe2k23.c"
 #include <assert.h>
 #include <math.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #undef NDEBUG
 /* Of the port: here only what the clock needs. */
 static GuestHook hooked;
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { assert(address==(uintptr_t)image+LOOP && size==7); hooked=hook; return 1; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { memcpy((void *)address,bytes,size); return 1; }
-static uint64_t drawn; static int per_picture; /* what the graphics side counts */
+static uint64_t drawn, bytes_read; static unsigned the_limit=30, the_cap, presses; static int told_30; /* what the other parts say */
 uint64_t gow3gpu_draw_count(void) { return drawn; }
+unsigned gow3gpu_frame_limit(void) { return the_limit; }
+void gow3gpu_cap_frame_rate(unsigned fps) { the_cap=fps; }
+int gow3gpu_renderer_at_30(void) { return told_30; }
+void runtime_file_totals(uint64_t *count, uint64_t *bytes) { *count=bytes_read>>16; *bytes=bytes_read; }
+unsigned runtime_pad_press_count(void) { return presses; }
+
 static const double Step=1/60.0;
 /* Seconds of the game after ten seconds at `rate` pictures per second, each up to `shake` earlier or later. */
 static double play(double rate, double shake, unsigned *most) {
@@ -25,22 +33,182 @@ static double play(double rate, double shake, unsigned *most) {
     }
     return game/real*10;
 }
-static int ours_number(void) { int n; memcpy(&n,image+OUR_NUMBER,4); return n; }
-static float ours_rate(void) { float r; memcpy(&r,image+OUR_RATE,4); return r; }
-/* Pictures of `us` microseconds: the seconds the game counts, and the real ones. */
-static double frames(int count, unsigned us, GuestRegs *regs, double *real, int untouched) {
-    double counted=0; struct timespec from,to;
-    const FrameRate before=read_rate();
-    clock_gettime(CLOCK_MONOTONIC,&from);
-    for (int i=0;i<count;++i) {
-        usleep(us); drawn+=(uint64_t)per_picture; hooked(regs);
-        const FrameRate now=read_rate(); counted+=(double)now.step;
-        if (untouched) assert(!memcmp(&now,&before,sizeof(now)));
-    }
-    clock_gettime(CLOCK_MONOTONIC,&to);
-    *real=(double)(to.tv_sec-from.tv_sec)+(double)(to.tv_nsec-from.tv_nsec)/1e9;
-    return counted;
+
+/* The memory of the game. */
+static struct { char bytes[0x880]; } scene;
+static void set_kind(int kind) { memcpy(scene.bytes+SCENE_KIND,&kind,4); }
+/* The game itself chooses 60 or 30, as at 0xdf3375: with the switch on always 30. */
+static void game_sets(int number) { if (number==60 && int_at(RATE_LOCK)) number=30; set_rate(number); }
+/* ... and at the places that do not ask. */
+static void game_forces(int number) { set_rate(number); }
+static int all_numbers(int number) { /* do they all say the same? */
+    const int is_30=number==30;
+    return int_at(RATE_NUMBER)==number && near_to((double)float_at(RATE_FLOAT),number) && near_to((double)float_at(RATE_MS),1000.0/number) &&
+        int_at(RATE_WHOLE_MS)==1000/number && near_to((double)float_at(TICKS),is_30 ? 2 : 1) && near_to((double)float_at(PER_TICK),is_30 ? 0.5 : 1) &&
+        int_at(RATE_LIMIT)==(is_30 ? 30 : 0);
 }
+static double now=1000;
+enum { MENU=150, LOADING=70, MATCH=740 };
+/* `seconds` at `rate` pictures per second (never more than the limit and the cap allow): what the game counts in seconds, by its
+ * step (*stepped), and by a timer that loses 1 with every picture, set to "seconds times frame rate" as at 0xdbc00c (*timed). */
+static void pictures(double seconds, double rate, int draws, double mib_per_second, double *stepped, double *timed) {
+    double step=0, timer=0;
+    for (const double end=now+seconds;now<end;) {
+        double most=rate;
+        if (the_limit && most>the_limit) most=the_limit;
+        if (the_cap && most>the_cap) most=the_cap;
+        now+=1/most;
+        drawn+=(uint64_t)draws; bytes_read+=(uint64_t)(mib_per_second/most*1048576);
+        next_picture(now);
+        step+=(double)float_at(STEP_VALUE); timer+=1.0/int_at(RATE_NUMBER);
+    }
+    if (stepped) *stepped=step/seconds;
+    if (timed) *timed=timer/seconds;
+}
+static void quiet_pictures(double seconds, double rate, int draws) { pictures(seconds,rate,draws,0.03,NULL,NULL); }
+static const char *state_path;
+static const char *state(void) {
+    static char word[32];
+    FILE *f=fopen(state_path,"r");
+    *word=0;
+    if (f) { if (!fgets(word,sizeof(word),f)) *word=0; fclose(f); }
+    return word;
+}
+/* From the start to the character selection. */
+static void to_the_menu(void) {
+    set_kind(2);
+    game_sets(60);
+    pictures(10,60,20,15,NULL,NULL);
+    pictures(30,60,MENU,12,NULL,NULL);
+    assert(bytes_read>>20>400);
+}
+
+static void limit_30(void) {
+    double stepped, timed;
+    to_the_menu();
+    assert(rate_state.plan==ALWAYS_30 && all_numbers(30) && int_at(RATE_LOCK)==1 && the_cap==30);
+    assert(int_at(OUR_OUTPUT)==60 && int_at(OUR_RENDER)==30);                                   /* only the output of the pictures */
+    pictures(15,30,LOADING,60,NULL,NULL);
+    assert(all_numbers(30) && !strcmp(state(),""));
+    pictures(3,20,MATCH,1,NULL,NULL);
+    assert(rate_state.is_match && !strcmp(state(),"fine\n"));
+    pictures(20,30,MATCH,0.1,&stepped,&timed);
+    printf("limit 30, match at 30: steps %.3f, timers %.3f\n",stepped,timed);
+    assert(fabs(stepped-1)<0.01 && fabs(timed-1)<0.01);
+    assert(int_at(RATE_NUMBER)==30 && int_at(OUR_NUMBER)==30 && float_at(OUR_RATE)==30 && int_at(OUR_RENDER)==60);
+    told_30=1; quiet_pictures(1,30,MATCH); assert(int_at(OUR_RENDER)==30); told_30=0;           /* the speed test */
+    pictures(20,25,MATCH,0.1,&stepped,&timed);
+    printf("limit 30, match at 25: steps %.3f, timers %.3f\n",stepped,timed);
+    assert(fabs(stepped-1)<0.01 && fabs(timed-25/30.0)<0.02);
+    set_kind(1); game_sets(30); quiet_pictures(5,30,MATCH); assert(all_numbers(30)==1 && int_at(OUR_RENDER)==30); /* a scene */
+    set_kind(2); game_sets(60); quiet_pictures(1,30,MATCH); assert(all_numbers(30) && int_at(OUR_RENDER)==60);   /* the match goes on: the switch */
+    game_forces(60); quiet_pictures(1,30,MATCH); assert(int_at(RATE_NUMBER)==30);               /* in a match also without the switch */
+    quiet_pictures(5,30,MENU);
+    assert(all_numbers(30) && near_to((double)float_at(STEP_VALUE),1/30.0));
+    game_forces(60); quiet_pictures(5,30,MENU);
+    assert(all_numbers(60) && float_at(STEP_VALUE)==float_at(CONST_60TH) && the_cap==0);        /* in a menu the game keeps what it chose */
+    pictures(15,30,LOADING,60,NULL,NULL); pictures(3,20,MATCH,1,NULL,NULL);
+    assert(int_at(RATE_NUMBER)==30);
+}
+static void limit_60_slow_phone(void) {
+    double stepped, timed;
+    the_limit=60;
+    to_the_menu();
+    assert(rate_state.plan==MATCH_30 && all_numbers(60) && !int_at(RATE_LOCK) && the_cap==0 && int_at(OUR_OUTPUT)==60);
+    pictures(15,30,LOADING,60,NULL,NULL);
+    assert(all_numbers(60));
+    pictures(12,32,MATCH,0.1,NULL,NULL);
+    assert(rate_state.is_match && int_at(RATE_NUMBER)==30 && the_cap==30 && int_at(RATE_LOCK)==1);
+    pictures(20,32,MATCH,0.1,&stepped,&timed);
+    printf("limit 60, slow phone: steps %.3f, timers %.3f\n",stepped,timed);
+    assert(fabs(stepped-1)<0.01 && fabs(timed-1)<0.01);
+    quiet_pictures(1.5,60,MENU); assert(all_numbers(30));                                       /* a short cut is no end */
+    quiet_pictures(5,60,MENU);
+    assert(all_numbers(60) && !int_at(RATE_LOCK) && the_cap==0 && float_at(STEP_VALUE)==float_at(CONST_60TH));
+    pictures(15,30,LOADING,60,NULL,NULL);
+    assert(all_numbers(60));
+    pictures(2.5,32,MATCH,0.1,NULL,NULL);
+    assert(int_at(RATE_NUMBER)==30);                                                             /* the next match at once */
+}
+static void limit_60_fast_phone(void) {
+    double stepped, timed;
+    the_limit=60;
+    to_the_menu();
+    pictures(15,30,LOADING,60,NULL,NULL);
+    pictures(3,30,MATCH,1,NULL,NULL);                                                            /* the first seconds are slow */
+    pictures(20,60,MATCH,0.1,&stepped,&timed);
+    printf("limit 60, fast phone: steps %.3f, timers %.3f\n",stepped,timed);
+    assert(all_numbers(60) && !int_at(RATE_LOCK) && the_cap==0 && fabs(timed-1)<0.01 && fabs(stepped-1)<0.02);
+}
+static void stuck_loading(void) { /* the game waits for 60 */
+    to_the_menu();
+    pictures(5,30,LOADING,40,NULL,NULL);
+    const double start=now;
+    while (int_at(RATE_NUMBER)==30 && now-start<60) quiet_pictures(0.5,30,LOADING);
+    printf("stuck: let go after %.0f s\n",now-start);
+    assert(now-start<30 && all_numbers(60) && !int_at(RATE_LOCK) && !strcmp(state(),"stuck\n"));
+    pictures(15,30,LOADING,60,NULL,NULL);
+    assert(rate_state.plan==MATCH_30 && all_numbers(60) && !strcmp(state(),"stuck\n"));
+    pictures(4,30,MATCH,0.1,NULL,NULL);
+    assert(int_at(RATE_NUMBER)==30 && int_at(RATE_LOCK)==1 && !strcmp(state(),"stuck\n"));
+}
+static void after_a_stuck_one(void) { /* the next start: 60 while loading, 30 in the match */
+    note_loading("stuck");
+    to_the_menu();
+    assert(rate_state.plan==MATCH_30 && all_numbers(60));
+    pictures(15,30,LOADING,60,NULL,NULL);
+    assert(all_numbers(60));
+    pictures(3,30,MATCH,0.1,NULL,NULL);
+    assert(int_at(RATE_NUMBER)==30);
+}
+static void waiting_in_a_menu(void) {
+    to_the_menu();
+    quiet_pictures(27,30,MENU); /* let go and back */
+    assert(rate_state.tries==1 && all_numbers(30) && int_at(RATE_LOCK)==1 && rate_state.plan==ALWAYS_30 && !strcmp(state(),"stuck\n"));
+    quiet_pictures(600,30,MENU);
+    assert(rate_state.tries==4 && all_numbers(30));                                              /* not for ever */
+    pictures(10,30,LOADING,60,NULL,NULL);
+    assert(!rate_state.tries);
+    pictures(3,30,MATCH,0.1,NULL,NULL);
+    assert(!strcmp(state(),"fine\n") && rate_state.plan==ALWAYS_30);
+}
+static void going_on_just_then(void) { /* somebody starts a match in the four seconds */
+    to_the_menu();
+    while (int_at(RATE_NUMBER)==30) quiet_pictures(0.5,30,MENU);
+    ++presses;
+    pictures(10,30,LOADING,60,NULL,NULL);
+    assert(rate_state.plan==MATCH_30 && all_numbers(60) && strcmp(state(),"stuck\n"));           /* the next start tries again */
+}
+static void limit_changed(void) {
+    to_the_menu();
+    the_limit=60;
+    quiet_pictures(3,60,MENU);
+    assert(rate_state.plan==MATCH_30 && all_numbers(60) && the_cap==0);
+}
+static void unknown_numbers(void) { /* no frame rate the game could have: left alone */
+    const float zero=0;
+    rate_state.plan=GAME_RATE;
+    game_sets(60); quiet_pictures(5,30,MATCH);
+    memcpy(image+STEP_VALUE,&zero,4);
+    quiet_pictures(1,30,MATCH);
+    assert(float_at(STEP_VALUE)==0 && int_at(RATE_NUMBER)==60 && the_cap==0);
+}
+static void run(const char *name, void (*test)(void)) {
+    printf("-- %s\n",name); fflush(stdout);
+    remove(state_path);
+    const pid_t child=fork();
+    if (!child) { test(); fflush(stdout); _exit(0); }
+    int status;
+    assert(waitpid(child,&status,0)==child);
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) { printf("FAILED: %s\n",name); exit(1); }
+}
+
+static void put_load(uint32_t at, const char *op, unsigned op_size, uint32_t place) {
+    const int32_t distance=(int32_t)(place-(at+op_size+4));
+    memcpy(image+at,op,op_size); memcpy(image+at+op_size,&distance,4);
+}
+static uint32_t loaded(uint32_t at, unsigned op_size) { return (uint32_t)(int_at(at+op_size)+(int)(at+op_size+4)); }
+
 int main(void) {
     unsigned most;
     const double rates[]={60,55,45,40,33.3,30,25,22,20};
@@ -57,7 +225,9 @@ int main(void) {
     assert(runtime_wwe2k23_steps(-1,Step,&behind)==1);
     assert(runtime_wwe2k23_steps(NAN,Step,&behind)==1 && behind==0);
 
-    /* The hook in the main loop, with the memory of the game around it. */
+    char path[64]="/tmp/match-rate-XXXXXX";
+    const int file=mkstemp(path); assert(file>=0); close(file);
+    state_path=path; setenv("GOW3_RATE_STATE",path,1);
     image=mmap(NULL,0x5500000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
     assert(image!=MAP_FAILED);
     code_size=0x5000000;
@@ -65,58 +235,31 @@ int main(void) {
     assert(!hooked);                                                     /* another version: left alone */
     memcpy(image+LOOP,loop_bytes,sizeof(loop_bytes));
     static unsigned char settings[0x23d100];
-    const uint64_t object=(uintptr_t)settings;
-    memcpy(image+LOOP_VALUE,&object,8);
-    const int sixty=60, thirty=30; const float step=1/60.0f, rate=60;
-    memcpy(image+RATE_NUMBER,&sixty,4); memcpy(image+STEP_VALUE,&step,4); memcpy(image+RATE_FLOAT,&rate,4);
-    /* vminss xmm0,xmm0,[1/30] for the list of places, and the two readers of the game. */
-    const float limit=1/30.0f; const int32_t to_limit=0x31d7000-(0x1000+8);
-    const int32_t to_number=RATE_NUMBER-(0x14011b3+6), to_rate=RATE_FLOAT-(0x2b8a3c4+8);
-    memcpy(image+0x31d7000,&limit,4);
-    memcpy(image+0x1000,"\xc5\xfa\x5d\x05",4); memcpy(image+0x1004,&to_limit,4);
-    memcpy(image+0x14011b3,"\x8b\x05",2); memcpy(image+0x14011b5,&to_number,4);
-    memcpy(image+0x2b8a3c4,"\xc5\xfa\x10\x05",4); memcpy(image+0x2b8a3c8,&to_rate,4);
+    const uint64_t object=(uintptr_t)settings, scene_address=(uintptr_t)&scene;
+    memcpy(image+LOOP_VALUE,&object,8); memcpy(image+SCENE,&scene_address,8);
+    memcpy(image+LOCK_CHECK,lock_bytes,sizeof(lock_bytes));
+    set_float(CONST_1,1); set_float(CONST_HALF,0.5f); set_float(CONST_2,2); set_float(CONST_60TH,1/60.0f); set_float(CONST_30TH,1/30.0f);
+    for (unsigned i=0;i<sizeof(readers)/sizeof(*readers);++i)
+        put_load(readers[i].at,readers[i].op==4 ? "\xc5\xfa\x10\x05" : readers[i].at==0x2c4b913 ? "\x8b\x1d" : "\x8b\x05",readers[i].op,readers[i].from);
     follow_the_clock();
-    assert(hooked);
-    int32_t distance;
-    memcpy(&distance,image+0x14011b5,4); assert(0x14011b3+6+distance==OUR_NUMBER);
-    memcpy(&distance,image+0x2b8a3c8,4); assert(0x2b8a3c4+8+distance==OUR_RATE);
+    assert(hooked && rate_state.plan==NO_PLAN);
+    for (unsigned i=0;i<sizeof(readers)/sizeof(*readers);++i) assert(loaded(readers[i].at,readers[i].op)==readers[i].to);
+
+    run("limit 30",limit_30);
+    run("limit 60, slow phone",limit_60_slow_phone);
+    run("limit 60, fast phone",limit_60_fast_phone);
+    run("a loading that waits for 60",stuck_loading);
+    run("the start after it",after_a_stuck_one);
+    run("waiting in a menu",waiting_in_a_menu);
+    run("going on just then",going_on_just_then);
+    run("the limit is changed",limit_changed);
+    run("unknown numbers",unknown_numbers);
+
+    /* The hook itself, with the real time. */
     GuestRegs regs={0};
-    /* Menus and loading at 30 pictures per second: the numbers of the game stay as they are. */
-    per_picture=200;
-    double real, counted=frames(60,33333,&regs,&real,1);
+    hooked(&regs);
     assert(regs.gpr[GUEST_RAX]==object && regs.rip==(uintptr_t)image+LOOP_NEXT);
-    assert(read_rate().number==60 && read_rate().step==step && read_rate().rate==60 && ours_number()==60 && ours_rate()==60);
-    /* A match: found within two seconds, then in real time, at 30 and at 22 pictures per second. */
-    per_picture=740;
-    frames(60,33333,&regs,&real,0);
-    counted=frames(40,33333,&regs,&real,0);
-    printf("match: %.3f s, the game counted %.3f s\n",real,counted);
-    assert(fabs(real-counted)<0.05);
-    assert(read_rate().number==60 && read_rate().rate==60);                /* never touched */
-    assert(ours_number()==30 && (ours_rate()==30 || ours_rate()==60));
-    counted=frames(30,45000,&regs,&real,0);
-    printf("slow match: %.3f s, the game counted %.3f s\n",real,counted);
-    assert(fabs(real-counted)<0.06);
-    /* A scene for which the game chooses 30 itself, at 22 pictures per second. */
-    const float third=1/30.0f, thirty_f=30;
-    memcpy(image+RATE_NUMBER,&thirty,4); memcpy(image+STEP_VALUE,&third,4); memcpy(image+RATE_FLOAT,&thirty_f,4);
-    counted=frames(30,45000,&regs,&real,0);
-    printf("scene: %.3f s, the game counted %.3f s\n",real,counted);
-    assert(fabs(real-counted)<0.06 && read_rate().number==30 && ours_number()==30);
-    /* The next loading: its own step again. */
-    per_picture=70;
-    frames(40,33333,&regs,&real,0);
-    assert(read_rate().number==30 && read_rate().step==third && read_rate().rate==30);
-    /* Back to 60, and the pictures of a match come at 60 per second: as on a PS4. */
-    per_picture=740;
-    memcpy(image+RATE_NUMBER,&sixty,4); memcpy(image+STEP_VALUE,&step,4); memcpy(image+RATE_FLOAT,&rate,4);
-    frames(250,10000,&regs,&real,0);
-    assert(read_rate().number==60 && read_rate().step==step && ours_number()==60 && ours_rate()==60);
     runtime_wwe2k23_status();
-    /* Numbers that are no frame rate: left alone. */
-    float value=0; memcpy(image+STEP_VALUE,&value,4);
-    frames(3,40000,&regs,&real,0);
-    memcpy(&value,image+STEP_VALUE,4); assert(value==0);
+    remove(path); strcat(path,".code"); remove(path);
     puts("clock ok");
 }

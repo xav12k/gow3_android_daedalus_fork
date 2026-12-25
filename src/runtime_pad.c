@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <time.h>
 #ifndef __ANDROID__
 #include <SDL3/SDL.h>
@@ -322,11 +323,14 @@ static void read_inject(void) {
         memcpy(last_stick, injected.stick, sizeof(last_stick));
     }
 }
+static atomic_uint press_count;
+unsigned runtime_pad_press_count(void) { return atomic_load(&press_count); }
 static void note_presses(uint32_t buttons) {
     static uint32_t before;
     const uint32_t fresh=buttons & ~before;
     before=buttons;
     if (!fresh) return;
+    atomic_fetch_add(&press_count,1);
     pthread_mutex_lock(&presses_lock);
     for (size_t i=0;i<sizeof(ps_names)/sizeof(*ps_names);++i) {
         if (!(fresh & ps_names[i].ps)) continue;

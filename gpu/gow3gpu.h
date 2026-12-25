@@ -47,6 +47,12 @@ unsigned gow3gpu_symbol_count(void);
 uint64_t gow3gpu_flip_count(void);
 /* Things drawn so far. */
 uint64_t gow3gpu_draw_count(void);
+/* The frame rate limit of the settings: pictures per second, 0: none. */
+unsigned gow3gpu_frame_limit(void);
+/* The game counts with this many pictures per second now and must not get more, whatever the settings allow. 0: it may. */
+void gow3gpu_cap_frame_rate(unsigned fps);
+/* 1 while the speed test measures what the game's own renderer costs when it knows that a match runs at 30. */
+int gow3gpu_renderer_at_30(void);
 #ifdef __cplusplus
 }
 #endif

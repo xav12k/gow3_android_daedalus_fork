@@ -3759,18 +3759,16 @@ void Rasterizer::OnGameFrame() {
     static const std::uint32_t base = Gow3Tune::active.load();
     // Two threads for the drawing, as Bloodborne-Android has it; it stays on when it is faster.
     static const bool trial = draw_pipe && Gow3TwoThreads::OnTrial();
-    // Else: what the sharper textures cost the graphics chip.
-    static const std::array<Step, 4> steps{{{"as now", base},
-                                            {trial ? "two drawing threads" : "plain textures",
-                                             trial ? base | Gow3Tune::TwoThreads
-                                                   : base & ~std::uint32_t(Gow3Tune::SharpTextures)},
-                                            {"resting command thread", base | Gow3Tune::RestingThread},
+    // Else: what the game's own renderer costs when it knows that a match runs at 30 (WWE 2K23).
+    static const std::array<Step, 3> steps{{{"as now", base},
+                                            {trial ? "two drawing threads" : "renderer knows of 30",
+                                             base | (trial ? Gow3Tune::TwoThreads : Gow3Tune::RendererAt30)},
                                             {"as now", base}}};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
         return env && env[0] == '1' && Gow3Stats::enabled;
     }();
-    static Test<4> test{steps, ~0u};
+    static Test<3> test{steps, ~0u};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;

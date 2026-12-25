@@ -125,6 +125,7 @@ enum : std::uint32_t {
     LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp): brought nothing
     SharpTextures = 64, ///< GOW3_MIP_BIAS for the scene (rasterizer)
     RestingThread = 128, ///< the command thread sleeps while all queues wait (liverpool.cpp): cooler, less even pictures
+    RendererAt30 = 256, ///< WWE 2K23: in a match the game's renderer knows that the game runs at 30 (runtime_wwe2k23.c)
     TwoThreads = 32, ///< with GOW3_DRAW_PIPE=try: draws are prepared on a second thread (gow3_two_threads.h)
 };
 inline std::atomic<std::uint32_t> active{[] {
@@ -135,6 +136,12 @@ inline bool On(std::uint32_t bit) {
     return (active.load(std::memory_order_relaxed) & bit) != 0;
 }
 } // namespace Gow3Tune
+
+/// Pictures per second: what the settings allow (0: no limit), and what the game itself counts with now (0: it can do
+/// with more). The smaller one holds (videoout driver).
+namespace Gow3Rate {
+inline std::atomic<unsigned> limit{0}, cap{0};
+} // namespace Gow3Rate
 
 namespace Gow3Stats {
 /// Guest writes caught by page protection, and pages currently left unprotected as hot.

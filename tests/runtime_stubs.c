@@ -4,6 +4,9 @@
 #include "runtime.h"
 #include "gpu/gow3gpu.h"
 uint64_t gow3gpu_draw_count(void) { return 0; }
+unsigned gow3gpu_frame_limit(void) { return 30; }
+void gow3gpu_cap_frame_rate(unsigned fps) { (void)fps; }
+int gow3gpu_renderer_at_30(void) { return 0; }
 uintptr_t gow3gpu_resolve(const char *name) { (void)name; return 0; }
 int gow3gpu_text_input_begin(const char *text, const char *prompt) { (void)text; (void)prompt; return 0; }
 int gow3gpu_text_input_poll(char *text, uint64_t size) { (void)text; (void)size; return 2; }
@@ -20,6 +23,7 @@ void runtime_audio_report(void) {}
 uintptr_t runtime_pad_resolve(const char *name) { (void)name; return 0; }
 void runtime_pad_report(void) {}
 void runtime_pad_presses(char *out, size_t size) { if (size) *out=0; }
+unsigned runtime_pad_press_count(void) { return 0; }
 #ifdef WITH_PROBE
 int vulkan_smoke(void) { return 0; }
 void gow3gpu_register_kernel(void) {}

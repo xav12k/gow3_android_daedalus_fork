@@ -78,6 +78,8 @@ probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
 mkdir -p "$out"
+# WWE 2K23 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
+export GOW3_RATE_STATE=${GOW3_RATE_STATE-$out/match-rate-1.state}
 # GOW3_GAME_DIR: the game's folder (eboot.bin, sce_module, sce_sys). Default: gow3port/game.
 game=${GOW3_GAME_DIR:-$base/game}
 [ -f "$game/eboot.bin" ] || { echo "Game missing: $game (no eboot.bin)" >&2; exit 2; }
