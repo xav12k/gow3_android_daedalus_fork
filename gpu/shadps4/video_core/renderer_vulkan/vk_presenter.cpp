@@ -476,6 +476,14 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
                     vk::ImageLayout::eTransferSrcOptimal, image.info.size.width,
                     image.info.size.height, "display", frame_dump_index);
         }
+        // gow3: a BGRA screen buffer is kept as RGBA. Red and blue are swapped by the view: with a BGRA view
+        // Turnip could neither compress the picture nor keep it in tiles (image_formats.h).
+        if (view_info.format == vk::Format::eB8G8R8A8Srgb &&
+            image.info.pixel_format == vk::Format::eR8G8B8A8Srgb) {
+            view_info.format = vk::Format::eR8G8B8A8Srgb;
+            view_info.mapping.r = vk::ComponentSwizzle::eB;
+            view_info.mapping.b = vk::ComponentSwizzle::eR;
+        }
         image_view = *image.FindView(view_info).image_view;
         image_size = vk::Extent2D{image.info.size.width, image.info.size.height};
         runtime.Transit(&image, vk::ImageLayout::eShaderReadOnlyOptimal,

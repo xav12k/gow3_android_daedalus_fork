@@ -284,7 +284,7 @@ static int lettered_type(uint32_t type, uint32_t start) {
 }
 /* Healthy models with a wrestler's bones, and their materials. */
 enum { STANDINS=6, STANDIN_MAX=48<<20, STANDIN_ALL=96<<20, REPLACED=256 };
-typedef struct { uint64_t key; uint32_t group, size, material_size; unsigned char *data, *materials; } Standin;
+typedef struct { uint64_t key; uint32_t group, size, material_size; unsigned char *data, *materials; int known, fresh; } Standin;
 typedef struct { uint32_t magic, group, size, material_size; uint64_t key; } StandinFile;
 static Standin standins[STANDINS];
 static int standin_count;
@@ -353,6 +353,7 @@ static void standin_save(int i) {
     if (fclose(f)) well=0;
     if (!well || rename(part,path)) remove(part);
 }
+static int texts_known(const unsigned char *model, uint32_t model_size, const unsigned char *data, uint32_t size);
 static void standins_load(void) {
     static int done;
     if (done) return;
@@ -369,7 +370,10 @@ static void standins_load(void) {
             wrestler_bones(s.data,head.size,name)) {
             s.key=head.key; s.group=head.group; s.size=head.size;
             if (head.material_size && (s.materials=materials_room(head.material_size))!=NULL) {
-                if (fread(s.materials,1,head.material_size,f)==head.material_size) s.material_size=head.material_size;
+                if (fread(s.materials,1,head.material_size,f)==head.material_size) {
+                    s.material_size=head.material_size;
+                    s.known=texts_known(s.data,s.size,s.materials,s.material_size);
+                }
                 else s.materials=NULL;
             }
             standin_bytes+=(size_t)head.size+head.material_size;
@@ -378,6 +382,102 @@ static void standins_load(void) {
         }
         fclose(f);
     }
+}
+/* Materials that were read well, whoever's they are: a stand-in or a wrestler with damaged materials gets the ones
+ * that know the names of its parts. */
+enum { POOL=160, POOL_ROOM=32768-REQUEST_BYTES, PART_BYTES=0xf0, PART_NAME=0x70, PART_MATERIALS=0xb0, PARTS_MAX=512,
+       MODEL_PART_COUNT=0x8c, MODEL_PARTS=0xa0 };
+typedef struct { unsigned char *data; uint32_t size, check; int used; } Materials;
+static Materials pool[POOL];
+static int pool_count, pool_next;
+static int same_letter(unsigned char a, unsigned char b) {
+    if (a>='A' && a<='Z') a+=32;
+    if (b>='A' && b<='Z') b+=32;
+    return a==b;
+}
+static int name_letter(unsigned char c) { return (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_'; }
+/* Whether the data has this name as a whole word; capital letters do not matter, as for the game. */
+static int has_name(const unsigned char *data, uint32_t size, const char *name) {
+    const size_t length=strlen(name);
+    if (!length || length>size) return 0;
+    for (uint32_t at=0;at+length<=size;++at) {
+        size_t i=0;
+        while (i<length && same_letter(data[at+i],(unsigned char)name[i])) ++i;
+        if (i==length && (at+length==size || !name_letter(data[at+length])) && (!at || !name_letter(data[at-1]))) return 1;
+    }
+    return 0;
+}
+static uint32_t name_hash(const unsigned char *name, size_t length) {
+    uint32_t hash=2166136261u;
+    for (size_t i=0;i<length;++i) hash=(hash^(name[i]>='A' && name[i]<='Z' ? name[i]+32u : name[i]))*16777619u;
+    return hash ? hash : 1;
+}
+/* How many texts of a model (bones, parts, ...) these materials know. A model has hundreds of texts, so the words of
+ * the materials go into a table first. */
+static int texts_known(const unsigned char *model, uint32_t model_size, const unsigned char *data, uint32_t size) {
+    enum { WORDS=8192 };
+    uint32_t text_size=0, words=0; int known=0;
+    const unsigned char *text=model_chunk(model,model_size,FOURCC('T','E','X','T'),&text_size);
+    uint32_t *table=text && text_size>=8 ? calloc(WORDS,sizeof(*table)) : NULL;
+    if (!table) return 0;
+    for (uint32_t at=0;at<size && words<WORDS/2;) {
+        uint32_t end=at;
+        while (end<size && name_letter(data[end])) ++end;
+        if (end-at>=3) {
+            const uint32_t hash=name_hash(data+at,end-at); uint32_t place=hash%WORDS;
+            while (table[place] && table[place]!=hash) place=(place+1)%WORDS;
+            if (!table[place]) { table[place]=hash; ++words; }
+        }
+        at=end+1;
+    }
+    for (uint64_t at=4+(uint64_t)word(text)*4;at<text_size;) {
+        const size_t length=strnlen((const char *)text+at,(size_t)(text_size-at));
+        if (at+length>=text_size) break;
+        if (length>=3) {
+            const uint32_t hash=name_hash(text+at,length); uint32_t place=hash%WORDS;
+            while (table[place] && table[place]!=hash) place=(place+1)%WORDS;
+            known+=table[place]!=0;
+        }
+        at+=length+1;
+    }
+    free(table);
+    return known;
+}
+/* Gives a stand-in these materials when they know more of its texts than the ones it has. Under the lock. */
+static void standin_bind(int i, const unsigned char *data, uint32_t size) {
+    Standin *s=&standins[i];
+    const int known=texts_known(s->data,s->size,data,size);
+    if (known<=s->known || standin_bytes+size>STANDIN_ALL) return;
+    unsigned char *copy=materials_room(size);
+    if (!copy) return;
+    memcpy(copy,data,size);
+    s->materials=copy; s->material_size=size; s->known=known; standin_bytes+=size;
+    standin_save(i);
+    printf("2K23 stand-in: %d of %u bytes has materials that know %d of its names\n",i,s->size,known);
+}
+static void pool_offer(const unsigned char *data, uint32_t size) {
+    if (!data || size<12 || size>POOL_ROOM) return;
+    uint32_t check=2166136261u;
+    for (uint32_t i=0;i<size;++i) check=(check^data[i])*16777619u;
+    pthread_mutex_lock(&standin_lock);
+    int place=-1;
+    for (int i=0;i<pool_count;++i) if (pool[i].check==check && pool[i].size==size) place=i;
+    if (place<0) {
+        if (pool_count<POOL) {
+            place=pool_count;
+            if ((pool[place].data=materials_room(POOL_ROOM))!=NULL) ++pool_count; else place=-1;
+        } else for (int tries=0;tries<POOL && place<0;++tries) { /* the oldest one that nobody got */
+            if (!pool[pool_next].used) place=pool_next;
+            pool_next=(pool_next+1)%POOL;
+        }
+        if (place>=0) {
+            memcpy(pool[place].data,data,size);
+            memcpy(pool[place].data-REQUEST_BYTES+REQUEST_SIZE,&size,4);
+            pool[place].size=size; pool[place].check=check; pool[place].used=0;
+            for (int i=0;i<standin_count;++i) standin_bind(i,data,size);
+        }
+    }
+    pthread_mutex_unlock(&standin_lock);
 }
 static double size_ratio(uint32_t a, uint32_t b) { return a>b ? (double)a/(b ? b : 1) : (double)b/(a ? a : 1); }
 /* Keeps a healthy model when it is a wrestler's and none of about its size is kept yet. */
@@ -391,15 +491,23 @@ static void standin_offer(uint64_t request, const unsigned char *data, uint32_t 
     if (!bones || size>STANDIN_MAX) return;
     pthread_mutex_lock(&standin_lock);
     standins_load();
-    int known=standin_count==STANDINS || standin_bytes+size>STANDIN_ALL;
-    for (int i=0;i<standin_count && !known;++i) known=size_ratio(standins[i].size,size)<1.25;
-    unsigned char *copy=known ? NULL : runtime_low_map(size,3);
+    /* One of about this size from the last start that has no materials gives its place: this wrestler's come now. */
+    int known=standin_bytes+size>STANDIN_ALL, place=standin_count;
+    for (int i=0;i<standin_count && !known;++i) {
+        if (size_ratio(standins[i].size,size)>=1.25) continue;
+        if (standins[i].materials || standins[i].fresh) known=1;
+        else place=i;
+    }
+    unsigned char *copy=known || place>=STANDINS ? NULL : runtime_low_map(size,3);
     if (copy) {
         memcpy(copy,data,size);
-        standins[standin_count]=(Standin){key,group,size,0,copy,NULL};
+        /* The old data stays: a model of this start may have been made from it. */
+        standins[place]=(Standin){.key=key,.group=group,.size=size,.data=copy,.fresh=1};
         standin_bytes+=size;
-        standin_save(standin_count++);
+        if (place==standin_count) ++standin_count;
         printf("2K23 stand-in: %s kept, %u bytes, %d bones\n",name,size,bones);
+        for (int i=0;i<pool_count;++i) standin_bind(place,pool[i].data,pool[i].size);
+        if (!standins[place].materials) standin_save(place);
     }
     pthread_mutex_unlock(&standin_lock);
 }
@@ -410,8 +518,9 @@ static int standin_use(uint64_t request) {
     standins_load();
     int best=-1; double best_ratio=0;
     for (int i=0;i<standin_count;++i) {
-        const double ratio=size_ratio(standins[i].size,size)*(standins[i].group==group ? 1 : 1.5);
-        if (ratio<=3 && (best<0 || ratio<best_ratio)) { best=i; best_ratio=ratio; }
+        const double sizes=size_ratio(standins[i].size,size);
+        const double ratio=sizes*(standins[i].group==group ? 1 : 1.5)*(standins[i].materials ? 1 : 2);
+        if (sizes<=2.5 && (best<0 || ratio<best_ratio)) { best=i; best_ratio=ratio; }
     }
     if (best>=0) {
         const Standin *s=&standins[best];
@@ -442,25 +551,115 @@ static int standin_of(uint64_t model) {
     pthread_mutex_unlock(&standin_lock);
     return found;
 }
-/* Keeps the materials of a kept model. */
-static void standin_materials(uint64_t model, uint64_t request) {
-    if (!standin_count || standin_of(model)>=0) return;
-    const uint64_t key=request_key(model+MODEL_KEY);
-    const uint32_t size=request_size(request);
+/* The parts of a model object, 0xf0 bytes each. */
+static unsigned char *model_parts(uint64_t model, int *count) {
+    uint64_t parts=0; int32_t number=0;
+    if (model) {
+        memcpy(&number,(const void *)(uintptr_t)(model+MODEL_PART_COUNT),4);
+        memcpy(&parts,(const void *)(uintptr_t)(model+MODEL_PARTS),8);
+    }
+    *count=parts && number>0 && number<=PARTS_MAX ? number : 0;
+    return (unsigned char *)(uintptr_t)parts;
+}
+static const char *part_name(const unsigned char *part) {
+    const char *name; memcpy(&name,part+PART_NAME,8);
+    return name ? name : "";
+}
+static int parts_known(const unsigned char *parts, int count, const unsigned char *data, uint32_t size) {
+    int known=0;
+    for (int i=0;i<count;++i) known+=has_name(data,size,part_name(parts+(size_t)i*PART_BYTES));
+    return known;
+}
+/* Whether a model was made from a stand-in: its parts have no materials and one of the used stand-ins has all names. */
+static int made_from_standin(uint64_t model) {
+    int count, result=0; const unsigned char *parts=model_parts(model,&count);
+    if (!count) return 0;
+    if (standin_of(model)>=0) return 1;
+    for (int i=0;i<count;++i) if (word(parts+(size_t)i*PART_BYTES+PART_MATERIALS)) return 0;
     pthread_mutex_lock(&standin_lock);
-    for (int i=0;i<standin_count;++i) {
-        Standin *s=&standins[i];
-        if (s->key!=key || s->materials || !size || size>STANDIN_MAX || standin_bytes+size>STANDIN_ALL) continue;
-        uint64_t data; memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
-        unsigned char *copy=materials_room(size);
-        if (!copy) break;
-        memcpy(copy,(const void *)(uintptr_t)data,size);
-        s->material_size=size; s->materials=copy; standin_bytes+=size;
-        standin_save(i);
-        printf("2K23 stand-in: materials kept, %u bytes\n",size);
-        break;
+    for (unsigned i=0;i<replaced_count && i<REPLACED && !result;++i) {
+        const Standin *s=&standins[replaced[i].standin]; uint32_t size=0;
+        const unsigned char *text=model_chunk(s->data,s->size,FOURCC('T','E','X','T'),&size);
+        result=text && parts_known(parts,count,text,size)==count;
     }
     pthread_mutex_unlock(&standin_lock);
+    return result;
+}
+/* The names of the parts that were changed for the look-up of the materials; set back right behind it. */
+static _Thread_local struct { unsigned char *part; uint64_t name; } renamed[PARTS_MAX];
+static _Thread_local int renamed_count;
+static void names_back(void) {
+    while (renamed_count) { --renamed_count; memcpy(renamed[renamed_count].part+PART_NAME,&renamed[renamed_count].name,8); }
+}
+/* A request with healthy materials for a model, or 0. Parts that they do not know get those of a part that they
+ * know: a part without materials is not drawn. */
+static uint64_t other_materials(uint64_t model) {
+    static atomic_uint times;
+    int count, best_known=0, unknown=0; unsigned char *parts=model_parts(model,&count);
+    const unsigned char *best=NULL; uint32_t best_size=0;
+    if (!count) return 0;
+    pthread_mutex_lock(&standin_lock);
+    standins_load();
+    for (int i=0;i<standin_count;++i) {
+        if (!standins[i].materials) continue;
+        const int known=parts_known(parts,count,standins[i].materials,standins[i].material_size);
+        if (known>best_known) { best_known=known; best=standins[i].materials; best_size=standins[i].material_size; }
+    }
+    int from=-1;
+    for (int i=0;i<pool_count;++i) {
+        const int known=parts_known(parts,count,pool[i].data,pool[i].size);
+        if (known>best_known) { best_known=known; best=pool[i].data; best_size=pool[i].size; from=i; }
+    }
+    if (from>=0) pool[from].used=1;
+    /* None knows a part of him: then the materials of a stand-in, under a name that they and its model share. */
+    uint64_t good=0;
+    for (int i=0;i<standin_count && !best;++i) {
+        const Standin *s=&standins[i]; uint32_t text_size=0;
+        const unsigned char *text=s->materials ? model_chunk(s->data,s->size,FOURCC('T','E','X','T'),&text_size) : NULL;
+        if (!text || text_size<8) continue;
+        for (uint64_t at=4+(uint64_t)word(text)*4;at<text_size && !best;) {
+            const char *entry=(const char *)text+at;
+            const size_t length=strnlen(entry,(size_t)(text_size-at));
+            if (at+length>=text_size) break;
+            if (length>=3 && strncasecmp(entry,"J_",2) && has_name(s->materials,s->material_size,entry)) {
+                best=s->materials; best_size=s->material_size; good=(uintptr_t)entry;
+            }
+            at+=length+1;
+        }
+    }
+    pthread_mutex_unlock(&standin_lock);
+    if (atomic_fetch_add(&times,1)<24) {
+        printf("2K23 materials: model %016llx with %d parts: healthy ones know %d (%d kept, %u bytes):",
+               (unsigned long long)request_key(model+MODEL_KEY),count,best_known,pool_count,best_size);
+        for (int i=0;i<count && i<12;++i) printf(" %.40s",part_name(parts+(size_t)i*PART_BYTES));
+        printf("\n"); fflush(stdout);
+    }
+    if (!best) return 0;
+    for (int i=0;i<count && !good;++i)
+        if (has_name(best,best_size,part_name(parts+(size_t)i*PART_BYTES))) memcpy(&good,parts+(size_t)i*PART_BYTES+PART_NAME,8);
+    names_back();
+    for (int i=0;i<count;++i) {
+        unsigned char *part=parts+(size_t)i*PART_BYTES;
+        if (has_name(best,best_size,part_name(part))) continue;
+        renamed[renamed_count].part=part;
+        memcpy(&renamed[renamed_count].name,part+PART_NAME,8);
+        memcpy(part+PART_NAME,&good,8);
+        ++renamed_count; ++unknown;
+    }
+    if (unknown) { printf("2K23 materials: %d parts get those of %.40s\n",unknown,(const char *)(uintptr_t)good); fflush(stdout); }
+    return (uintptr_t)best-REQUEST_BYTES;
+}
+/* The closing letters are looked for at every fourth byte from 8 on, as the game does. */
+static int has_end(uint64_t request) {
+    uint64_t data; int32_t size;
+    memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
+    memcpy(&size,(const void *)(uintptr_t)(request+REQUEST_SIZE),4);
+    if (!data) return 0;
+    for (int32_t at=(size-4) & ~3;at>=8;at-=4) {
+        uint32_t letters; memcpy(&letters,(const void *)(uintptr_t)(data+(uint32_t)at),4);
+        if (letters==FOURCC('E','N','D','!')) return 1;
+    }
+    return 0;
 }
 static uint64_t reader_of(uint64_t request) {
     uint64_t type_info, reader;
@@ -515,6 +714,8 @@ static void reader_hook(GuestRegs *regs) {
         }
     } else if (type==FOURCC('M','D','L','!')) {
         standin_offer(request,(const unsigned char *)(uintptr_t)data,request_size(request));
+    } else if (type==FOURCC('M','T','L','s') && has_end(request)) {
+        pool_offer((const unsigned char *)(uintptr_t)data,request_size(request));
     }
     /* The memory of a failed request serves another one now (1: a used place, for the search). */
     _Atomic uint64_t *old=find_failed(request);
@@ -565,28 +766,25 @@ static void note_without(const char *what) {
     const unsigned count=atomic_fetch_add(&times,1)+1;
     if (count<=20 || count%100==0) { printf("2K23 damaged data: model without its %s, %u so far\n",what,count); fflush(stdout); }
 }
-/* The closing letters are looked for at every fourth byte from 8 on, as the game does. */
-static int has_end(uint64_t request) {
-    uint64_t data; int32_t size;
-    memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
-    memcpy(&size,(const void *)(uintptr_t)(request+REQUEST_SIZE),4);
-    if (!data) return 0;
-    for (int32_t at=(size-4) & ~3;at>=8;at-=4) {
-        uint32_t letters; memcpy(&letters,(const void *)(uintptr_t)(data+(uint32_t)at),4);
-        if (letters==FOURCC('E','N','D','!')) return 1;
-    }
-    return 0;
-}
 static void set_materials_hook(GuestRegs *regs) {
     const uint64_t request=regs->gpr[GUEST_RSI], model=regs->gpr[GUEST_RDI];
     if (request && (find_failed(request) || !has_end(request))) {
-        const int i=standin_of(model);
-        if (i>=0 && standins[i].materials) regs->gpr[GUEST_RSI]=(uintptr_t)standins[i].materials-REQUEST_BYTES;
-        else { note_without("materials"); regs->gpr[GUEST_RSI]=0; }
-    } else if (request && model) standin_materials(model,request);
+        regs->gpr[GUEST_RSI]=other_materials(model);
+        if (!regs->gpr[GUEST_RSI]) note_without("materials");
+    } else if (made_from_standin(model)) {
+        /* Materials of the damaged wrestler himself: they stay when they know the parts of the stand-in. */
+        int count=0; const unsigned char *parts=model_parts(model,&count);
+        uint64_t data=0;
+        if (request) memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
+        if (!data || !parts_known(parts,count,(const unsigned char *)(uintptr_t)data,request_size(request))) {
+            const uint64_t other=other_materials(model);
+            if (other) regs->gpr[GUEST_RSI]=other;
+        }
+    }
     start_function(regs,SET_MATERIALS);
 }
 static void set_second_hook(GuestRegs *regs) {
+    names_back(); /* the game calls this right behind the function of the materials */
     if (regs->gpr[GUEST_RSI] && (find_failed(regs->gpr[GUEST_RSI]) || standin_of(regs->gpr[GUEST_RDI])>=0)) {
         note_without("second resource");
         regs->gpr[GUEST_RSI]=0;
