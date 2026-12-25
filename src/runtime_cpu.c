@@ -33,6 +33,7 @@ int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { (void)addre
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { (void)address; (void)bytes; (void)size; return 0; }
 void guest_cpu_allow_null(uintptr_t limit, void *const *functions, unsigned count) { (void)limit; (void)functions; (void)count; }
 int guest_cpu_null_place(unsigned index, uint64_t *rip, uint64_t *count) { (void)index; (void)rip; (void)count; return 0; }
+int guest_cpu_ahead(void) { return 0; }
 uint64_t guest_cpu_tsc(void) { return __rdtsc(); }
 #ifndef _WIN32
 void guest_cpu_set_gs(void *base) {

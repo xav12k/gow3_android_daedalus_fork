@@ -83,6 +83,10 @@ typedef void (*GuestHook)(GuestRegs *regs);
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook);
 /* Other bytes in the game's code (constants). 1: written. */
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size);
+/* 1: the game's code was translated ahead of time (cpu/aot). Hooks then work only at the places its library was built with
+ * (tools/android/aot/hooks.txt), nothing is written into the code, and a hook that calls a function of the game does so with
+ * guest_cpu_call. A patch needs a group in tools/android/aot/patches.txt. */
+int guest_cpu_ahead(void);
 /* The guest's time stamp counter (RDTSC) and its frequency in Hz. */
 uint64_t guest_cpu_tsc(void);
 uint64_t guest_cpu_tsc_frequency(void);

@@ -1,0 +1,49 @@
+name: Ahead-of-time translation check
+
+on:
+  push:
+    branches: [wwe2k23-aot-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  translate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: The compiler of the app, for a PC (the same version and sources)
+        run: |
+          base=https://github.com/ducvd89/Bloodborne-android-rebuild-tool/releases/download/v1.3.0
+          mkdir tool && cd tool
+          curl -fL --retry 3 -o tool.AppImage "$base/Bloodborne-Android-Rebuild-Tool-x86_64.AppImage"
+          chmod +x tool.AppImage && ./tool.AppImage --appimage-extract > /dev/null
+          find squashfs-root -type f | head -60
+      - name: The compiler of the app, for phones
+        run: |
+          bash tools/android/aot/fetch_compiler.sh out/aot-compiler
+          ls -R out/aot-compiler | head -60; cat out/aot-compiler/VERSION; file out/aot-compiler/libbbrecomp.so
+          readelf -dW out/aot-compiler/libbbrecomp.so | grep NEEDED
+      - name: Translate the made-up program
+        run: |
+          bash tools/android/bionic/build_prepare.sh host
+          compiler=$(find tool/squashfs-root -type f -name 'bb-recomp*' -perm -u+x | head -1)
+          python3 tests/aot/check.py build out/aot-check --compiler "$PWD/$compiler" --bundle "$PWD/out/aot-compiler/bundle"
+          readelf -dW out/aot-check/libaot.so | grep -E 'NEEDED|SONAME'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aot-check
+          path: out/aot-check
+  run:
+    needs: translate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aot-check
+          path: out/aot-check
+      - run: python3 tests/aot/check.py run out/aot-check

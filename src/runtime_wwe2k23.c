@@ -671,7 +671,14 @@ static uint64_t reader_of(uint64_t request) {
     memcpy(&reader,(const void *)(uintptr_t)(type_info+8),8);
     return reader;
 }
+static void result_hook(GuestRegs *regs);
 static void call_reader(GuestRegs *regs, uint64_t request) {
+    if (guest_cpu_ahead()) { /* a function calls another one only itself there: the call from here, and what follows it */
+        regs->gpr[GUEST_RDI]=request;
+        regs->gpr[GUEST_RAX]=guest_cpu_call(reader_of(request),1,&request);
+        result_hook(regs);
+        return;
+    }
     const uint64_t back=(uintptr_t)image+READER_RETURN;
     regs->gpr[GUEST_RDI]=request;
     regs->gpr[GUEST_RSP]-=8;
@@ -901,6 +908,12 @@ static void change_size_hook(GuestRegs *regs) {
     regs->gpr[GUEST_RCX]=word(image+SIZE_COUNT);
     regs->rip=(uintptr_t)image+CHANGE_SIZE+6;
 }
+/* Translated ahead of time, the numbers cannot be changed in the code: they go into the registers in front of the place that stores them. */
+enum { SIZE_STORE=SIZE_CODE+33 }; /* mov [width],ecx */
+static void store_size_hook(GuestRegs *regs) {
+    regs->gpr[GUEST_RCX]=picture_width;
+    regs->gpr[GUEST_RDX]=picture_height;
+}
 static void set_picture_size(const char *wanted) {
     unsigned width=0, height=0;
     if (wanted && *wanted && strcmp(wanted,"960x540")) {
@@ -928,7 +941,9 @@ static void set_picture_size(const char *wanted) {
     const uint32_t w=width, h=height;
     picture_width=w; picture_height=h;
     memcpy(bytes+1,&w,4); memcpy(bytes+6,&w,4); memcpy(bytes+11,&h,4); memcpy(bytes+26,&h,4);
-    printf("2K23 picture: %ux%u %s at 0x%llx\n",width,height,guest_cpu_patch((uintptr_t)code,bytes,sizeof(bytes)) ? "set" : "could not be set",
+    const int set=guest_cpu_ahead() ? code==image+SIZE_CODE && guest_cpu_hook((uintptr_t)image+SIZE_STORE,6,store_size_hook)
+                                    : guest_cpu_patch((uintptr_t)code,bytes,sizeof(bytes));
+    printf("2K23 picture: %ux%u %s at 0x%llx\n",width,height,set ? "set" : "could not be set",
            (unsigned long long)(code-image));
     printf("2K23 picture: list of sizes %s\n",same(TAKE_SIZE,take_size_bytes,sizeof(take_size_bytes)) && same(CHANGE_SIZE,change_size_bytes,sizeof(change_size_bytes)) &&
            guest_cpu_hook((uintptr_t)image+TAKE_SIZE,7,take_size_hook) && guest_cpu_hook((uintptr_t)image+CHANGE_SIZE,6,change_size_hook) ? "watched" : "not watched");
