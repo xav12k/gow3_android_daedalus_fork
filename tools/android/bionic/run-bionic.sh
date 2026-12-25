@@ -52,8 +52,8 @@ echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
 # In a match the phone tries new speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
-# 14: those that were faster in the first test (2026-12-25) are always on.
-export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-14}
+# 14: those that were faster in the first test (2026-12-25) are always on; 64: sharper textures (GOW3_MIP_BIAS).
+export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-78}
 # WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
 if [ -z "${GOW3_GAME_RES:-}" ]; then
  case "$(setting render_resolution)" in
@@ -139,13 +139,14 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
     --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}"
 
 
-# Two threads for the drawing (gow3_two_threads.h): tried in every match, as long as the game does not stop
-# with them. A new version of the app tries them again.
+# Two threads for the drawing (gow3_two_threads.h), off: at the 30 FPS of WWE 2K23 they only cost memory and heat
+# (test of 2026-12-25). GOW3_TRY_TWO_THREADS=1 tries them in every match, as long as the game does not stop with
+# them. A new version of the app tries them again.
 two_threads="$out/two-threads"
 two_threads_for=$(stat -c %s-%Y "$runtime/lib/libgow3gpu.so" 2>/dev/null || echo unknown)
 [ "$(cat "$two_threads.version" 2>/dev/null || true)" = "$two_threads_for" ] || rm -f "$two_threads.state"
 echo "$two_threads_for" > "$two_threads.version"
-if [ -z "${GOW3_DRAW_PIPE:-}" ]; then
+if [ -z "${GOW3_DRAW_PIPE:-}" ] && [ "${GOW3_TRY_TWO_THREADS:-0}" = 1 ]; then
  case "$(cat "$two_threads.state" 2>/dev/null || true)" in
   trying|stopped)
    echo "Two drawing threads: off, the game stopped with them last time"
@@ -154,7 +155,7 @@ if [ -z "${GOW3_DRAW_PIPE:-}" ]; then
   *) GOW3_DRAW_PIPE=try ;;
  esac
 fi
-export GOW3_DRAW_PIPE GOW3_DRAW_PIPE_STATE="$two_threads.state"
+export GOW3_DRAW_PIPE=${GOW3_DRAW_PIPE:-0} GOW3_DRAW_PIPE_STATE="$two_threads.state"
 # Now and then the second thread's copy of the registers is compared with the first one's.
 export GOW3_PIPE_VERIFY=${GOW3_PIPE_VERIFY:-1009}
 

@@ -123,6 +123,7 @@ enum : std::uint32_t {
     FineFlips = 4,   ///< a late picture is shown within a quarter of a vblank (videoout driver)
     DeepQueue = 8,   ///< 32 submissions in flight instead of 8 (scheduler)
     LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp): brought nothing
+    SharpTextures = 64, ///< GOW3_MIP_BIAS for the scene (rasterizer)
     TwoThreads = 32, ///< with GOW3_DRAW_PIPE=try: draws are prepared on a second thread (gow3_two_threads.h)
 };
 inline std::atomic<std::uint32_t> active{[] {

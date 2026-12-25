@@ -1637,7 +1637,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             const char* env = std::getenv("GOW3_MIP_BIAS");
             return env ? std::clamp(std::strtof(env, nullptr), -2.0f, 0.0f) : 0.0f;
         }();
-        sampler_lod_bias = small_picture_bias;
+        sampler_lod_bias = Gow3Tune::On(Gow3Tune::SharpTextures) ? small_picture_bias : 0.0f;
     }
 
     bool uses_dma = false;
@@ -3759,10 +3759,12 @@ void Rasterizer::OnGameFrame() {
     static const std::uint32_t base = Gow3Tune::active.load();
     // Two threads for the drawing, as Bloodborne-Android has it; it stays on when it is faster.
     static const bool trial = draw_pipe && Gow3TwoThreads::OnTrial();
-    static const std::array<Step, 3> steps{{{"one drawing thread", base},
-                                            {trial ? "two drawing threads" : "one drawing thread",
-                                             trial ? base | Gow3Tune::TwoThreads : base},
-                                            {"one drawing thread", base}}};
+    // Else: what the sharper textures cost the graphics chip.
+    static const std::array<Step, 3> steps{{{"as now", base},
+                                            {trial ? "two drawing threads" : "plain textures",
+                                             trial ? base | Gow3Tune::TwoThreads
+                                                   : base & ~std::uint32_t(Gow3Tune::SharpTextures)},
+                                            {"as now", base}}};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
         return env && env[0] == '1' && Gow3Stats::enabled;

@@ -30,7 +30,7 @@ class TwoThreads(unittest.TestCase):
         end = SCRIPT.index('# Now and then the second thread')
         after = SCRIPT[SCRIPT.index('# A crash (not a stop from outside'):]
         script = f'''set -eu
-out={out}; runtime={lib}
+out={out}; runtime={lib}; GOW3_TRY_TWO_THREADS=1
 {SCRIPT[begin:end]}
 echo "pipe=$GOW3_DRAW_PIPE"
 sh -c '[ -z "{state}" ] || [ "$GOW3_DRAW_PIPE" = 0 ] || echo {state} > "$GOW3_DRAW_PIPE_STATE"; exit {code}' && code=0 || code=$?

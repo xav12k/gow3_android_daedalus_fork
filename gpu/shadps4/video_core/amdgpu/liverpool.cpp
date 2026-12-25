@@ -7,6 +7,9 @@
 #include <sys/resource.h>
 #endif
 #include <time.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include "gow3_copy.h"
 #include "gow3_toggles.h"
 #include <cstdio>
@@ -124,8 +127,24 @@ void Liverpool::ProcessCommands() {
     }
 }
 
+/// gow3: packets decoded so far (GPU command thread only): tells waiting from working.
+static u64 packets_decoded = 0;
+
+/// gow3: every queue waits for a value that the game or the recording thread has yet to write. Asking again and
+/// again kept a core of the phone at full clock (WWE 2K23: more than half of this thread's time).
+static void WaitForLabels() {
+    const auto start = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(std::chrono::microseconds(30));
+    Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - start).count(),
+                                     std::memory_order_relaxed);
+}
+
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
+#ifdef __linux__
+    prctl(PR_SET_TIMERSLACK, 2000ul); // WaitForLabels: 30 us, not 80
+#endif
 #ifndef _WIN32
     if (clockid_t clock; pthread_getcpuclockid(pthread_self(), &clock) == 0) {
         Gow3Stats::gpu_thread_clock.store(static_cast<int>(clock));
@@ -157,10 +176,20 @@ void Liverpool::Process(std::stop_token stoken) {
 
         curr_qid = -1;
 
+        u64 packets_seen = ~u64{0};
+        u32 rounds_waiting = 0;
         while (num_submits || num_commands) {
             ProcessCommands();
 
             curr_qid = (curr_qid + 1) % num_mapped_queues;
+            if (curr_qid == 0) { // a round over all queues
+                if (packets_decoded != packets_seen) {
+                    packets_seen = packets_decoded;
+                    rounds_waiting = 0;
+                } else if (++rounds_waiting > 64) {
+                    WaitForLabels();
+                }
+            }
 
             auto& queue = mapped_queues[curr_qid];
 
@@ -469,6 +498,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
     FIBER_ENTER(ccb_task_name);
 
     while (!ccb.empty()) {
+        ++packets_decoded;
         ProcessCommands();
 
         const auto* header = reinterpret_cast<const PM4Header*>(ccb.data());
@@ -801,6 +831,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
 
     const auto base_addr = reinterpret_cast<uintptr_t>(dcb.data());
     while (!dcb.empty()) {
+        ++packets_decoded;
         ProcessCommands();
 
         const auto* header = reinterpret_cast<const PM4Header*>(dcb.data());
@@ -1465,6 +1496,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
     auto base_addr = reinterpret_cast<VAddr>(acb.data());
     size_t acb_size = acb.size_bytes();
     while (!acb.empty()) {
+        ++packets_decoded;
         ProcessCommands();
         if (rasterizer) {
             rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute); // gow3: compute work uses the caches
