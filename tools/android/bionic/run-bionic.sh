@@ -74,6 +74,10 @@ if [ -z "${GOW3_MIP_BIAS:-}" ]; then
  case "$GOW3_GAME_RES" in 1920x*|1600x*) GOW3_MIP_BIAS=0 ;; 1280x*) GOW3_MIP_BIAS=-0.4 ;; *) GOW3_MIP_BIAS=-0.6 ;; esac
 fi
 export GOW3_MIP_BIAS
+# "Fast pictures": the driver is told which formats a picture is used in, so it can store it in tiles and compressed
+# (image_formats.h). Off in the settings: as before 2026-12-25.
+case "$(setting picture_storage)" in 0) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-0} ;; *) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-1} ;; esac
+export GOW3_FORMAT_LISTS
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"

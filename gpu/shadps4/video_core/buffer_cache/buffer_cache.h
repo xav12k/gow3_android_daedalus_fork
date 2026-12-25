@@ -61,14 +61,14 @@ public:
         return &gds_buffer;
     }
 
-    /// Retrieves the device local DBA page table buffer.
+    /// Retrieves the device local DBA page table buffer. gow3: null without GOW3_DIRECT_MEMORY_ACCESS.
     [[nodiscard]] Buffer* GetBdaPageTableBuffer() noexcept {
         return bda_pagetable_buffer.get();
     }
 
     /// Retrieves the fault buffer.
     [[nodiscard]] Buffer* GetFaultBuffer() noexcept {
-        return fault_manager->GetFaultBuffer();
+        return fault_manager ? fault_manager->GetFaultBuffer() : nullptr;
     }
 
     /// Retrieves the stream buffer.

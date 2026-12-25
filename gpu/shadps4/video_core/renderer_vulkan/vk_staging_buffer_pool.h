@@ -96,6 +96,7 @@ private:
     u64 frame = 0;
     Clock::time_point now = Clock::now(); ///< gow3: at the last TickFrame
     Clock::time_point last_print{};
+    u64 last_print_frames = 0, last_print_stream = 0; ///< Gow3Stats::gpu_frames, Gow3Memory::stream_bytes then
 };
 
 } // namespace Vulkan

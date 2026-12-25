@@ -91,6 +91,10 @@ public:
 
     void SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing = true);
 
+    /// gow3: gives a colour image a backing that can be viewed as `wanted` too, with its contents
+    /// (VideoCore::ImageFormats). Views of the old backing stay valid for the draw at hand.
+    void WidenFormats(VideoCore::Image* image, vk::Format wanted);
+
     void AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size,
                       vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access);
 
@@ -120,6 +124,7 @@ private:
     StagingBufferPool staging_pool;
     BarrierTracker barrier_tracker;
     VideoCore::Image::Barriers image_barriers;
+    std::vector<std::pair<VideoCore::UniqueImage, u64>> retired_images; ///< and the tick that frees them
     vk::MemoryBarrier2 memory_barrier{};
     // gow3: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
     // contained range is a no-op, and draws re-bind the same ranges constantly.

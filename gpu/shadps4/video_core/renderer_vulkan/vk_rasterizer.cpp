@@ -2196,10 +2196,13 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 }
             } else if (desc.buffer_type == Shader::BufferType::BdaPagetable) {
                 const auto* bda_buffer = buffer_cache.GetBdaPageTableBuffer();
-                buffer_infos.emplace_back(bda_buffer->Handle(), 0, bda_buffer->SizeBytes());
+                bda_buffer ? buffer_infos.emplace_back(bda_buffer->Handle(), 0, bda_buffer->SizeBytes())
+                           : buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
             } else if (desc.buffer_type == Shader::BufferType::FaultBuffer) {
                 const auto* fault_buffer = buffer_cache.GetFaultBuffer();
-                buffer_infos.emplace_back(fault_buffer->Handle(), 0, fault_buffer->SizeBytes());
+                fault_buffer
+                    ? buffer_infos.emplace_back(fault_buffer->Handle(), 0, fault_buffer->SizeBytes())
+                    : buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
             } else if (desc.buffer_type == Shader::BufferType::SharedMemory) {
                 auto& lds_buffer = buffer_cache.GetStreamBuffer();
                 const auto& cs_program = CsRegs();
@@ -3801,16 +3804,14 @@ void Rasterizer::OnGameFrame() {
     static const std::uint32_t base = Gow3Tune::active.load();
     // Two threads for the drawing, as Bloodborne-Android has it; it stays on when it is faster.
     static const bool trial = draw_pipe && Gow3TwoThreads::OnTrial();
-    // Else: what the game's own renderer costs when it knows that a match runs at 30 (WWE 2K23).
     static const std::array<Step, 3> steps{{{"as now", base},
-                                            {trial ? "two drawing threads" : "renderer knows of 30",
-                                             base | (trial ? Gow3Tune::TwoThreads : Gow3Tune::RendererAt30)},
+                                            {"two drawing threads", base | Gow3Tune::TwoThreads},
                                             {"as now", base}}};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
         return env && env[0] == '1' && Gow3Stats::enabled;
     }();
-    static Test<3> test{steps, ~0u};
+    static Test<3> test{steps, ~0u, trial ? steps.size() : 1};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;

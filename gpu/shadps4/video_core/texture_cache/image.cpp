@@ -10,6 +10,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/texture_cache/image_formats.h"
 
 #include <vk_mem_alloc.h>
 
@@ -191,7 +192,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
                             ? image_format_properties.value.imageFormatProperties.sampleCounts
                             : vk::SampleCountFlagBits::e1;
 
-    const vk::ImageCreateInfo image_ci = {
+    vk::ImageCreateInfo image_ci = {
         .flags = flags,
         .imageType = ConvertImageType(info.type),
         .format = supported_format,
@@ -207,6 +208,13 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         .usage = usage_flags,
         .initialLayout = vk::ImageLayout::eUndefined,
     };
+    if (!info.props.is_depth) {
+        image_ci.pNext = ImageFormats::Narrow(supported_format);
+        if (image_ci.pNext && info.props.is_block) {
+            // No block format can be written; WidenForView gives the image back its full usage.
+            image_ci.usage &= ~vk::ImageUsageFlagBits::eStorage;
+        }
+    }
 
     backing = &backing_images.emplace_back();
     backing->num_samples = info.num_samples;
@@ -236,10 +244,29 @@ ImageView& Image::FindView(const ImageViewInfo& view_info, bool ensure_guest_sam
         const auto view_id = backing->image_view_ids[backing->last_view];
         return (*slot_image_views)[view_id];
     }
+    if (WidenForView(view_info)) { // the texture cache asks for it earlier (FindImage)
+        return FindView(view_info, ensure_guest_samples);
+    }
     const auto view_id = slot_image_views->insert(runtime->GetInstance(), view_info, *this);
     backing->image_view_infos.emplace_back(view_info);
     backing->image_view_ids.emplace_back(view_id);
     return (*slot_image_views)[view_id];
+}
+
+bool Image::WidenForView(const ImageViewInfo& view_info) {
+    if (!backing || !backing->image.image_ci.pNext) {
+        return false;
+    }
+    const auto& image_ci = backing->image.image_ci;
+    const auto format = ImageView::HostFormat(runtime->GetInstance(), view_info, *this);
+    const bool writable = !view_info.is_storage ||
+                          image_ci.usage & vk::ImageUsageFlagBits::eStorage ||
+                          !(usage_flags & vk::ImageUsageFlagBits::eStorage);
+    if (writable && ImageFormats::Allows(image_ci.pNext, format)) {
+        return false;
+    }
+    runtime->WidenFormats(this, format);
+    return true;
 }
 
 void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::AccessFlags2 dst_mask,

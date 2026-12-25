@@ -202,15 +202,22 @@ void StagingBufferPool::PrintMemory() {
         }
     }
     const auto mib = [](u64 bytes) { return static_cast<unsigned long long>(bytes >> 20); };
+    const u64 stream = Gow3Memory::stream_bytes.load(std::memory_order_relaxed);
+    const u64 frames = Gow3Stats::gpu_frames.load(std::memory_order_relaxed);
+    const double stream_mib = double(stream - last_print_stream) /
+                              double(std::max<u64>(frames - last_print_frames, 1)) / double(1_MB);
+    last_print_stream = stream;
+    last_print_frames = frames;
     std::printf("Graphics memory: %llu MiB in all; %llu textures and targets %llu MiB, copies of game buffers "
-                "%llu MiB, uploads %llu + %llu MiB, conversions %llu + %llu MiB, downloads %llu + %llu MiB\n",
+                "%llu MiB, uploads %llu + %llu MiB, conversions %llu + %llu MiB, downloads %llu + %llu MiB; small data "
+                "%.1f MiB a picture\n",
                 mib(instance.CanReportMemoryUsage() ? instance.GetDeviceMemoryUsage() : 0),
                 static_cast<unsigned long long>(Gow3Memory::images.load(std::memory_order_relaxed)),
                 mib(Gow3Memory::image_bytes.load(std::memory_order_relaxed)),
                 mib(Gow3Memory::arena_bytes.load(std::memory_order_relaxed)), mib(ring[u32(MemoryType::HostUncached)]),
                 mib(large[u32(MemoryType::HostUncached)]), mib(ring[u32(MemoryType::DeviceLocal)]),
                 mib(large[u32(MemoryType::DeviceLocal)]), mib(ring[u32(MemoryType::HostCached)]),
-                mib(large[u32(MemoryType::HostCached)]));
+                mib(large[u32(MemoryType::HostCached)]), stream_mib);
 }
 
 bool StagingBufferPool::Idle(u64 last_used_frame, Clock::time_point last_used, u64 idle_frames) const {

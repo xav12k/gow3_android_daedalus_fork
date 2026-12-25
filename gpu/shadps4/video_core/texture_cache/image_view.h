@@ -52,6 +52,10 @@ struct ImageView {
     ImageView(ImageView&&) = default;
     ImageView& operator=(ImageView&&) = default;
 
+    /// gow3: the format a view of a colour image is created with (image_formats.h).
+    static vk::Format HostFormat(const Vulkan::Instance& instance, const ImageViewInfo& info,
+                                 const Image& image);
+
     ImageViewInfo info;
     vk::UniqueImageView image_view;
 };

@@ -470,6 +470,12 @@ internal fun GraphicsSettings(
             saveAll(mapOf("fsr1" to u.fsr1, "rcas" to u.rcas))
         }
         SettingsHeading("More")
+        SegmentRow(
+            "picture_storage", focus, "Fast pictures",
+            listOf("1" to "On", "0" to "Off"),
+            iniOr(ini, "picture_storage", "1"),
+            "Less work for the graphics chip. Turn it off only if the picture is broken.",
+        ) { save("picture_storage", it) }
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)
         ParamSegmentRow("anisotropy", "Texture filtering", ini, focus, save = saveKey)

@@ -46,6 +46,43 @@ namespace VideoCore {
 constexpr size_t PM_PAGE_SIZE = 4_KB;
 constexpr size_t PM_PAGE_BITS = 12;
 
+/// gow3: one state for each page of the 1 TiB a game may use: 512 MiB. As an array in Impl it was cleared with
+/// the object at every start, so all of it took memory (phones moved it to swap, and a match of WWE 2K23
+/// loaded that much slower). Fresh pages of the system are zero and only those that are used take memory:
+/// about 2.5 MiB for a game with 5 GiB.
+class PageStates {
+public:
+    explicit PageStates(size_t count) : bytes{count * sizeof(PageState)} {
+#ifdef _WIN64
+        states = static_cast<PageState*>(
+            VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        ASSERT_MSG(states, "No address space for the page states");
+#else
+        void* const memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        ASSERT_MSG(memory != MAP_FAILED, "No address space for the page states");
+        states = static_cast<PageState*>(memory);
+#endif
+    }
+    ~PageStates() {
+#ifdef _WIN64
+        VirtualFree(states, 0, MEM_RELEASE);
+#else
+        munmap(states, bytes);
+#endif
+    }
+    PageStates(const PageStates&) = delete;
+    PageStates& operator=(const PageStates&) = delete;
+
+    PageState& operator[](size_t page) noexcept {
+        return states[page];
+    }
+
+private:
+    PageState* states;
+    size_t bytes;
+};
+
 struct PageManager::Impl {
     using PageState = VideoCore::PageState;
 
@@ -222,7 +259,7 @@ struct PageManager::Impl {
         release_pending();
     }
 
-    std::array<PageState, NUM_ADDRESS_PAGES> cached_pages{};
+    PageStates cached_pages{NUM_ADDRESS_PAGES};
 #ifdef PTHREAD_ADAPTIVE_MUTEX_INITIALIZER_NP
     using LockType = Common::AdaptiveMutex;
 #else

@@ -21,6 +21,7 @@
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/texture_cache/image_formats.h"
 
 #include <algorithm>
 #include <array>
@@ -228,6 +229,7 @@ void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
 
     const vk::Format format = swapchain.GetSurfaceFormat().format;
     const vk::ImageCreateInfo image_info = {
+        .pNext = VideoCore::ImageFormats::Narrow(format), // gow3: its only view is the one below
         .flags = vk::ImageCreateFlagBits::eMutableFormat,
         .imageType = vk::ImageType::e2D,
         .format = format,

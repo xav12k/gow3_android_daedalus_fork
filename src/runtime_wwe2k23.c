@@ -693,10 +693,14 @@ static void set_picture_size(const char *wanted) {
  * MATCH_30 from there on, also at the next start (GOW3_RATE_STATE).
  *
  * In a match the step in seconds is the time that has really passed, in whole 1/60 s: 2 at 30 pictures per second, 2 or 3 in turns
- * at 25. Not more than MOST_STEPS, below 20 it gets slower: longer steps are not safe for the physics. Ropes, cloth and the
- * renderer read copies of ours (OUR_...), in the unused end of the last page of the game's data: ropes and cloth never take a longer
- * step than 1/30 s, the renderer works as at 60 in a match, as heavy as before, and the picture output never waits for a second
- * refresh of the screen itself: the port spaces the pictures (gow3gpu_cap_frame_rate).
+ * at 25. Not more than MOST_STEPS, below 20 it gets slower: longer steps are not safe for the physics. About 420 places ask for the
+ * steps per picture with the same few instructions (0xe8d7da): FREE_TICKS if it is above 0 and the byte at 0x511b414 is 0, else TICKS.
+ * The game leaves FREE_TICKS at 0; in a match the real steps stand there, so that what counts with them keeps its speed too when the
+ * phone does not reach 30.
+ * Ropes, cloth and the renderer read copies of ours (OUR_...), in the unused end of the last page of the game's data: ropes and cloth
+ * never take a longer step than 1/30 s, the renderer works as at 60 while a match is drawn, also in its scenes (when it knew of 30, a
+ * picture took an Adreno 725 34 to 37 ms, in earlier matches 28 to 33), and the picture output never waits for a second refresh of
+ * the screen itself: the port spaces the pictures (gow3gpu_cap_frame_rate).
  * GOW3_REAL_TIME=0 leaves the game alone. */
 enum { LOOP=0xab295c, LOOP_NEXT=0xab2963, LOOP_VALUE=0x42f8040, LOCK_CHECK=0xdf3375,
     RATE_NUMBER=0x511b3d8, RATE_LOCK=0x511b3dc, STEP_VALUE=0x511b3e0, RATE_FLOAT=0x511b3e4, RATE_MS=0x511b3e8, RATE_WHOLE_MS=0x511b3ec,
@@ -853,7 +857,7 @@ static void follow_plan(double now, int slow) {
 }
 static void next_picture(double now) {
     static double last, behind, average=1/60.0;
-    static float written; /* the step that stands there */
+    static float written, written_ticks; /* the step that stands there */
     static int slow;
     const double passed=now-last;
     last=now;
@@ -867,22 +871,23 @@ static void next_picture(double now) {
     const int number=int_at(RATE_NUMBER);
     const float rate=float_at(RATE_FLOAT);
     int our_number=number, our_render=number;
-    float our_rate=rate;
+    float our_rate=rate, ticks=0;
     unsigned steps=1;
     if (match && number>=24 && number<=60 && near_to((double)own_step*number,1)) {
         steps=runtime_wwe2k23_steps(passed,1/60.0,&behind);
+        ticks=(float)steps;
         if (steps>1 || number<60) {
             step=(float)steps/60;
             uint32_t bits; memcpy(&bits,&step,4); ++bits; memcpy(&step,&bits,4); /* a hair more: never the same as the game's own */
         }
         if (slow && number>30) our_number=30;
         if (near_to((double)rate,number)) our_rate=steps>1 ? 30 : 60; /* cloth: never a longer step than the game's own */
-        uint64_t scene; memcpy(&scene,image+SCENE,8);
-        int kind=0; if (scene) memcpy(&kind,(const void *)(uintptr_t)(scene+SCENE_KIND),4);
-        if (kind!=1 && !gow3gpu_renderer_at_30()) our_render=60;
+        if (!gow3gpu_renderer_at_30()) our_render=60;
     } else behind=0;
     set_float(STEP_VALUE,step);
     written=step;
+    const float free_ticks=float_at(FREE_TICKS);
+    if (!memcmp(&free_ticks,&written_ticks,4)) { set_float(FREE_TICKS,ticks); written_ticks=ticks; } /* else it is the game's */
     set_int(OUR_NUMBER,our_number); set_float(OUR_RATE,our_rate); set_int(OUR_RENDER,our_render);
     set_int(OUR_OUTPUT,number==30 && rate_state.capped ? 60 : number);
     atomic_fetch_add(&loops,1); atomic_fetch_add(&loop_steps,steps);
@@ -939,7 +944,7 @@ static void print_code(uint64_t row) {
 static int code_wanted(void) {
     const char *state=getenv("GOW3_RATE_STATE");
     char path[1024];
-    if (!state || !*state || snprintf(path,sizeof(path),"%s.code",state)>=(int)sizeof(path)) return 1;
+    if (!state || !*state || snprintf(path,sizeof(path),"%s.code-2",state)>=(int)sizeof(path)) return 1;
     int starts=0;
     FILE *f=fopen(path,"r");
     if (f) { if (fscanf(f,"%d",&starts)!=1) starts=0; fclose(f); }
@@ -947,6 +952,7 @@ static int code_wanted(void) {
     if ((f=fopen(path,"w"))) { fprintf(f,"%d\n",starts+1); fclose(f); }
     return 1;
 }
+static void list_names(void);
 /* Every place of the game that uses its frame rate, for the full log, with the code around: first the switch and the steps per
  * picture, then what the renderer does, where the numbers are set, and the rest. */
 static void list_clock_users(void) {
@@ -975,6 +981,7 @@ static void list_clock_users(void) {
     for (unsigned i=0;i<sizeof(fields)/sizeof(*fields);++i) if (fields[i]) printf(" %x: %u",(unsigned)(FIRST+i*4)&0xfff,fields[i]);
     printf("\n");
     if (code_wanted()) {
+        list_names();
         for (unsigned i=0;i<count;++i) printf("Clock place: 0x%x op %02x uses 0x%x\n",uses[i].at,uses[i].op,uses[i].place);
         unsigned rows=0;
         for (unsigned order=0;order<4;++order) for (unsigned i=0;i<count;++i) {
@@ -985,10 +992,61 @@ static void list_clock_users(void) {
                 print_code(row*ROW);
             }
         }
-        static const uint32_t more[][2]={{0x1b30700,0x1b30c40},{0x1b36500,0x1b36800},{0x2c06b00,0x2c07040}}; /* start, console, picture output */
+        /* start, console, picture output, and what reads missing data ten times per picture */
+        static const uint32_t more[][2]={{0x1b30700,0x1b30c40},{0x1b36500,0x1b36800},{0x2c06b00,0x2c07040},
+            {0x2dc5200,0x2dc5480},{0x2dc6c00,0x2dc7100},{0x2dbf880,0x2dbfa40}};
         for (unsigned i=0;i<sizeof(more)/sizeof(*more);++i) for (uint64_t row=more[i][0]/ROW;row*ROW<more[i][1] && (row+1)*ROW<=end;++row) print_code(row*ROW);
     }
     free(printed); free(uses);
+}
+/* Names in the game that sound like what a picture costs (audience, shadows, blur, ...), with the places that use them, for the full
+ * log: what a phone could do without has to be found first. */
+static int costly_name(const char *text, unsigned length) {
+    static const char *const words[]={"crowd","audience","spectator","density","lod","quality","detail","shadow","ssao","occlusion",
+        "reflect","ssr","blur","dof","depthoffield","bloom","antialias","taa","fxaa","msaa","tonemap","resolution","upscal","hair",
+        "cloth","particle","fps","framerate","frame_rate","movie","video","lightcount","maxlight","volumetric","godray","hdr"};
+    char lower[96];
+    if (length>=sizeof(lower)) return 0;
+    for (unsigned i=0;i<length;++i) lower[i]=(char)(text[i]>='A' && text[i]<='Z' ? text[i]+32 : text[i]);
+    lower[length]=0;
+    for (unsigned i=0;i<sizeof(words)/sizeof(*words);++i) if (strstr(lower,words[i])) return 1;
+    return 0;
+}
+static void list_names(void) {
+    enum { MOST=2500, PLACES=3 };
+    typedef struct { uint32_t at, length, users[PLACES], used; } Name;
+    const uint64_t end=code_size<DATA_END ? code_size : DATA_END;
+    if (end<=CODE_END) return;
+    Name *const names=malloc(MOST*sizeof(*names));
+    unsigned char *const starts=calloc((end-CODE_END)/8+1,1); /* one bit for each byte: does a name start here? */
+    if (!names || !starts) { free(names); free(starts); return; }
+    unsigned count=0;
+    for (uint64_t at=CODE_END;at<end && count<MOST;) {
+        uint64_t stop=at;
+        while (stop<end && image[stop]>=0x20 && image[stop]<0x7f) ++stop;
+        if (stop<end && !image[stop] && stop-at>=4 && costly_name((const char *)image+at,stop-at<96 ? (unsigned)(stop-at) : 96)) {
+            names[count++]=(Name){.at=(uint32_t)at,.length=(uint32_t)(stop-at)};
+            starts[(at-CODE_END)/8]|=(unsigned char)(1u<<((at-CODE_END)%8));
+        }
+        at=stop+1;
+    }
+    for (uint64_t at=4;at+4<=CODE_END;++at) { /* lea register,[name] */
+        if (image[at-2]!=0x8d || (image[at-1] & 0xc7)!=0x05) continue;
+        int32_t distance; memcpy(&distance,image+at,4);
+        const int64_t place=(int64_t)at+4+distance;
+        if (place<CODE_END || place>=(int64_t)end || !(starts[(place-CODE_END)/8]>>((place-CODE_END)%8) & 1)) continue;
+        unsigned low=0, high=count;
+        while (high-low>1) { const unsigned middle=(low+high)/2; if (names[middle].at<=(uint64_t)place) low=middle; else high=middle; }
+        if (names[low].used<PLACES) names[low].users[names[low].used]=(uint32_t)(at-3);
+        ++names[low].used;
+    }
+    printf("Names: %u\n",count);
+    for (unsigned i=0;i<count;++i) {
+        printf("Name: 0x%x \"%.*s\" %u",names[i].at,(int)names[i].length,(const char *)image+names[i].at,names[i].used);
+        for (unsigned k=0;k<names[i].used && k<PLACES;++k) printf(" 0x%x",names[i].users[k]);
+        printf("\n");
+    }
+    free(names); free(starts);
 }
 static void follow_the_clock(void) {
     const char *wanted=getenv("GOW3_REAL_TIME");

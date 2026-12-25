@@ -1,7 +1,9 @@
 // The phone finds its fastest settings itself: once a match runs, every speed-up of Gow3Tune is switched on
 // alone, then all together, a few seconds each, and measured. The fastest set stays on, and the log says
 // what each of them brought and where the time goes ("Speed test: ..." lines). One log of one match then
-// answers what otherwise takes a build for each question.
+// answers what otherwise takes a build for each question. With a single step nothing is tried and nothing
+// changes: it only measures. (On 2026-12-25 a try compared two scenes of a match with each other and left the
+// slower setting on: a try needs steps that differ by more than scenes do.)
 //
 // GOW3_SPEED_TEST=1 turns it on, GOW3_TUNE=<bits> is what stays on in every step. Frame() runs on the GPU
 // command thread at the start of every frame. No clock and no counters in here: they come in, so the test
@@ -35,15 +37,15 @@ template <std::size_t N>
 class Test {
 public:
     static constexpr double Settle = 1.5, Measure = 5.0;  ///< seconds of each step
-    static constexpr double Steady = 15.0;                ///< a match runs this long before the start
-    static constexpr double Threads = 8.0;                ///< the command thread is measured at the end
-    static constexpr double Profile = 6.0;                ///< and then the passes
+    static constexpr double Steady = 40.0;                ///< a match runs this long before the start
+    static constexpr double Threads = 6.0;                ///< the command thread is measured at the end
+    static constexpr double Profile = 4.0;                ///< and then the passes
     static constexpr double Heavy = 500;                  ///< draws per frame: a match, not a menu
 
     /// The first and the last step are the same (nothing new on): the phone gets warm and the camera moves,
-    /// so what the speed-ups bring is measured against both.
-    explicit Test(const std::array<Step, N>& steps_, std::uint32_t everything_)
-        : steps{steps_}, everything{everything_}, bits{steps_[0].bits} {}
+    /// so what the speed-ups bring is measured against both. `used`: only the first of the steps.
+    explicit Test(const std::array<Step, N>& steps_, std::uint32_t everything_, std::size_t used_ = N)
+        : steps{steps_}, everything{everything_}, used{used_}, bits{steps_[0].bits} {}
 
     [[nodiscard]] std::uint32_t Bits() const noexcept {
         return bits;
@@ -67,8 +69,13 @@ public:
             }
             from = now;
             if (now.seconds - heavy_since >= Steady) {
-                std::printf("Speed test: a match runs, %zu settings are tried for %.0f seconds\n", N,
-                            double(N) * (Settle + Measure));
+                if (used == 1) {
+                    std::printf("Speed test: a match runs, it is measured for %.0f seconds\n",
+                                Settle + Measure + Threads + Profile);
+                } else {
+                    std::printf("Speed test: a match runs, %zu settings are tried for %.0f seconds\n", used,
+                                double(used) * (Settle + Measure));
+                }
                 index = 0;
                 Start(now);
             }
@@ -85,11 +92,13 @@ public:
                 return Action::None;
             }
             fps[index] = Print(steps[index].name, now);
-            if (++index < N) {
+            if (++index < used) {
                 Start(now);
                 return Action::None;
             }
-            Choose();
+            if (used > 1) {
+                Choose();
+            }
             phase = Phase::Profile;
             measuring = false;
             from = now;
@@ -144,10 +153,10 @@ private:
     }
 
     void Choose() {
-        const double before = (fps[0] + fps[N - 1]) / 2;
+        const double before = (fps[0] + fps[used - 1]) / 2;
         std::size_t best = 0;
         double best_fps = before;
-        for (std::size_t i = 1; i + 1 < N; ++i) {
+        for (std::size_t i = 1; i + 1 < used; ++i) {
             // The set with everything on wins when it is as good as the best.
             const double value = fps[i] * (steps[i].bits == everything ? 1.03 : 1.0);
             if (value > best_fps * (best == 0 ? 1.02 : 1.0)) {
@@ -164,6 +173,7 @@ private:
     std::array<Step, N> steps;
     std::array<double, N> fps{};
     std::uint32_t everything;
+    std::size_t used;
     std::uint32_t bits = 0;
     Phase phase = Phase::Waiting;
     std::size_t index = 0;

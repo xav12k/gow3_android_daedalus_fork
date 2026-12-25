@@ -61,6 +61,25 @@ int main() {
     Run slow;
     for (int i = 0; i < 400 && !slow.test.Done(); ++i) slow.Frame({1, 1.2, 1, 2}, 750);
     assert(slow.test.Done() && slow.test.Bits() == 3);
+    // Only measuring: nothing changes, and the profiles still run once.
+    Test<5> alone{steps, 3, 1};
+    Counters now{};
+    int described = 0, started = 0, ended = 0;
+    double begun = 0, done = 0;
+    for (int i = 0; i < 6000 && !alone.Done(); ++i) {
+        now.seconds += 1.0 / 30;
+        now.shown += 1;
+        now.draws += 750;
+        const auto action = alone.Frame(now);
+        assert(alone.Bits() == 0);
+        if (!begun && alone.Diagnose()) begun = now.seconds;
+        described += action == Action::Describe;
+        started += action == Action::Profile;
+        ended += action == Action::ProfileEnd;
+        done = now.seconds;
+    }
+    assert(alone.Done() && described == 1 && started == 1 && ended == 1);
+    assert(begun > 38 && begun < 44 && done - begun < 18);
     Run stopped;
     for (int i = 0; i < 100; ++i) { stopped.now.seconds += 1; stopped.test.Frame(stopped.now); }
     assert(stopped.test.Bits() == 0 && !stopped.test.Done());

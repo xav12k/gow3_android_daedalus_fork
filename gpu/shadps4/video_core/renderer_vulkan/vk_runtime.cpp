@@ -12,6 +12,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/texture_cache/image_formats.h"
 
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -109,6 +110,9 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
 
 void Runtime::TickFrame() {
     staging_pool.TickFrame();
+    if (!retired_images.empty()) {
+        std::erase_if(retired_images, [this](const auto& retired) { return scheduler.IsFree(retired.second); });
+    }
 }
 
 void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
@@ -710,6 +714,74 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
 
     dst->flags |= VideoCore::ImageFlagBits::GpuModified;
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+}
+
+void Runtime::WidenFormats(VideoCore::Image* image, vk::Format wanted) {
+    BeforeImageAccess();
+    const auto& info = image->info;
+    auto* const old = image->backing;
+    auto image_ci = old->image.image_ci;
+    image_ci.pNext = VideoCore::ImageFormats::Wider(image_ci.format, wanted);
+    image_ci.usage = image->usage_flags;
+
+    auto* const wide = &image->backing_images.emplace_back();
+    wide->num_samples = old->num_samples;
+    wide->image = VideoCore::UniqueImage{instance.GetDevice(), instance.GetAllocator()};
+    wide->image.Create(image_ci);
+    Vulkan::SetObjectName(instance.GetDevice(), wide->image.image,
+                          "Image {}x{}x{} {} {} {:#x}:{:#x} L:{} M:{} S:{} (more formats)",
+                          info.size.width, info.size.height, info.size.depth,
+                          AmdGpu::NameOf(info.tile_mode), vk::to_string(info.pixel_format),
+                          info.guest_address, info.guest_size, info.resources.layers,
+                          info.resources.levels, wide->num_samples);
+
+    if (old->state.layout != vk::ImageLayout::eUndefined || !old->subresource_states.empty()) {
+        scheduler.EndRendering();
+        const TransferMark mark{*this, "image for more formats", *image};
+        Transit(image, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eCopy,
+                vk::AccessFlagBits2::eTransferRead);
+        image->backing = wide;
+        Transit(image, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eCopy,
+                vk::AccessFlagBits2::eTransferWrite);
+        FlushBarriers();
+        boost::container::small_vector<vk::ImageCopy, 16> regions;
+        for (u32 mip = 0; mip < image_ci.mipLevels; ++mip) {
+            const vk::ImageSubresourceLayers layers = {
+                .aspectMask = vk::ImageAspectFlagBits::eColor,
+                .mipLevel = mip,
+                .baseArrayLayer = 0,
+                .layerCount = image_ci.arrayLayers,
+            };
+            regions.push_back(vk::ImageCopy{
+                .srcSubresource = layers,
+                .dstSubresource = layers,
+                .extent = {std::max(image_ci.extent.width >> mip, 1u),
+                           std::max(image_ci.extent.height >> mip, 1u),
+                           std::max(image_ci.extent.depth >> mip, 1u)},
+            });
+        }
+        scheduler.Record([src = old->image.image, dst = wide->image.image,
+                          regions](vk::CommandBuffer cmdbuf) {
+            cmdbuf.copyImage(src, vk::ImageLayout::eTransferSrcOptimal, dst,
+                             vk::ImageLayout::eTransferDstOptimal, regions);
+        });
+        // Another stage of this draw may have bound a view of the old image already.
+        image->backing = old;
+        Transit(image, vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eAllCommands,
+                vk::AccessFlagBits2::eShaderRead);
+    }
+    image->backing = wide;
+    old->num_samples = 0; // SetBackingSamples looks for a backing by its samples
+    retired_images.emplace_back(std::move(old->image), scheduler.CurrentTick() + 1);
+
+    static u32 told = 0;
+    if (Gow3Stats::enabled && told < 40) {
+        ++told;
+        std::printf("Pictures: %ux%u %s is used as %s too, %s from now on\n", info.size.width,
+                    info.size.height, vk::to_string(image_ci.format).c_str(),
+                    vk::to_string(wanted).c_str(), image_ci.pNext ? "in tiles without compression"
+                                                                  : "in rows");
+    }
 }
 
 void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing) {

@@ -20,6 +20,7 @@
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/texture_cache/aliasing.h"
 #include "video_core/texture_cache/host_compatibility.h"
+#include "video_core/texture_cache/image_formats.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include <vulkan/vulkan_format_traits.hpp>
 #include "video_core/texture_cache/tile_manager.h"
@@ -28,6 +29,42 @@ namespace VideoCore {
 
 static constexpr u64 PageShift = 12;
 static constexpr u64 NumFramesBeforeRemoval = 32;
+
+/// gow3: whether the driver does something with the format lists (image_formats.h): an image in rows, in tiles or
+/// compressed takes different amounts of memory. For the log; nothing is created.
+static void ReportImageMemory(const Vulkan::Instance& instance) {
+    if (!Gow3Stats::enabled || !ImageFormats::Enabled()) {
+        return;
+    }
+    std::string text;
+    for (const auto format : {vk::Format::eR8G8B8A8Srgb, vk::Format::eB10G11R11UfloatPack32,
+                              vk::Format::eR16G16B16A16Sfloat, vk::Format::eBc1RgbaSrgbBlock,
+                              vk::Format::eBc7SrgbBlock}) {
+        const bool blocks = format == vk::Format::eBc1RgbaSrgbBlock || format == vk::Format::eBc7SrgbBlock;
+        vk::ImageCreateInfo image_ci = {
+            .flags = vk::ImageCreateFlagBits::eMutableFormat | vk::ImageCreateFlagBits::eExtendedUsage,
+            .imageType = vk::ImageType::e2D,
+            .format = format,
+            .extent = {1000, 1000, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst |
+                     (blocks ? vk::ImageUsageFlags{} : vk::ImageUsageFlagBits::eColorAttachment),
+        };
+        const auto bytes = [&] {
+            return instance.GetDevice()
+                .getImageMemoryRequirements(vk::DeviceImageMemoryRequirements{.pCreateInfo = &image_ci})
+                .memoryRequirements.size;
+        };
+        const auto before = bytes();
+        image_ci.pNext = ImageFormats::Narrow(format);
+        text += fmt::format("; {} {} -> {}", vk::to_string(format), before, bytes());
+    }
+    std::printf("Pictures: the driver knows their formats. Bytes of 1000x1000 pixels without and with that%s\n",
+                text.c_str());
+}
 
 TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
                            Vulkan::Runtime& runtime_, AmdGpu::Liverpool* liverpool_,
@@ -40,6 +77,7 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     std::printf("GPU: deferred image readback %s (64 copies, 64 MiB pending limit)%s\n",
                 deferred_readbacks ? "enabled" : "disabled",
                 stale_readbacks ? "; CPU reads use the previous frame's copy" : "");
+    ReportImageMemory(instance);
 
     u32 max_samplers = instance.GetMaxSamplerAllocationCount();
     trigger_gc_samplers = max_samplers * 3 / 4;
@@ -1016,6 +1054,16 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
 
     std::scoped_lock lock{mutex};
 
+    // gow3: a format the driver was not told of when the image was created (image_formats.h). Here, before
+    // this draw takes a view of the image; the new generation makes everybody look at it again.
+    const auto allow_view = [&](Image& image) {
+        if ((desc.view_info.format != image.info.pixel_format ||
+             (desc.view_info.is_storage && image.info.props.is_block)) &&
+            image.WidenForView(desc.view_info)) {
+            ++registry_generation;
+        }
+    };
+
     u64 key_hash = info.guest_address ^ info.guest_size << 17 ^ u64(info.pixel_format) << 40 ^
                    u64(info.size.width) << 24 ^ info.size.height ^ u64(desc.type) << 58 ^
                    u64(exact_fmt) << 63 ^ u64(desc.needs_native) << 62;
@@ -1045,6 +1093,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         Image& image = slot_images[cached.image_id];
         image.tick_accessed_last = scheduler.CurrentTick();
         TouchImage(image);
+        allow_view(image);
         if (cached.view_mip > 0) {
             desc.view_info.range.base.level = cached.view_mip;
         }
@@ -1161,6 +1210,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     Image& image = slot_images[image_id];
     image.tick_accessed_last = scheduler.CurrentTick();
     TouchImage(image);
+    allow_view(image);
 
     // If the image requested is a subresource of the image from cache record its location.
     if (view_mip > 0) {

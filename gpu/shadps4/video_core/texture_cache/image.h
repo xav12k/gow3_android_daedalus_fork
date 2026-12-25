@@ -129,6 +129,10 @@ struct Image {
 
     ImageView& FindView(const ImageViewInfo& view_info, bool ensure_guest_samples = true);
 
+    /// gow3: makes a view in this format possible when the driver was not told of it (image_formats.h).
+    /// Returns true when `backing` changed for it.
+    bool WidenForView(const ImageViewInfo& view_info);
+
     using Barriers = boost::container::small_vector<vk::ImageMemoryBarrier2, 32>;
     void GetBarriers(Barriers& out_barriers, vk::ImageLayout dst_layout, vk::AccessFlags2 dst_mask,
                      vk::PipelineStageFlags2 dst_stage,

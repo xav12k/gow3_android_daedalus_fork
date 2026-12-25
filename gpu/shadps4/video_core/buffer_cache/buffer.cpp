@@ -5,6 +5,7 @@
 #include <numeric>
 #include <string_view>
 
+#include "gow3_toggles.h"
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -286,6 +287,9 @@ std::optional<u64> StreamBuffer::Reserve(u64 size, u64 alignment, bool allow_wai
 
 void StreamBuffer::AdvanceAndWatch() {
     offset += mapped_size;
+    if (mem_type == MemoryType::Stream) {
+        Gow3Memory::stream_bytes.fetch_add(mapped_size, std::memory_order_relaxed);
+    }
     const u64 tick = scheduler.CurrentTick();
     last_tick = tick;
 

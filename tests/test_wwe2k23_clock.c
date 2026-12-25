@@ -65,6 +65,15 @@ static void pictures(double seconds, double rate, int draws, double mib_per_seco
     if (stepped) *stepped=step/seconds;
     if (timed) *timed=timer/seconds;
 }
+/* What the ~420 places count, in seconds per second (0xe8d7da). */
+static double ticked(double seconds, double rate) {
+    double ticks=0;
+    for (const double end=now+seconds;now<end;) {
+        now+=1/rate; drawn+=MATCH; next_picture(now);
+        ticks+=(double)(float_at(FREE_TICKS)>0 && !image[0x511b414] ? float_at(FREE_TICKS) : float_at(TICKS))/60;
+    }
+    return ticks/seconds;
+}
 static void quiet_pictures(double seconds, double rate, int draws) { pictures(seconds,rate,draws,0.03,NULL,NULL); }
 static const char *state_path;
 static const char *state(void) {
@@ -96,15 +105,19 @@ static void limit_30(void) {
     printf("limit 30, match at 30: steps %.3f, timers %.3f\n",stepped,timed);
     assert(fabs(stepped-1)<0.01 && fabs(timed-1)<0.01);
     assert(int_at(RATE_NUMBER)==30 && int_at(OUR_NUMBER)==30 && float_at(OUR_RATE)==30 && int_at(OUR_RENDER)==60);
+    assert(float_at(FREE_TICKS)==2);                                                            /* 1/60 s per picture */
     told_30=1; quiet_pictures(1,30,MATCH); assert(int_at(OUR_RENDER)==30); told_30=0;           /* the speed test */
     pictures(20,25,MATCH,0.1,&stepped,&timed);
     printf("limit 30, match at 25: steps %.3f, timers %.3f\n",stepped,timed);
-    assert(fabs(stepped-1)<0.01 && fabs(timed-25/30.0)<0.02);
-    set_kind(1); game_sets(30); quiet_pictures(5,30,MATCH); assert(all_numbers(30)==1 && int_at(OUR_RENDER)==30); /* a scene */
+    assert(fabs(stepped-1)<0.01 && fabs(timed-25/30.0)<0.02 && fabs(ticked(20,25)-1)<0.01);     /* what counts in steps keeps its speed */
+    assert(ticked(5,20)>0.99 && ticked(5,12)<0.65);                                             /* down to 20 pictures per second */
+    { const float own=1.5f; memcpy(image+FREE_TICKS,&own,4); quiet_pictures(1,30,MATCH); assert(float_at(FREE_TICKS)==own); /* the game's */
+      memset(image+FREE_TICKS,0,4); }
+    set_kind(1); game_sets(30); quiet_pictures(5,30,MATCH); assert(all_numbers(30)==1 && int_at(OUR_RENDER)==60); /* a scene */
     set_kind(2); game_sets(60); quiet_pictures(1,30,MATCH); assert(all_numbers(30) && int_at(OUR_RENDER)==60);   /* the match goes on: the switch */
     game_forces(60); quiet_pictures(1,30,MATCH); assert(int_at(RATE_NUMBER)==30);               /* in a match also without the switch */
     quiet_pictures(5,30,MENU);
-    assert(all_numbers(30) && near_to((double)float_at(STEP_VALUE),1/30.0));
+    assert(all_numbers(30) && near_to((double)float_at(STEP_VALUE),1/30.0) && float_at(FREE_TICKS)==0);
     game_forces(60); quiet_pictures(5,30,MENU);
     assert(all_numbers(60) && float_at(STEP_VALUE)==float_at(CONST_60TH) && the_cap==0);        /* in a menu the game keeps what it chose */
     pictures(15,30,LOADING,60,NULL,NULL); pictures(3,20,MATCH,1,NULL,NULL);
@@ -209,6 +222,23 @@ static void put_load(uint32_t at, const char *op, unsigned op_size, uint32_t pla
 }
 static uint32_t loaded(uint32_t at, unsigned op_size) { return (uint32_t)(int_at(at+op_size)+(int)(at+op_size+4)); }
 
+/* The names of costly things in the game, with the places that use them. */
+static void names_of_costly_things(void) {
+    static const char *const words[]={"CrowdDensity","Wrestler_Name","g_ShadowMapSize","bloom"};
+    uint32_t at=CODE_END+0x100, second=0;
+    for (unsigned i=0;i<4;++i) { if (i==2) second=at; strcpy((char *)image+at,words[i]); at+=(uint32_t)strlen(words[i])+1; }
+    put_load(0x1000,"\x48\x8d\x0d",3,CODE_END+0x100); put_load(0x2000,"\x4c\x8d\x05",3,second); put_load(0x3000,"\x48\x8d\x3d",3,second);
+    put_load(0x4000,"\x48\x8d\x3d",3,CODE_END+0x101); /* the middle of a name */
+    char path[]="/tmp/names-XXXXXX", text[4096]="";
+    const int file=mkstemp(path), before=dup(1);
+    fflush(stdout); assert(file>=0 && before>=0 && dup2(file,1)==1);
+    list_names();
+    fflush(stdout); assert(dup2(before,1)==1); close(before);
+    assert(pread(file,text,sizeof(text)-1,0)>0); close(file); remove(path);
+    assert(strstr(text,"Names: 3\n") && strstr(text,"\"CrowdDensity\" 1 0x1000\n") && strstr(text,"\"g_ShadowMapSize\" 2 0x2000 0x3000\n") &&
+           strstr(text,"\"bloom\" 0\n") && !strstr(text,"Wrestler"));
+}
+
 int main(void) {
     unsigned most;
     const double rates[]={60,55,45,40,33.3,30,25,22,20};
@@ -254,12 +284,13 @@ int main(void) {
     run("going on just then",going_on_just_then);
     run("the limit is changed",limit_changed);
     run("unknown numbers",unknown_numbers);
+    run("names",names_of_costly_things);
 
     /* The hook itself, with the real time. */
     GuestRegs regs={0};
     hooked(&regs);
     assert(regs.gpr[GUEST_RAX]==object && regs.rip==(uintptr_t)image+LOOP_NEXT);
     runtime_wwe2k23_status();
-    remove(path); strcat(path,".code"); remove(path);
+    remove(path); strcat(path,".code-2"); remove(path);
     puts("clock ok");
 }
