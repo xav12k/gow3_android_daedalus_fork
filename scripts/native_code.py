@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Ahead-of-time code: translates the player's own game (x86-64) to ARM64 once, on the phone, with bb-recomp (ducvd89), and keeps the result.
+After scripts/aot_local.py of God of War III 3.0.0 and the Bloodborne app. The library is made from the game's program: it stays in the
+app's private folder and is never copied anywhere.
+
+Prints the path of the library and ends with 0. Any other end means: start the game the usual way.
+  3  this phone, its free memory or storage is not enough          4  turned off after it failed for this game
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+FLAGS = ('--target', 'aarch64', '--no-callee-saved', '-O1', '--no-nice', '--progress', '--resume', '--shards', '64')
+STAGES = {'scan': (0, 1), 'discover': (1, 2), 'lift': (3, 2), 'compile': (5, 92), 'variants': (97, 1), 'link': (98, 1), 'json': (99, 0.5)}
+NEEDED = {'fp', 'asimd', 'crc32', 'atomics', 'fphp', 'asimdhp', 'asimdrdm'}  # armv8.2, what the translated code uses without asking
+NEWER = {'flagm', 'lrcpc', 'ilrcpc', 'uscat'}  # armv8.4
+MOST_FAILURES = 2  # starts that ended at once with the translated code
+MB = 1 << 20
+
+
+class NotHere(Exception):
+    """This phone cannot do it now."""
+
+
+def say(text):
+    print('AOT: ' + text, file=sys.stderr, flush=True)
+
+
+def digest(path):
+    with open(path, 'rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read_json(path):
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path, value):
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(value, sort_keys=True) + '\n')
+    temporary.replace(path)
+
+
+def processor(cpuinfo):
+    """The --host profile for a processor: what every core can do counts."""
+    features = [set(line.partition(':')[2].split()) for line in cpuinfo.splitlines() if line.startswith('Features')]
+    if not features:
+        raise NotHere('the abilities of the processor are unknown')
+    common = set.intersection(*features)
+    if NEEDED - common:
+        raise NotHere('this processor is too old, it lacks ' + ', '.join(sorted(NEEDED - common)))
+    return 'armv8.4' if NEWER <= common else 'armv8.2'
+
+
+def fast_cores(root=Path('/sys/devices/system/cpu')):
+    speeds = []
+    for path in root.glob('cpu[0-9]*/cpufreq/cpuinfo_max_freq'):
+        try:
+            speeds.append(int(path.read_text()))
+        except (OSError, ValueError):
+            pass
+    return sum(speed > 1.15 * min(speeds) for speed in speeds) or len(speeds) or 4 if speeds else 4
+
+
+def workers(meminfo, cores):
+    """0.8 GB for each worker, and 1 GB stays free."""
+    found = re.search(r'^MemAvailable:\s*(\d+)', meminfo, re.M)
+    free = int(found[1]) / 1024 if found else 2048
+    if free < 1500:
+        raise NotHere(f'only {free:.0f} MB of memory are free, 1500 are needed: close other apps or restart the phone, then start again')
+    return max(1, min(4, cores, int((free - 1000) // 800)))
+
+
+def missed_places(log):
+    """Places the translated code had no entry for, from the log of cpu/aot."""
+    try:
+        text = log.read_text(errors='replace')
+    except OSError:
+        return []
+    return sorted({int(x, 16) for x in re.findall(r'^miss \+(0x[0-9a-fA-F]+)', text, re.M)})
+
+
+def percent(line):
+    match = re.match(r'BBR-PROGRESS (\w+) (\d+) (\d+)', line)
+    if not match or match[1] not in STAGES:
+        return None
+    start, weight = STAGES[match[1]]
+    return start + weight * min(1, int(match[2]) / max(1, int(match[3])))
+
+
+def compile_library(command, log_path, parent):
+    """Runs the compiler, says how far it is, and stops it when the app is gone (the finished parts stay)."""
+    started, last_said, first = time.monotonic(), None, None
+    with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+                                                      start_new_session=True) as compiler:
+        def watch():
+            while compiler.poll() is None:
+                if os.getppid() != parent:
+                    os.killpg(compiler.pid, signal.SIGKILL)
+                    return
+                time.sleep(0.5)
+        threading.Thread(target=watch, daemon=True).start()
+        for line in compiler.stdout:
+            done = percent(line)
+            if done is None:
+                log.write(line)
+                log.flush()
+                continue
+            now = time.monotonic()
+            if first is None and done >= STAGES['compile'][0]:
+                first = now, done
+            if int(done) != last_said:
+                last_said = int(done)
+                left = ''
+                if first and done - first[1] >= 4:
+                    left = f' {max(1, round((now - first[0]) * (100 - done) / (done - first[1]) / 60))}'
+                print(f'AOT progress: {last_said}{left}', file=sys.stderr, flush=True)
+        code = compiler.wait()
+    say(f'translated in {(time.monotonic() - started) / 60:.1f} minutes' if code == 0 else f'the translation stopped with code {code}')
+    return code
+
+
+def summary(stats, log_path):
+    """The lines of the compiler's report that matter for a log."""
+    try:
+        text = stats.read_text(errors='replace')
+    except OSError:
+        text = ''
+    for line in text.splitlines():
+        if re.search(r'unsupported|trap|variant|hook|fail|crash', line, re.I):
+            say('report: ' + line.strip()[:300])
+    traps = re.search(r'units with bbr_trap \(unsupported ops\):\s*(\d+)', text)
+    return int(traps[1]) if traps else None
+
+
+def verify(library):
+    with open(library, 'rb') as stream:
+        head = stream.read(20)
+    if head[:5] != b'\x7fELF\x02' or int.from_bytes(head[18:20], 'little') != 183:
+        raise ValueError('the result is no ARM64 library')
+    meta = json.loads(library.with_suffix('.json').read_text())
+    if meta.get('abi_version') != 2 or meta.get('so_sha256') != digest(library) or int(meta.get('unit_count', 0)) <= 0:
+        raise ValueError('the result does not belong to its description')
+    return meta
+
+
+def build(args, parent):
+    out = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    library, stats, report, entries = out / 'game.so', out / 'compile.txt', out / 'report.json', out / 'entries.txt'
+    host = processor(args.cpuinfo.read_text())
+    with open(args.boot, 'rb') as stream:
+        if stream.read(8) != b'G3PROBE5':
+            raise ValueError('the prepared game has another format')
+    key = hashlib.sha256(json.dumps([FLAGS, host, digest(args.boot), digest(args.catalog), digest(args.compiler)]).encode()).hexdigest()
+    known = read_json(report)
+    same = known.get('key') == key
+    # Places that were missing in the last run become entries. The same place twice: this way does not work for it.
+    missed = missed_places(args.misses)
+    have = {int(x, 16) for x in entries.read_text().split()} if entries.is_file() else set()
+    if same and known.get('off'):
+        say('off for this version: ' + known['off'])
+        return 4
+    if same and missed and set(missed) <= have:
+        known['off'] = 'the place ' + ', '.join(hex(x) for x in missed[:4]) + ' stays missing'
+        write_json(report, known)
+        say('off for this version: ' + known['off'])
+        return 4
+    if same and known.get('failures', 0) >= MOST_FAILURES and not missed:
+        known['off'] = f'the game stopped {known["failures"]} times right after its start'
+        write_json(report, known)
+        say('off for this version: ' + known['off'])
+        return 4
+    if same and not missed and library.is_file() and known.get('library') == digest(library):
+        say(f'ready, {known["units"]} functions and entries')
+        print(library)
+        return 0
+    if missed:
+        say(f'{len(missed)} missing places are added: ' + ', '.join(hex(x) for x in missed[:8]))
+        entries.write_text(''.join(f'{x:x}\n' for x in sorted(have | set(missed))))
+    report.unlink(missing_ok=True)
+    parts = sum(path.stat().st_size for path in out.glob('game.so*'))
+    free = shutil.disk_usage(out).free
+    if free + parts < 1300 * MB:
+        raise NotHere(f'only {free // MB} MB of storage are free, 1300 are needed')
+    jobs = workers(args.meminfo.read_text(), fast_cores())
+    say(f'translating the game once for this phone ({host}, {jobs} at a time)')
+    image = out / 'compiler-input.bin'
+    try:
+        shutil.copyfile(args.boot, image)
+        with image.open('r+b') as stream:
+            stream.write(b'BBPROBE5')
+        command = [str(args.compiler), '--boot', str(image), '--game-dir', str(args.game), '--so', str(library), '--stats', str(stats),
+                   '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--jobs', str(jobs), *FLAGS]
+        if entries.is_file():
+            command += ['--extra-entries', str(entries)]
+        code = compile_library(command, out / 'compiler.log', parent)
+        if code:
+            for line in (out / 'compiler.log').read_text(errors='replace').splitlines()[-15:]:
+                say('compiler: ' + line[:300])
+            return 1
+        meta = verify(library)
+    finally:
+        image.unlink(missing_ok=True)
+    unsupported = summary(stats, out / 'compiler.log')
+    write_json(report, {'key': key, 'library': meta['so_sha256'], 'units': meta['unit_count'], 'unsupported': unsupported})
+    args.misses.unlink(missing_ok=True)
+    say(f'ready, {meta["unit_count"]} functions and entries, {library.stat().st_size // MB} MB')
+    print(library)
+    return 0
+
+
+def ended(args):
+    """After a run: `--ended <code> <seconds>`. Ends right after the start count, a run that lasted clears them."""
+    report = args.out / 'report.json'
+    known = read_json(report)
+    if not known:
+        return
+    code, seconds = args.ended
+    crashed = code in range(131, 137) or code in (1, 21, 139)
+    if seconds >= 90:
+        known['failures'] = 0
+    elif crashed:
+        known['failures'] = known.get('failures', 0) + 1
+    else:
+        return
+    write_json(report, known)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--out', type=Path, required=True)
+    for name in ('boot', 'game', 'compiler', 'bundle', 'catalog', 'misses'):
+        parser.add_argument('--' + name, type=Path)
+    parser.add_argument('--cpuinfo', type=Path, default=Path('/proc/cpuinfo'))
+    parser.add_argument('--meminfo', type=Path, default=Path('/proc/meminfo'))
+    parser.add_argument('--ended', type=int, nargs=2)
+    args = parser.parse_args()
+    if args.ended:
+        ended(args)
+        return 0
+    try:
+        return build(args, os.getppid())
+    except NotHere as error:
+        say(str(error))
+        return 3
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        say(f'failed: {error}')
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

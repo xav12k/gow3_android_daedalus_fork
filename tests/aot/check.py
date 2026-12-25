@@ -67,9 +67,8 @@ def build(folder, compiler, bundle):
     run(ROOT / 'out/host/gow3-prepare', game, folder / 'out')
     # number_a -> number_b in "mov eax,[rip+number_a]", as the fixes redirect the clock of the game.
     site = symbols['site_patched'] + 2
-    catalog = folder / 'catalog'
-    catalog.mkdir(exist_ok=True)
-    (catalog / 'test.txt').write_text(
+    catalog = folder / 'catalog.txt'
+    catalog.write_text(
         'group redirect\n'
         f"w {site:x} {struct.pack('<i', symbols['number_b'] - site - 4).hex()}\n"
         f"hook {symbols['site_hooked']:x} 3 regs resume={symbols['resume_hooked']:x}\n"
@@ -82,11 +81,30 @@ def build(folder, compiler, bundle):
         'twice', 'host')) + f"patch {site}\npatched_to {symbols['number_b'] - site - 4}\n")
     image = (folder / 'out/boot-linked.bin').read_bytes()
     assert image[:8] == b'G3PROBE5'
-    (folder / 'compiler-input.bin').write_bytes(b'BBPROBE5' + image[8:])
     if compiler:
-        run(compiler, '--boot', folder / 'compiler-input.bin', '--game-dir', game, '--so', folder / 'libaot.so', '--stats', folder / 'stats.txt',
-            '--bundle-dir', bundle, '--variants', catalog, '--jobs', '2', '--shards', '2', '--target', 'aarch64', '-O1', '--no-nice', '--progress')
-        print((folder / 'stats.txt').read_text())
+        cpu = folder / 'cpuinfo'
+        cpu.write_text('Features\t: fp asimd crc32 atomics fphp asimdhp asimdrdm lrcpc flagm ilrcpc uscat\n' * 2)
+        out, misses = folder / 'native', folder / 'misses.log'
+        misses.unlink(missing_ok=True)
+        command = [sys.executable, ROOT / 'scripts/native_code.py', '--boot', folder / 'out/boot-linked.bin', '--game', game, '--compiler', compiler,
+                   '--bundle', bundle, '--catalog', catalog, '--misses', misses, '--out', out, '--cpuinfo', cpu]
+        first = run(*command, capture_output=True, text=True)
+        print(first.stderr)
+        print((out / 'compile.txt').read_text())
+        library = Path(first.stdout.strip())
+        again = run(*command, capture_output=True, text=True)
+        assert 'AOT: ready' in again.stderr and 'translated in' not in again.stderr and again.stdout == first.stdout, again.stderr
+        # A place inside a function that the first library had no entry for: it is added, and the same place twice turns this way off.
+        log = f"miss +{symbols['resume_calling'] + 4:#x} kind=jump thread=game tid=1 rsp=0x0 backtrace=\n"
+        misses.write_text(log)
+        more = run(*command, capture_output=True, text=True)
+        print(more.stderr)
+        assert '1 missing places are added' in more.stderr and not misses.exists()
+        misses.write_text(log)
+        off = subprocess.run([str(a) for a in command], capture_output=True, text=True)
+        assert off.returncode == 4 and 'stays missing' in off.stderr, off.stderr
+        misses.unlink()
+        shutil.copy2(library, folder / 'libaot.so')
 
 
 def check(folder):
