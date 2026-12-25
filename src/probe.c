@@ -828,7 +828,7 @@ static void *status_thread(void *unused) {
     prctl(PR_SET_NAME,(unsigned long)"StatusLines",0,0,0);
     enum { STEP=10, QUIET=3, REPORTS=3 };
     uint64_t last_frames=0, last_reads=0, last_bytes=0;
-    unsigned quiet=0, reports=0, slow=0;
+    unsigned quiet=0, reports=0, slow=0, frozen=0;
     for (unsigned seconds=STEP;;seconds+=STEP) {
         for (struct timespec left={STEP,0}; nanosleep(&left,&left) && errno==EINTR;) {}
         uint64_t count, bytes; runtime_file_totals(&count,&bytes);
@@ -839,15 +839,29 @@ static void *status_thread(void *unused) {
             (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads),
             *pressed ? ", pressed:" : "",pressed);
         report_missing_use(frames-last_frames);
-        runtime_wwe2k23_status();
+        const int known=runtime_wwe2k23_status();
         report_load(STEP);
         if (seconds%60==30) report_memory_kinds();
         fflush(stdout);
         /* Slow: where the two most important threads are, a few times. */
-        if (frames>last_frames && frames-last_frames<15*STEP && slow<12 && seconds>=30) { ++slow; report_threads(0,0); }
+        if (!known && frames>last_frames && frames-last_frames<15*STEP && slow<12 && seconds>=30) { ++slow; report_threads(0,0); }
         /* Music goes on during a stuck loading: that is less than 1 MiB. */
         quiet=bytes-last_bytes<(1u<<20) ? quiet+1 : 0;
+        /* No picture at all while there were some before: the game is frozen. Where every thread is, and who has the
+         * locks; then those that wait on a condition look again. */
+        frozen=frames && frames==last_frames ? frozen+1 : 0;
         last_frames=frames; last_reads=count; last_bytes=bytes;
+        if (frozen && frozen<=3) {
+            printf("Status: FROZEN, no picture for %u s, the threads of the game:\n",frozen*STEP);
+            report_threads(1,frozen==1);
+            runtime_rwlock_waiting();
+            printf("Status: %u waiting threads of the game woken\n",runtime_cond_wake_all());
+            fflush(stdout);
+            continue;
+        }
+        /* In a match nothing is read for minutes. The question stops every thread for a moment (a signal): on 2026-12-25
+         * a match froze within two seconds of one. So a game that is known to go on is not asked. */
+        if (known==1) continue;
         if (quiet!=QUIET || reports>=REPORTS) continue;
         printf("Status: nothing loaded for %d s, the threads of the game:\n",QUIET*STEP);
         report_threads(1,1);

@@ -42,4 +42,4 @@ uintptr_t gow3_damage_multiplier(int taken) { (void)taken; return 0; }
 uintptr_t gow3_orb_pickup_multiplier(unsigned kind) { (void)kind; return 0; }
 void gow3_stat_multipliers_status(int damage, int orb_pickup) { (void)damage; (void)orb_pickup; }
 #endif
-void runtime_print_code(uint64_t from, uint64_t to) { (void)from; (void)to; } /* src/probe.c */
+__attribute__((weak)) void runtime_print_code(uint64_t from, uint64_t to) { (void)from; (void)to; } /* src/probe.c */

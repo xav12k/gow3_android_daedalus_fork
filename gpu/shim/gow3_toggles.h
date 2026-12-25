@@ -156,6 +156,14 @@ inline bool InMatch(std::uint32_t bit) {
 /// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1) or 2 (2x2).
 namespace Gow3Coarse {
 inline std::atomic<int> level{0};
+/// Frame generation: wanted by the settings, and there is room for it (rasterizer), read by the presenter.
+inline const bool extra_wanted = [] {
+    const char* env = std::getenv("GOW3_FRAME_GEN");
+    return env && env[0] == '1';
+}();
+inline std::atomic<bool> extra_allowed{true};
+/// Pictures between two pictures of the game that were shown.
+inline std::atomic<std::uint64_t> extra_shown{0};
 } // namespace Gow3Coarse
 
 namespace Gow3Stats {

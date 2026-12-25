@@ -23,7 +23,7 @@ typedef struct Rwlock {
 typedef struct { int64_t seconds, nanoseconds; } GuestTime;
 static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
 static Rwlock *registry;
-static size_t created, reads, writes, unlocks;
+static size_t created, reads, writes, unlocks, elsewhere;
 static int32_t error(int e) {
     if (!e) return 0;
     unsigned code;
@@ -129,6 +129,12 @@ static ABI int32_t rw_unlock(Rwlock **handle) {
     if (!r) { pthread_mutex_unlock(&registry_lock); return error(EINVAL); }
     Holder *h=r->holders;
     while (h && !pthread_equal(h->thread,pthread_self())) h=h->next;
+    /* A lock for reading may be given back by another thread than the one that took it, as on the console: only the owner
+     * of a lock for writing is checked there. Refusing it would leave the lock taken for good. */
+    if (!h || (!h->readers && !h->writer)) {
+        for (h=r->holders;h && !h->readers;) h=h->next;
+        if (h) ++elsewhere;
+    }
     if (!h || (!h->readers && !h->writer)) { pthread_mutex_unlock(&registry_lock); return error(EPERM); }
     int e=pthread_rwlock_unlock(&r->native);
     if (!e) { if (h->writer) h->writer=0; else --h->readers; ++unlocks; }
@@ -218,6 +224,21 @@ uintptr_t runtime_rwlock_resolve(const char *name) {
     if (!strcmp(name,"iPtZRWICjrM#libkernel")) return (uintptr_t)rw_timedread;
     if (!strcmp(name,"adh--6nIqTk#libkernel")) return (uintptr_t)rw_timedwrite;
     return RUNTIME_LOOKUP(exports,name);
+}
+void runtime_rwlock_waiting(void) {
+    pthread_mutex_lock(&registry_lock);
+    printf("Status: read locks given back by another thread: %zu\n",elsewhere);
+    for (const Rwlock *r=registry;r;r=r->next) {
+        if (!r->inflight) continue;
+        printf("Status: read/write lock %p, %u waiting:",(const void *)r,r->inflight);
+        for (const Holder *h=r->holders;h;h=h->next) {
+            char name[17]="?";
+            pthread_getname_np(h->thread,name,sizeof(name));
+            printf(" %s%s%s%s",name,h->writer ? " writes" : "",h->readers ? " reads" : "",h->pending ? " waits" : "");
+        }
+        printf("\n");
+    }
+    pthread_mutex_unlock(&registry_lock);
 }
 void runtime_rwlock_report(void) {
     pthread_mutex_lock(&registry_lock);

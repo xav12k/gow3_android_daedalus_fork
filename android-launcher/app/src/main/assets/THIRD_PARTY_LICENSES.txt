@@ -18,6 +18,9 @@ fexdroid patches.
 FSR 3.1: AMD FidelityFX (MIT) through
 FireBurn/FSR-Vulkan.
 
+Frame generation: the search for movement follows Bloodframe (MIT License, the
+text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).
+
 MIT License
 
 Copyright (c) 2026 Marius

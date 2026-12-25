@@ -1,6 +1,7 @@
 """Host execution of native regression tests for the selective android3 port."""
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,11 +27,14 @@ class Android3NativeTests(unittest.TestCase):
             (cc, '-std=c11', ['tests/test_stuck_loading.c', '-lm']),
         ]
         with tempfile.TemporaryDirectory() as directory:
+            # The shaders of the frame generation, as C++ (motion_shaders_to_cpp.py).
+            subprocess.run([sys.executable, 'tests/motion_shaders_to_cpp.py', directory], cwd=ROOT, check=True)
+            cases.append((cxx, '-std=c++20', [f'-I{directory}', '-Itests', '-Wno-unused-function', 'tests/test_motion_shaders.cpp']))
             for index, (compiler, standard, sources) in enumerate(cases):
                 executable = str(Path(directory) / f'test-{index}')
                 built = subprocess.run([compiler, standard, '-O2', '-Wall', '-Wextra', '-Werror',
                                         '-pthread', '-I.', '-Isrc', '-Igpu/shim', *sources, '-o', executable],
                                        cwd=ROOT, capture_output=True, text=True, timeout=60)
                 self.assertEqual(built.returncode, 0, built.stderr)
-                ran = subprocess.run([executable], cwd=directory, capture_output=True, text=True, timeout=30)
+                ran = subprocess.run([executable], cwd=directory, capture_output=True, text=True, timeout=120)
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)

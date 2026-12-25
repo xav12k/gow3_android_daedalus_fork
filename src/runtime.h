@@ -115,7 +115,8 @@ uintptr_t runtime_audio3d_resolve(const char *name);
 uintptr_t runtime_images_resolve(const char *name);
 /* Fixes for WWE 2K23 in its loaded image (code: the executable part), before the game starts. */
 void runtime_wwe2k23_install(unsigned char *image, uint64_t code_size);
-void runtime_wwe2k23_status(void); /* a line for the log, when this is the game */
+int runtime_wwe2k23_status(void); /* a line for the log, when this is the game: 1 all goes on, 2 a loading stands still; else 0 */
+void runtime_rwlock_waiting(void); /* who has and who wants the read/write locks somebody waits for */
 unsigned runtime_cond_wake_all(void); /* wakes every thread that waits on a condition: they look again; how many */
 void runtime_print_code(uint64_t from, uint64_t to); /* code of the game for the full log, by image offset */
 /* From now on the game may use missing objects (null pointers): they read as zeros. For damaged game data. */

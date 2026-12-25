@@ -3821,8 +3821,10 @@ void Rasterizer::OnGameFrame() {
     if (upscaler->Enabled()) {
         return;
     }
-    if (instance.IsFragmentShadingRateSupported() && Gow3Stats::enabled) {
+    if ((instance.IsFragmentShadingRateSupported() || Gow3Coarse::extra_wanted) && Gow3Stats::enabled) {
         static Gow3Coarse::Control control;
+        static Gow3Coarse::Extra extra;
+        static unsigned windows = 0;
         static unsigned told = 0;
         unsigned rate = Gow3Rate::limit.load(std::memory_order_relaxed);
         if (const unsigned cap = Gow3Rate::cap.load(std::memory_order_relaxed); cap && (!rate || cap < rate)) {
@@ -3830,7 +3832,19 @@ void Rasterizer::OnGameFrame() {
         }
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate)) {
+        const bool changed = control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate);
+        if (Gow3Coarse::extra_wanted && std::exchange(windows, control.Windows()) != control.Windows() && rate && rate <= 31 &&
+            extra.Window(seconds, control.Milliseconds(), control.Budget(),
+                         control.Level() == Gow3Coarse::Control::Levels)) {
+            Gow3Coarse::extra_allowed.store(extra.Allowed(), std::memory_order_relaxed);
+            if (extra.Allowed()) {
+                std::printf("Frame generation: on again\n");
+            } else {
+                std::printf("Frame generation: off for %.0f s (the graphics chip needed %.1f of %.1f ms)\n",
+                            extra.Seconds(), control.Milliseconds(), control.Budget());
+            }
+        }
+        if (changed && instance.IsFragmentShadingRateSupported()) {
             Gow3Coarse::level.store(control.Level(), std::memory_order_relaxed);
             if (++told <= 60) {
                 static constexpr std::array names{"full detail", "half", "a quarter"};

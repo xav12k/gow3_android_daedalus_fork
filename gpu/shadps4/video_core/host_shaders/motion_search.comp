@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// gow3: where things moved between two pictures, for every cell of a grid, from a coarse grid to a fine one.
+//
+// The motion m of a cell belongs to the middle of the two pictures: before(x - m/2) looks like now(x + m/2). So the
+// picture in between needs no search of its own. The method (matching blocks on both sides of the middle, coarse to
+// fine, a fit below one pixel) follows the motion estimator of Bloodframe, (c) 2026 Cid (ducvd89), MIT licence.
+//
+// mode 1: the coarsest grid, a wide search around "it stands still".
+// mode 0: the best of the four nearest cells of the coarser grid and "it stands still", then one pixel around it.
+// mode 2: the same, but the coarser field has the same grid: only its own cell.
+// Result: x, y the motion in cells of the finest grid; z how badly the two sides match.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "motion_common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D result;
+layout(binding = 1) uniform sampler2D before;
+layout(binding = 2) uniform sampler2D now;
+layout(binding = 3) uniform sampler2D coarser;
+
+float costs[49];
+
+// Eight places of a block of 4x4 pixels, two in every row: each read takes in its neighbours.
+float Cost(vec2 at, vec2 motion, vec2 pixel) {
+    float sum = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        int row = i / 2;
+        vec2 place = at + vec2(float((i % 2) * 2 + row % 2) - 1.5, float(row) - 1.5) * pixel;
+        vec2 a = place - 0.5 * motion, b = place + 0.5 * motion;
+        // Beyond the edge of the picture nothing is known: that must not look like a match.
+        sum += Outside(a) || Outside(b) ? 0.04
+                                       : abs(textureLod(before, a, 0.0).x - textureLod(now, b, 0.0).x);
+    }
+    return sum * 0.125;
+}
+// Where between the pixels the least cost lies.
+float Fit(float left, float middle, float right) {
+    float rise = max(left, right) - middle;
+    if (middle < 0.0001 || rise < 0.0001) return 0.0;
+    return clamp(0.5 * (left - right) / rise, -0.5, 0.5);
+}
+void main() {
+    ivec2 cell = ivec2(gl_GlobalInvocationID);
+    if (cell.x >= p.size.x || cell.y >= p.size.y) return;
+    vec2 at = (vec2(cell) + 0.5) / vec2(p.size);
+    vec2 pixel = 1.0 / vec2(p.from);
+    bool wide = p.mode == 1;
+    vec2 base = vec2(0.0);
+    float base_cost = Cost(at, base, pixel);
+    if (!wide) {
+        ivec2 size = textureSize(coarser, 0);
+        ivec2 corner = ivec2(floor(at * vec2(size) - 0.5));
+        int count = p.mode == 2 ? 1 : 4;
+        for (int i = 0; i < count; ++i) {
+            ivec2 place = p.mode == 2 ? cell : clamp(corner + ivec2(i % 2, i / 2), ivec2(0), size - 1);
+            vec2 motion = vec2(texelFetch(coarser, place, 0)) / vec2(p.grid);
+            float cost = Cost(at, motion, pixel);
+            if (cost < base_cost) {
+                base_cost = cost;
+                base = motion;
+            }
+        }
+    }
+    int r = wide ? p.reach : 1;
+    float best = 1000.0;
+    int best_x = 0, best_y = 0;
+    float penalty = wide ? 0.004 : 0.002; // flat places keep the guess
+    for (int y = -r; y <= r; ++y) {
+        for (int x = -r; x <= r; ++x) {
+            float cost = x == 0 && y == 0 ? base_cost : Cost(at, base + vec2(ivec2(x, y)) * pixel, pixel);
+            costs[(y + 3) * 7 + x + 3] = cost;
+            float score = cost + penalty * length(vec2(ivec2(x, y)));
+            if (score < best) {
+                best = score;
+                best_x = x;
+                best_y = y;
+            }
+        }
+    }
+    int found = (best_y + 3) * 7 + best_x + 3;
+    // The wide search needs a clear winner, else the cell stands still and the finer grids decide.
+    if (wide && costs[found] > 0.7 * base_cost) {
+        best_x = 0;
+        best_y = 0;
+        found = 24;
+    }
+    vec2 off = vec2(ivec2(best_x, best_y));
+    if (abs(best_x) < r) off.x += Fit(costs[found - 1], costs[found], costs[found + 1]);
+    if (abs(best_y) < r) off.y += Fit(costs[found - 7], costs[found], costs[found + 7]);
+    vec2 motion = (base + off * pixel) * vec2(p.grid);
+    imageStore(result, cell, vec4(motion.x, motion.y, costs[found], 1.0));
+}

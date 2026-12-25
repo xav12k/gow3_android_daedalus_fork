@@ -16,6 +16,7 @@
 #include "gow3_overlay.h"
 #include "gow3_settings.h"
 #include "gow3_graphics.h"
+#include "gow3_toggles.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
@@ -140,7 +141,8 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       swapchain{instance, window}, runtime{instance, draw_scheduler},
       rasterizer{std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)},
       texture_cache{rasterizer->GetTextureCache()} {
-    const u32 num_images = swapchain.GetImageCount();
+    // Frame generation has two pictures at a time on their way.
+    const u32 num_images = swapchain.GetImageCount() + (Gow3Coarse::extra_wanted ? 2 : 0);
     const vk::Device device = instance.GetDevice();
 
     // Create presentation frames.
@@ -161,6 +163,10 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         fsr_pass.Create(device, instance.GetAllocator(), num_images);
     }
     pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
+    if (Gow3Coarse::extra_wanted) {
+        motion_pass.Create(device, instance.GetAllocator());
+        std::printf("Frame generation: ready, for matches at 30 pictures per second\n");
+    }
     Gow3Overlay::Init(instance, swapchain.GetSurfaceFormat().format, num_images);
 
     const bool binary_cache = EmulatorSettingsImpl::Flag("GOW3_PIPELINE_BINARIES", true) &&
@@ -207,6 +213,7 @@ Presenter::~Presenter() {
     Check(flip_scheduler.CommandBuffer().reset());
 
     const vk::Device device = instance.GetDevice();
+    motion_pass.Destroy();
     for (auto& frame : present_frames) {
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
@@ -443,6 +450,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
     vk::ImageView image_view{};
     vk::Extent2D image_size{};
+    bool between = false, swapped = false; // gow3: frame generation
     if (upscaled) {
         const auto device = instance.GetDevice();
         image_view = Check(device.createImageView({
@@ -483,6 +491,21 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             view_info.format = vk::Format::eR8G8B8A8Srgb;
             view_info.mapping.r = vk::ComponentSwizzle::eB;
             view_info.mapping.b = vk::ComponentSwizzle::eR;
+        }
+        swapped = view_info.mapping.r == vk::ComponentSwizzle::eB;
+        if (WantsBetween(view_info.format == vk::Format::eR8G8B8A8Srgb &&
+                         image.info.pixel_format == vk::Format::eR8G8B8A8Srgb && image.info.num_samples == 1 &&
+                         !frame->is_hdr)) {
+            runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eTransfer,
+                            vk::AccessFlagBits2::eTransferRead);
+            runtime.FlushBarriers();
+            between = motion_pass.Record(cmdbuf, image.GetImage(), {image.info.size.width, image.info.size.height});
+        }
+        if (static bool told = false; Gow3Coarse::extra_wanted && !told && Gow3Rate::cap.load(std::memory_order_relaxed)) {
+            told = true;
+            std::printf("Frame generation: the first match, picture %ux%u, %s, %s\n", image.info.size.width,
+                        image.info.size.height, vk::to_string(image.info.pixel_format).c_str(),
+                        vk::to_string(view_info.format).c_str());
         }
         image_view = *image.FindView(view_info).image_view;
         image_size = vk::Extent2D{image.info.size.width, image.info.size.height};
@@ -530,6 +553,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     pp_settings.sharpen = image_size.width < frame->width && image_size.height < frame->height
                               ? sharpen : 0.0f;
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
+    frame->between = nullptr;
+    if (between) {
+        Frame* extra = GetRenderFrame();
+        auto extra_barrier = pre_barrier;
+        extra_barrier.image = extra->image;
+        cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &extra_barrier});
+        pp_pass.Render(cmdbuf, motion_pass.View(swapped), image_size, *extra, pp_settings);
+        extra->between = nullptr;
+        frame->between = extra;
+    }
     if (frame_dump) {
         // The presented image as the swapchain blit reads it (General after the pass).
         const vk::MemoryBarrier2 done{.srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
@@ -701,6 +734,63 @@ void Presenter::PresentLoadingFrame() {
     }
     // A few frames a second during start-up: waiting keeps semaphores and the swapchain simple.
     present_scheduler.Finish();
+}
+
+bool Presenter::WantsBetween(bool plain_picture) {
+    if (!Gow3Coarse::extra_wanted) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const bool follows = now - std::exchange(last_game_frame, now) < std::chrono::milliseconds(100);
+    const u32 limit = Gow3Rate::limit.load(std::memory_order_relaxed), cap = Gow3Rate::cap.load(std::memory_order_relaxed);
+    const u32 rate = cap && (!limit || cap < limit) ? cap : limit;
+    const bool wants = plain_picture && rate && rate <= 31 && Gow3Coarse::extra_allowed.load(std::memory_order_relaxed);
+    if (!wants || !follows) {
+        motion_pass.Forget();
+    }
+    return wants;
+}
+
+void Presenter::PresentInTime(Frame* frame) {
+    using Clock = std::chrono::steady_clock;
+    Frame* const extra = std::exchange(frame->between, nullptr);
+    if (!extra) {
+        last_shown = {};
+        Present(frame);
+        return;
+    }
+    // Both pictures are finished at the same moment, when the graphics chip is done with this one. Handed over before
+    // that, the screen would get them together and show only the second. So: wait for the chip, show the picture in
+    // between, and the picture of the game half the time of a picture later.
+    extra->ready_semaphore = frame->ready_semaphore;
+    extra->ready_tick = frame->ready_tick;
+    // Finished long ago: this thread is behind, so the next pictures come a little faster until it is not.
+    const auto [counter_result, counter] = instance.GetDevice().getSemaphoreCounterValue(frame->ready_semaphore);
+    const bool behind = counter_result == vk::Result::eSuccess && counter >= frame->ready_tick;
+    const vk::SemaphoreWaitInfo wait{
+        .semaphoreCount = 1, .pSemaphores = &frame->ready_semaphore, .pValues = &frame->ready_tick};
+    const auto result = instance.GetDevice().waitSemaphores(wait, 1'000'000'000);
+    if (result != vk::Result::eSuccess) {
+        LOG_WARNING(Render_Vulkan, "Frame generation: the picture is not finished: {}", vk::to_string(result));
+    }
+    // The even rhythm: the time between the pictures of the game, smoothed, and this one not before its half.
+    const auto finished = Clock::now();
+    static Clock::time_point finished_before{};
+    if (const auto passed = finished - std::exchange(finished_before, finished);
+        passed > std::chrono::milliseconds(20) && passed < std::chrono::milliseconds(70)) {
+        picture_time += (passed - picture_time) / 16;
+    }
+    const auto half = std::clamp<Clock::duration>(behind ? picture_time * 2 / 5 : picture_time / 2, std::chrono::milliseconds(12),
+                                                  std::chrono::milliseconds(25));
+    if (const auto due = last_shown + half; due > finished && due - finished < half) {
+        std::this_thread::sleep_until(due);
+    }
+    const auto extra_shown = Clock::now();
+    Present(extra, false, false);
+    Gow3Coarse::extra_shown.fetch_add(1, std::memory_order_relaxed);
+    std::this_thread::sleep_until(extra_shown + half);
+    last_shown = Clock::now();
+    Present(frame);
 }
 
 void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {

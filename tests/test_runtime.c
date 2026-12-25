@@ -309,6 +309,19 @@ static void rw_concurrency(void) {
     assert(atomic_load(&f.value)==1);
     fixture_destroy(&f);
 }
+static void *unlock_worker(void *lock) { return (void *)(uintptr_t)(uint32_t)rw_unlock(lock); }
+/* A lock for reading may be given back by another thread; one for writing only by its owner. */
+static void rw_elsewhere(void) {
+    rw_setup();
+    void *lock=NULL, *result; pthread_t other;
+    assert(rw_read(&lock)==0);
+    assert(pthread_create(&other,NULL,unlock_worker,&lock)==0 && pthread_join(other,&result)==0 && !result);
+    assert(rw_write(&lock)==0); /* free again */
+    assert(pthread_create(&other,NULL,unlock_worker,&lock)==0 && pthread_join(other,&result)==0);
+    assert((uintptr_t)result==0x80020001);
+    runtime_rwlock_waiting();
+    assert(rw_unlock(&lock)==0 && rw_destroy(&lock)==0);
+}
 static void rw_timeouts(void) {
     rw_setup();
     /* pthread_rwlock_timed* take a point in time, scePthreadRwlockTimed* microseconds from now. */
@@ -357,7 +370,7 @@ int main(int argc,char **argv) {
         GET(GuestCallback,"Ou3iL1abvng#libkernel")(); return 99;
     }
     if (argc>1 && !strcmp(argv[1],"--rwlock-lifecycle")) { rw_lifecycle(); return 0; }
-    if (argc>1 && !strcmp(argv[1],"--rwlock-concurrency")) { rw_concurrency(); return 0; }
+    if (argc>1 && !strcmp(argv[1],"--rwlock-concurrency")) { rw_concurrency(); rw_elsewhere(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--rwlock-timeouts")) { rw_timeouts(); return 0; }
     libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_primitives();
     rw_lifecycle(); rw_concurrency(); rw_timeouts();

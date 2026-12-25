@@ -305,7 +305,7 @@ void VideoOutDriver::Flip(const Request& req) {
     // Update HDR status before presenting, then present the frame (gow3: on the swap thread).
     RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
         presenter->SetHDR(hdr);
-        presenter->Present(frame);
+        presenter->PresentInTime(frame);
     });
     Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
                                                 : 0);
@@ -494,7 +494,7 @@ void VideoOutDriver::Flip(const Request& req) {
             window_draws = all_draws;
             window_gpu_us = gpu_us;
             // The counters only grow (the speed test reads them too): what came since the last line.
-            static std::array<u64, 11> seen{};
+            static std::array<u64, 12> seen{};
             const auto since = [](const std::atomic<u64>& counter, size_t index) {
                 const u64 value = counter.load();
                 return double(value - std::exchange(seen[index], value));
@@ -507,7 +507,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%, "
                         "submissions %.1f%%, display %.1f%%; GPU busy %.1f ms/frame, "
-                        "%.0f submissions/frame; reduced-size draws %.0f/frame; detail level %d\n",
+                        "%.0f submissions/frame; reduced-size draws %.0f/frame; detail level %d; %.1f made pictures/s\n",
                         frames / window, worst_ms, EmulatorSettings.GetVblankFrequency(), compiles,
                         compile_ns / 1e6, capture_ms, async_ms, wait_ms, snapshot_ms, guest_wait_ms,
                         pending_draws,
@@ -525,7 +525,8 @@ void VideoOutDriver::Flip(const Request& req) {
                         frames ? since(Gow3Stats::gpu_busy_ns, 8) / 1e6 / frames : 0.0,
                         frames ? since(Gow3Stats::gpu_submits, 9) / frames : 0.0,
                         frames ? since(Gow3Stats::reduced_draws, 10) / frames : 0.0,
-                        Gow3Coarse::level.load(std::memory_order_relaxed));
+                        Gow3Coarse::level.load(std::memory_order_relaxed),
+                        since(Gow3Coarse::extra_shown, 11) / window);
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

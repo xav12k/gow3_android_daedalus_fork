@@ -469,6 +469,12 @@ internal fun GraphicsSettings(
             val u = Upscale.entries.first { it.id == picked }
             saveAll(mapOf("fsr1" to u.fsr1, "rcas" to u.rcas))
         }
+        SegmentRow(
+            "frame_gen", focus, "Frame generation",
+            listOf("1" to "On", "0" to "Off"),
+            iniOr(ini, "frame_gen", "1"),
+            "Makes a picture between every two in a match: 30 FPS look like 60. Turn it off if you see wrong edges.",
+        ) { save("frame_gen", it) }
         SettingsHeading("More")
         SegmentRow(
             "steady_fps", focus, "Steady FPS",

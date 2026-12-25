@@ -59,6 +59,7 @@ public:
         if (!enough) {
             return false;
         }
+        ++windows;
         last_ms = ms;
         last_budget = budget;
         since_drop += Window;
@@ -90,6 +91,10 @@ public:
         return false;
     }
 
+    /// How many measurements there were: a new one has a new Milliseconds().
+    [[nodiscard]] unsigned Windows() const noexcept {
+        return windows;
+    }
     [[nodiscard]] int Level() const noexcept {
         return level;
     }
@@ -112,9 +117,53 @@ private:
 
     int level = 0;
     bool started = false, settling = false, counted = false;
-    unsigned last_rate = 0, frames = 0;
+    unsigned last_rate = 0, frames = 0, windows = 0;
     std::uint64_t first_ns = 0;
     double start = 0, quiet = 0, patience = Patience, since_drop = 1e9, last_ms = 0, last_budget = 0;
+};
+
+/// Whether there is room for the pictures in between (frame generation, motion_pass.h). They cost the chip a few
+/// milliseconds; when it then cannot keep the pictures of the game in time, although the detail has gone already, the
+/// game comes first: no pictures in between for a while, every time a longer one.
+class Extra {
+public:
+    static constexpr int Late = 3; ///< measurements in a row
+    static constexpr double Rest = 20.0, LongestRest = 160.0, Good = 60.0;
+
+    /// Once per measurement of Control. Returns whether it changed.
+    bool Window(double seconds, double ms, double budget, bool least_detail) {
+        if (!allowed) {
+            if (seconds < until) {
+                return false;
+            }
+            allowed = true;
+            since = seconds;
+            late = 0;
+            return true;
+        }
+        if (since < 0) {
+            since = seconds;
+        }
+        late = least_detail && ms > budget * 1.02 ? late + 1 : 0;
+        if (late < Late) {
+            return false;
+        }
+        rest = seconds - since > Good ? Rest : std::min(rest * 2, LongestRest);
+        until = seconds + rest;
+        allowed = false;
+        return true;
+    }
+    [[nodiscard]] bool Allowed() const noexcept {
+        return allowed;
+    }
+    [[nodiscard]] double Seconds() const noexcept {
+        return rest;
+    }
+
+private:
+    bool allowed = true;
+    int late = 0;
+    double until = 0, since = -1, rest = Rest / 2;
 };
 
 } // namespace Gow3Coarse

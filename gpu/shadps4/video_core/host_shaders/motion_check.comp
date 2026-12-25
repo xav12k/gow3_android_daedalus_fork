@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// gow3: another camera? Then nothing of the two pictures belongs together and there is no picture in between.
+// Looks at 16x9 places of the finest field and writes one number: 0 one scene, 1 a cut.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "motion_common.glsl"
+layout(local_size_x = 1, local_size_y = 1) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D result;
+layout(binding = 1) uniform sampler2D field;
+
+void main() {
+    // Pieces of one scene fit well and move like the pieces next to them. After a cut the search still finds something
+    // for every cell, but a poor match, and each cell another way.
+    float bad = 0.0;
+    for (int y = 0; y < 9; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            ivec2 cell = ivec2((vec2(ivec2(x, y)) + 0.5) / vec2(16.0, 9.0) * vec2(p.from));
+            vec4 one = texelFetch(field, cell, 0), next = texelFetch(field, cell + ivec2(3, 0), 0);
+            float apart = max(abs(one.x - next.x), abs(one.y - next.y));
+            bad += one.z > 0.055 || (one.z > 0.012 && apart > 1.0) ? 1.0 : 0.0;
+        }
+    }
+    bad /= 144.0;
+    imageStore(result, ivec2(0, 0), vec4(bad > 0.45 ? 1.0 : 0.0, bad, 0.0, 1.0));
+}

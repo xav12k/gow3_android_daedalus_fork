@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// gow3: the picture in the middle of two pictures, from the motion of motion_search.comp.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "motion_common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform writeonly image2D result;
+layout(binding = 1) uniform sampler2D before;
+layout(binding = 2) uniform sampler2D now;
+layout(binding = 3) uniform sampler2D field;
+layout(binding = 4) uniform sampler2D cut;
+
+float Difference(vec4 a, vec4 b) {
+    return max(max(abs(a.x - b.x), abs(a.y - b.y)), abs(a.z - b.z));
+}
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID);
+    if (pixel.x >= p.size.x || pixel.y >= p.size.y) return;
+    vec4 here = texelFetch(now, pixel, 0);
+    // What did not change stays, whatever moves around it: names, bars and stars over the match. A single pixel may
+    // look the same by chance, so two of its neighbours have to be the same too.
+    bool stays = texelFetch(cut, ivec2(0, 0), 0).x > 0.5;
+    if (!stays && Difference(here, texelFetch(before, pixel, 0)) < 0.006) {
+        int same = 0;
+        for (int i = 0; i < 4; ++i) {
+            ivec2 next = clamp(pixel + ivec2(i < 2 ? i * 2 - 1 : 0, i < 2 ? 0 : i * 2 - 5), ivec2(0), p.size - 1);
+            same += Difference(texelFetch(now, next, 0), texelFetch(before, next, 0)) < 0.006 ? 1 : 0;
+        }
+        stays = same >= 2;
+    }
+    if (stays) {
+        imageStore(result, pixel, here);
+        return;
+    }
+    vec2 at = (vec2(pixel) + 0.5) / vec2(p.size);
+    // At the edge of a wrestler the four nearest cells belong to him or to what is behind him. The motion for which
+    // both pictures show the same here is the right one; with a tie the smooth one between the cells.
+    vec2 motion = vec2(textureLod(field, at, 0.0)) / vec2(p.grid);
+    vec2 a_at = at - 0.5 * motion, b_at = at + 0.5 * motion;
+    vec4 a = textureLod(before, a_at, 0.0), b = textureLod(now, b_at, 0.0);
+    float least = Difference(a, b);
+    float score = least - 0.02;
+    ivec2 corner = ivec2(floor(at * vec2(p.grid) - 0.5));
+    if (least > 0.02) {
+        for (int i = 0; i < 4; ++i) {
+            ivec2 cell = clamp(corner + ivec2(i % 2, i / 2), ivec2(0), p.grid - 1);
+            vec2 other = vec2(texelFetch(field, cell, 0)) / vec2(p.grid);
+            vec2 c_at = at - 0.5 * other, d_at = at + 0.5 * other;
+            vec4 c = textureLod(before, c_at, 0.0), d = textureLod(now, d_at, 0.0);
+            float difference = Difference(c, d);
+            if (difference < score) {
+                score = difference;
+                least = difference;
+                a = c;
+                b = d;
+                a_at = c_at;
+                b_at = d_at;
+            }
+        }
+    }
+    // Both sides agree: half of each. Else one of them is hidden or outside, and the newer picture is as good a guess.
+    float weight = 0.5 + 0.5 * smoothstep(0.08, 0.25, least);
+    if (Outside(a_at)) weight = 1.0;
+    if (Outside(b_at)) weight = 0.0;
+    vec4 color = mix(a, b, weight);
+    imageStore(result, pixel, vec4(color.x, color.y, color.z, 1.0));
+}

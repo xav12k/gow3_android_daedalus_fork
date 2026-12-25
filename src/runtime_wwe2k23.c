@@ -1345,8 +1345,8 @@ int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
     fflush(stdout);
     return 1;
 }
-void runtime_wwe2k23_status(void) {
-    if (!step_known) return;
+int runtime_wwe2k23_status(void) {
+    if (!step_known) return 0;
     static unsigned loops_before, steps_before;
     uint32_t raw[(0x511b418-0x511b3d0)/4];
     memcpy(raw,image+0x511b3d0,sizeof(raw));
@@ -1361,7 +1361,7 @@ void runtime_wwe2k23_status(void) {
     printf("\n");
     loops_before=now; steps_before=steps;
     uint64_t count, bytes; runtime_file_totals(&count,&bytes);
-    runtime_wwe2k23_watch(kind,rate_state.is_match,bytes);
+    return 1+runtime_wwe2k23_watch(kind,rate_state.is_match,bytes);
 }
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;

@@ -8,7 +8,9 @@
 #include <condition_variable>
 
 #include "core/libraries/videoout/buffer.h"
+#include <chrono>
 #include "video_core/renderer_vulkan/host_passes/fsr_pass.h"
+#include "video_core/renderer_vulkan/host_passes/motion_pass.h"
 #include "video_core/renderer_vulkan/host_passes/pp_pass.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
@@ -37,6 +39,7 @@ struct Frame {
     u64 ready_tick;
     bool is_hdr{false};
     u8 id{};
+    Frame* between{}; ///< gow3: frame generation: shown before this one, half the time of a picture earlier
 
 };
 
@@ -99,12 +102,16 @@ public:
     Frame* PrepareBlankFrame(bool present_thread);
 
     void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    /// gow3: a frame with its picture in between, if it has one (Frame::between), each at its time.
+    void PresentInTime(Frame* frame);
     /// gow3: a black frame with the loading screen (Gow3Overlay::SetLoading) only.
     void PresentLoadingFrame();
     Frame* PrepareLastFrame();
 
 private:
     Frame* GetRenderFrame();
+    /// Whether a picture goes between this one and the one before: a match at 30, and room for it.
+    bool WantsBetween(bool plain_picture);
 
     void RecreateFrame(Frame* frame, u32 width, u32 height);
 
@@ -121,6 +128,10 @@ private:
     HostPasses::FsrPass::Settings fsr_settings{};
     HostPasses::PostProcessingPass::Settings pp_settings{};
     HostPasses::PostProcessingPass pp_pass;
+    HostPasses::MotionPass motion_pass;                       ///< gow3: frame generation
+    std::chrono::steady_clock::time_point last_game_frame{};  ///< when PrepareFrame ran (GPU command thread)
+    std::chrono::steady_clock::time_point last_shown{};       ///< the last picture of the game (present thread)
+    std::chrono::steady_clock::duration picture_time{std::chrono::microseconds(33333)}; ///< between two of them
     AmdGpu::Liverpool* liverpool;
     Scheduler draw_scheduler;
     std::deque<u64> recent_frame_ticks; ///< gow3: GOW3_FRAMES_AHEAD bound (PrepareFrame)

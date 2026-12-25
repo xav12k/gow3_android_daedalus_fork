@@ -35,7 +35,7 @@ internal object LogArchive {
     private const val COPY_ARCHIVES = 80
     private const val COPY_MISSING = 200
     private const val COPY_MEASURED = 130
-    private val MEASURED = listOf("Speed test: ", "GPU profile", "CPU profile: ", "Wait profile: ", "Pixels: ", "Pictures: ", "Steady FPS: ", "2K23 picture: ", "2K23 time: ", "2K23 rate: ", "2K23 loading: ", "2K23 tasks:", "Clock users: ",
+    private val MEASURED = listOf("Speed test: ", "GPU profile", "CPU profile: ", "Wait profile: ", "Pixels: ", "Pictures: ", "Steady FPS: ", "Frame generation: ", "2K23 picture: ", "2K23 time: ", "2K23 rate: ", "2K23 loading: ", "2K23 tasks:", "Clock users: ",
         "Picture: ", "Two drawing threads", "The game stopped with two")
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(

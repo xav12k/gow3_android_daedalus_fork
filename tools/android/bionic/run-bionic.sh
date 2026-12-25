@@ -52,9 +52,9 @@ echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
 # In a match the phone tries new speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
-# 14: those that were faster in the first test (2026-12-25) are always on; 64: sharper textures (GOW3_MIP_BIAS); 512 and
-# 1024: the command thread rests while it waits, and does not wait for the labels of the compute queues (gow3_labels.h).
-export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-1614}
+# 14: those that were faster in the first test (2026-12-25) are always on; 64: sharper textures (GOW3_MIP_BIAS). Not
+# 512 and 1024 (gow3_labels.h): with them the command thread needed 24 ms per picture instead of 16 (2026-12-25).
+export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-78}
 # WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
 if [ -z "${GOW3_GAME_RES:-}" ]; then
  case "$(setting render_resolution)" in
@@ -82,6 +82,9 @@ export GOW3_FORMAT_LISTS
 # "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
 case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
 export GOW3_STEADY_FPS
+# "Frame generation": a made picture between two pictures of a match (motion_pass.h).
+case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
+export GOW3_FRAME_GEN
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"

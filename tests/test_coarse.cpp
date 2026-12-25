@@ -71,5 +71,24 @@ int main() {
         p.Play(20, 50, 0);
         assert(p.most == 0);
     }
+    { // Frame generation: only when the detail is gone and the chip is still late, and longer each time.
+        Gow3Coarse::Extra extra;
+        double t = 0;
+        const auto play = [&](int windows, double ms, bool least) {
+            int changes = 0;
+            for (int i = 0; i < windows; ++i) changes += extra.Window(t += 1, ms, 33.3, least);
+            return changes;
+        };
+        assert(play(100, 40, false) == 0 && extra.Allowed()); // first the detail
+        assert(play(100, 32, true) == 0 && extra.Allowed());  // in time
+        assert(play(2, 36, true) == 0 && play(1, 30, true) == 0 && play(2, 36, true) == 0); // a short moment
+        assert(play(1, 36, true) == 1 && !extra.Allowed() && extra.Seconds() == 20);
+        assert(play(19, 28, true) == 0 && play(1, 28, true) == 1 && extra.Allowed());
+        assert(play(3, 36, true) == 1 && !extra.Allowed() && extra.Seconds() == 40);
+        assert(play(40, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 80);
+        assert(play(80, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 160);
+        assert(play(160, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 160);
+        assert(play(160, 28, true) == 1 && play(70, 28, true) == 0 && play(3, 36, true) == 1 && extra.Seconds() == 20);
+    }
     std::puts("coarse shading: OK");
 }
