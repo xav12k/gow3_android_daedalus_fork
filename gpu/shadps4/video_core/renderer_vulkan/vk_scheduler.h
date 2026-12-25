@@ -139,7 +139,12 @@ struct DynamicState {
         bool color_write_masks : 1;
         bool line_width : 1;
         bool feedback_loop_enabled : 1;
+        bool fragment_rate : 1;
     } dirty_state{};
+
+    /// gow3: pipelines have the dynamic state of the shading rate; set once by the instance.
+    static inline bool has_fragment_rate{};
+    vk::Extent2D fragment_rate{1, 1};
 
     Viewports viewports{};
     Scissors scissors{};
@@ -339,6 +344,15 @@ struct DynamicState {
             dirty_state.line_width = false;
             emit([v = line_width](vk::CommandBuffer c) { c.setLineWidth(v); });
         }
+        if (dirty_state.fragment_rate) {
+            dirty_state.fragment_rate = false;
+            if (has_fragment_rate) {
+                emit([v = fragment_rate](vk::CommandBuffer c) {
+                    using enum vk::FragmentShadingRateCombinerOpKHR;
+                    c.setFragmentShadingRateKHR(v, {eKeep, eKeep});
+                });
+            }
+        }
         if (dirty_state.feedback_loop_enabled && feedback_loop_supported) {
             dirty_state.feedback_loop_enabled = false;
             emit([v = feedback_loop_enabled](vk::CommandBuffer c) {
@@ -400,6 +414,14 @@ struct DynamicState {
         dirty_state.color_write_masks = true;
         dirty_state.line_width = true;
         dirty_state.feedback_loop_enabled = true;
+        dirty_state.fragment_rate = true;
+    }
+
+    void SetFragmentRate(const vk::Extent2D rate) {
+        if (fragment_rate != rate) {
+            fragment_rate = rate;
+            dirty_state.fragment_rate = true;
+        }
     }
 
     void SetViewports(const Viewports& viewports_) {

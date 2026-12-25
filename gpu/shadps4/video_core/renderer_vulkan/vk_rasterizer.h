@@ -216,6 +216,8 @@ private:
     void DepthStencilCopy(bool is_depth, bool is_stencil);
     void EliminateFastClear();
 
+    /// gow3: a long pixel shader of the surroundings, which may shade several pixels at once.
+    [[nodiscard]] bool MayBeCoarse(const GraphicsPipeline& pipeline) const;
     void UpdateDynamicState(const GraphicsPipeline* pipeline, bool is_indexed) const;
     void UpdateViewportScissorState() const;
     void UpdateDepthStencilState() const;

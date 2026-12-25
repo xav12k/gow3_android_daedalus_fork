@@ -121,6 +121,9 @@ public:
                          VertexInputs<AmdGpu::Buffer>& guest_buffers, u32 step_rate_0,
                          u32 step_rate_1) const;
 
+    /// gow3: whether its pixels may be shaded several at once; -1: not looked at yet (rasterizer).
+    mutable s8 coarse{-1};
+
 private:
     void BuildDescSetLayout(bool preloading);
 

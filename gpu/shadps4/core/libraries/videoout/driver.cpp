@@ -507,7 +507,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%, "
                         "submissions %.1f%%, display %.1f%%; GPU busy %.1f ms/frame, "
-                        "%.0f submissions/frame; reduced-size draws %.0f/frame\n",
+                        "%.0f submissions/frame; reduced-size draws %.0f/frame; detail level %d\n",
                         frames / window, worst_ms, EmulatorSettings.GetVblankFrequency(), compiles,
                         compile_ns / 1e6, capture_ms, async_ms, wait_ms, snapshot_ms, guest_wait_ms,
                         pending_draws,
@@ -524,7 +524,8 @@ void VideoOutDriver::Flip(const Request& req) {
                         since(Gow3Stats::display_wait_ns, 7) / (window * 1e7),
                         frames ? since(Gow3Stats::gpu_busy_ns, 8) / 1e6 / frames : 0.0,
                         frames ? since(Gow3Stats::gpu_submits, 9) / frames : 0.0,
-                        frames ? since(Gow3Stats::reduced_draws, 10) / frames : 0.0);
+                        frames ? since(Gow3Stats::reduced_draws, 10) / frames : 0.0,
+                        Gow3Coarse::level.load(std::memory_order_relaxed));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

@@ -79,6 +79,9 @@ export GOW3_MIP_BIAS
 # (image_formats.h). Off in the settings: as before 2026-12-25.
 case "$(setting picture_storage)" in 0) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-0} ;; *) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-1} ;; esac
 export GOW3_FORMAT_LISTS
+# "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
+case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
+export GOW3_STEADY_FPS
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"

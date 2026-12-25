@@ -124,6 +124,11 @@ public:
         return vk12_features.hostQueryReset;
     }
 
+    /// gow3: a draw can shade several pixels at once.
+    bool IsFragmentShadingRateSupported() const {
+        return fragment_shading_rate;
+    }
+
     /// gow3: true when VK_EXT_conditional_rendering is enabled (IT_SET_PREDICATION).
     bool IsConditionalRenderingSupported() const {
         return conditional_rendering;
@@ -593,6 +598,7 @@ private:
     bool shader_clock{};
     bool compute_shader_derivatives{};
     bool mixed_float_dot_product{}; // gow3: VK_VALVE_shader_mixed_float_dot_product (FSR 4.1.1)
+    bool fragment_shading_rate{};   // gow3: VK_KHR_fragment_shading_rate per draw (gow3_coarse.h)
     bool conditional_rendering{};   // gow3: VK_EXT_conditional_rendering (IT_SET_PREDICATION)
     bool supports_memory_budget{};
     bool supports_block_texel_view{};

@@ -471,6 +471,12 @@ internal fun GraphicsSettings(
         }
         SettingsHeading("More")
         SegmentRow(
+            "steady_fps", focus, "Steady FPS",
+            listOf("1" to "On", "0" to "Off"),
+            iniOr(ini, "steady_fps", "1"),
+            "Draws the arena with less detail when the phone cannot keep up. Wrestlers stay sharp.",
+        ) { save("steady_fps", it) }
+        SegmentRow(
             "picture_storage", focus, "Fast pictures",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "picture_storage", "1"),

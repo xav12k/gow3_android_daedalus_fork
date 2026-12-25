@@ -16,6 +16,7 @@
 #include "video_core/renderer_vulkan/vk_dlss.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 
 #include <vk_mem_alloc.h>
 
@@ -175,7 +176,7 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
     properties = physical_device.getProperties();
     memory_properties = physical_device.getMemoryProperties();
     CollectDeviceParameters();
-    // Can surfaces be shaded with less detail than the picture has? Not used yet: for the log.
+    // Can surfaces be shaded with less detail than the picture has? (gow3_coarse.h)
     if (std::ranges::find(available_extensions, std::string{VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME}) !=
             available_extensions.end() &&
         VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFragmentShadingRatesKHR) {
@@ -237,7 +238,8 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceShaderMixedFloatDotProductFeaturesVALVE,
         vk::PhysicalDevicePipelineBinaryFeaturesKHR,
         vk::PhysicalDeviceMaintenance5FeaturesKHR,
-        vk::PhysicalDeviceConditionalRenderingFeaturesEXT>();
+        vk::PhysicalDeviceConditionalRenderingFeaturesEXT,
+        vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>();
     features = feature_chain.get().features;
 
     const vk::StructureChain properties_chain = physical_device.getProperties2<
@@ -389,6 +391,12 @@ bool Instance::CreateDevice() {
             feature_chain.get<vk::PhysicalDeviceConditionalRenderingFeaturesEXT>().conditionalRendering;
         LOG_INFO(Render_Vulkan, "- conditionalRendering: {}", conditional_rendering);
     }
+    // gow3: only for the Android port, unless GOW3_STEADY_FPS=0.
+    static const char* const steady = std::getenv("GOW3_STEADY_FPS");
+    fragment_shading_rate =
+        std::getenv("GOW3_ANDROID_PORT") && !(steady && steady[0] == '0') &&
+        feature_chain.get<vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>().pipelineFragmentShadingRate &&
+        add_extension(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     supports_memory_budget = add_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     // gow3: FSR 4 v07 INT8 (vk_temporal_upscaler): quad derivatives in compute shaders.
     compute_shader_derivatives = add_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
@@ -638,6 +646,9 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceConditionalRenderingFeaturesEXT{
             .conditionalRendering = true,
         },
+        vk::PhysicalDeviceFragmentShadingRateFeaturesKHR{
+            .pipelineFragmentShadingRate = true,
+        },
     };
 
     if (!custom_border_color) {
@@ -701,6 +712,9 @@ bool Instance::CreateDevice() {
     if (!conditional_rendering) {
         device_chain.unlink<vk::PhysicalDeviceConditionalRenderingFeaturesEXT>();
     }
+    if (!fragment_shading_rate) {
+        device_chain.unlink<vk::PhysicalDeviceFragmentShadingRateFeaturesKHR>();
+    }
 
     auto [device_result, dev] = physical_device.createDeviceUnique(device_chain.get());
     if (device_result != vk::Result::eSuccess) {
@@ -710,6 +724,8 @@ bool Instance::CreateDevice() {
     device = std::move(dev);
 
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
+    fragment_shading_rate &= VULKAN_HPP_DEFAULT_DISPATCHER.vkCmdSetFragmentShadingRateKHR != nullptr;
+    DynamicState::has_fragment_rate = fragment_shading_rate;
     if (pipeline_binaries) {
         const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
         const bool callable = dispatch.vkGetPipelineKeyKHR && dispatch.vkCreatePipelineBinariesKHR &&

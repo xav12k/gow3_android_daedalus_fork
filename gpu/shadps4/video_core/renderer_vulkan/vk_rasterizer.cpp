@@ -21,6 +21,7 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+#include "gow3_coarse.h"
 #include "gow3_speed_test.h"
 #include "gow3_two_threads.h"
 #include "gow3_thread_profile.h"
@@ -3351,10 +3352,30 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     UpdateColorBlendingState(pipeline);
 
     auto& dynamic_state = scheduler.GetDynamicState();
+    if (instance.IsFragmentShadingRateSupported()) {
+        const int level = Gow3Coarse::level.load(std::memory_order_relaxed);
+        dynamic_state.SetFragmentRate(level && MayBeCoarse(*pipeline)
+                                          ? vk::Extent2D{2u, level > 1 ? 2u : 1u}
+                                          : vk::Extent2D{1u, 1u});
+    }
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
                              instance.IsDynamicColorWriteMaskSupported(),
                              instance.IsAttachmentFeedbackLoopLayoutSupported(),
                              [&](auto&& command) { scheduler.Record(std::move(command)); });
+}
+
+bool Rasterizer::MayBeCoarse(const GraphicsPipeline& pipeline) const {
+    if (pipeline.coarse < 0) {
+        const auto& key = pipeline.GetGraphicsKey();
+        const auto* ps = pipeline.GetStages()[u32(Shader::SwStage::Fragment)];
+        // The arena, the crowd and the ring go into one target. The second one is for skin: the wrestlers.
+        const bool suits = ps && key.num_color_attachments == 1 && key.num_samples <= 1 && db_desc.first &&
+                           !ps->has_storage_images &&
+                           std::ranges::none_of(ps->buffers, [](const auto& b) { return b.is_written; });
+        pipeline.coarse =
+            suits && AmdGpu::GetParams(Regs().ps_program).code.size() >= Gow3Coarse::LongShader;
+    }
+    return pipeline.coarse > 0;
 }
 
 void Rasterizer::UpdateViewportScissorState() const {
@@ -3799,6 +3820,24 @@ void Rasterizer::OnGameFrame() {
     frames_noted = Gow3Stats::gpu_frames.load(std::memory_order_relaxed);
     if (upscaler->Enabled()) {
         return;
+    }
+    if (instance.IsFragmentShadingRateSupported() && Gow3Stats::enabled) {
+        static Gow3Coarse::Control control;
+        static unsigned told = 0;
+        unsigned rate = Gow3Rate::limit.load(std::memory_order_relaxed);
+        if (const unsigned cap = Gow3Rate::cap.load(std::memory_order_relaxed); cap && (!rate || cap < rate)) {
+            rate = cap;
+        }
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate)) {
+            Gow3Coarse::level.store(control.Level(), std::memory_order_relaxed);
+            if (++told <= 60) {
+                static constexpr std::array names{"full detail", "half", "a quarter"};
+                std::printf("Steady FPS: arena at %s (the graphics chip needed %.1f of %.1f ms)\n",
+                            names[control.Level()], control.Milliseconds(), control.Budget());
+            }
+        }
     }
     using namespace Gow3SpeedTest;
     static const std::uint32_t base = Gow3Tune::active.load();

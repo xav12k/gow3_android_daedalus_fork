@@ -145,6 +145,11 @@ namespace Gow3Rate {
 inline std::atomic<unsigned> limit{0}, cap{0};
 } // namespace Gow3Rate
 
+/// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1) or 2 (2x2).
+namespace Gow3Coarse {
+inline std::atomic<int> level{0};
+} // namespace Gow3Coarse
+
 namespace Gow3Stats {
 /// Guest writes caught by page protection, and pages currently left unprotected as hot.
 inline std::atomic<std::uint64_t> tracker_faults{0};
