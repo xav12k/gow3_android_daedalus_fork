@@ -96,10 +96,17 @@ def check(folder):
     run('g++', '-std=c++20', *flags, '-shared', '-Wl,-soname,libbbcpu.so', ROOT / 'cpu/aot/guest_cpu_aot.cpp', ROOT / 'cpu/aot/guest_cpu_native.cpp',
         ROOT / 'cpu/host_call_arm64.S', '-ldl', '-o', lib / 'libbbcpu.so')
     run('g++', '-std=c++20', *flags, HERE / 'host.cpp', '-L', lib, '-lbbcpu', '-Wl,-rpath,$ORIGIN/lib', '-o', folder / 'host')
-    for name in ('libm.so', 'libc.so', 'libdl.so'):  # Android's names of these libraries
-        real = Path('/lib/aarch64-linux-gnu') / (name + ('.2' if name == 'libdl.so' else '.6'))
-        (lib / name).unlink(missing_ok=True)
-        (lib / name).symlink_to(real)
+    # Android's libm.so: the functions of the library here under Android's version name.
+    table = subprocess.run(['readelf', '--dyn-syms', '-W', folder / 'libaot.so'], check=True, capture_output=True, text=True).stdout
+    names = sorted({line.split()[7].split('@')[0] for line in table.splitlines() if '@LIBC' in line})
+    source = ['#include <dlfcn.h>', f'void *aot_real[{len(names) + 1}];', 'static const char *const names[]={' + ','.join(f'"{n}"' for n in names) + ',0};',
+              '__attribute__((constructor)) static void find(void) { void *m=dlopen("libm.so.6",RTLD_NOW); for (int i=0;names[i];++i) { aot_real[i]=dlsym(m,names[i]); if (!aot_real[i]) aot_real[i]=dlsym(RTLD_NEXT,names[i]); } }']
+    source += [f'__asm__(".globl {n}\\n.type {n},%function\\n{n}: adrp x16,:got:aot_real\\n ldr x16,[x16,:got_lo12:aot_real]\\n ldr x16,[x16,{8 * i}]\\n br x16\\n");'
+               for i, n in enumerate(names)]
+    (folder / 'libm.c').write_text('#define _GNU_SOURCE\n' + '\n'.join(source) + '\n')
+    (folder / 'libm.map').write_text('LIBC { global: *; };\n')
+    run('gcc', '-O1', '-w', '-fPIC', '-fno-builtin', '-shared', '-Wl,-soname,libm.so', f"-Wl,--version-script={folder / 'libm.map'}", folder / 'libm.c', '-ldl',
+        '-o', lib / 'libm.so')
     result = subprocess.run([folder / 'host', folder / 'out/boot-linked.bin', folder / 'places.txt'], text=True, capture_output=True, timeout=60,
                             env=dict(os.environ, BB_AOT=str(folder / 'libaot.so'), LD_LIBRARY_PATH=str(lib), BB_AOT_MISS_LOG=str(folder / 'misses.log'),
                                      BB_AOT_TRACE='1'))
