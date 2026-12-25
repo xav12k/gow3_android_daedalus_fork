@@ -286,6 +286,15 @@ FpsimdRecord* Fpsimd(ucontext_t* uc) {
 }
 
 std::atomic<uintptr_t> null_limit;
+std::array<std::atomic<void*>, 8> null_functions; // host functions that may be given missing objects
+bool TakesNull(const void* fn) {
+    for (const auto& known : null_functions) {
+        if (fn && known.load(std::memory_order_relaxed) == fn) {
+            return true;
+        }
+    }
+    return false;
+}
 // Places (host code, or the return address of a call) where a missing object was used before.
 std::array<std::atomic<uintptr_t>, 4096> null_places;
 bool NewNullPlace(uintptr_t place) {
@@ -555,7 +564,10 @@ int guest_cpu_handle_fault(int sig, siginfo_t* info, void* ucontext) {
     return 0;
 }
 
-void guest_cpu_allow_null(uintptr_t limit) {
+void guest_cpu_allow_null(uintptr_t limit, void* const* functions, unsigned count) {
+    for (unsigned i = 0; i < count && i < null_functions.size(); ++i) {
+        null_functions[i].store(functions[i], std::memory_order_relaxed);
+    }
     null_limit.store(limit, std::memory_order_relaxed);
 }
 
@@ -569,7 +581,8 @@ int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestN
     auto* uc = static_cast<ucontext_t*>(ucontext);
     auto& m = uc->uc_mcontext;
     auto* frame = t->thread->CurrentFrame;
-    if (!ctx->IsAddressInCodeBuffer(t->thread, m.pc)) {
+    const bool in_guest = ctx->IsAddressInCodeBuffer(t->thread, m.pc);
+    if (!in_guest && !(m.pc && address && TakesNull(guest_cpu_current_host_function()))) {
         // A call (or a jump at the end of a function) to an address without code. It goes on at the return address.
         auto& fault = frame->SynchronousFaultData;
         auto& s = frame->State;
@@ -614,8 +627,11 @@ int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestN
         }
         return 1;
     }
+    // Not at the end of the guest stack: a stack overflow must stop the game.
+    constexpr unsigned Rsp = FEXCore::X86State::REG_RSP;
+    const uint64_t rsp = in_guest ? m.regs[delegator.GetConfig().SRAGPRMapping[Rsp]] : frame->State.gregs[Rsp];
     FpsimdRecord* fp = Fpsimd(uc);
-    if (!fp) {
+    if (address - rsp + 0x100000 < 0x200000 || !fp) {
         return 0;
     }
     uint32_t op;

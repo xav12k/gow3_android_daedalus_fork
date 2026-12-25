@@ -183,12 +183,6 @@ static ABI __attribute__((noreturn)) void stack_fail(void) {
 }
 /* Games with damaged data: addresses below this one stand for missing objects, which read as zeros (0: off). */
 static _Atomic uintptr_t null_limit;
-void runtime_allow_null(void) {
-    if (atomic_exchange(&null_limit,0x100000)) return;
-    guest_cpu_allow_null(0x100000);
-    printf("Missing objects of the game read as zeros from here on\n");
-    fflush(stdout);
-}
 static int is_null(const void *p) { return __builtin_expect((uintptr_t)p<atomic_load_explicit(&null_limit,memory_order_relaxed),0); }
 static ABI void *guest_memset(void *dst, int value, size_t size) {
     if (is_null(dst)) return dst;
@@ -209,6 +203,14 @@ static ABI int guest_memcmp(const void *a, const void *b, size_t size) {
     atomic_fetch_add_explicit(&memory_calls,1,memory_order_relaxed); return memcmp(a, b, size);
 }
 static ABI size_t guest_strlen(const char *text) { return is_null(text) ? 0 : strlen(text); }
+void runtime_allow_null(void) {
+    if (atomic_exchange(&null_limit,0x100000)) return;
+    /* Damaged data gives wrong addresses as well, not only null pointers: everything that is not mapped counts. */
+    void *const functions[]={(void *)guest_memset,(void *)guest_memcpy,(void *)guest_memmove,(void *)guest_memcmp,(void *)guest_strlen};
+    guest_cpu_allow_null(UINTPTR_MAX,functions,sizeof(functions)/sizeof(*functions));
+    printf("Missing objects of the game read as zeros from here on\n");
+    fflush(stdout);
+}
 static ABI __attribute__((noreturn)) void guest_libc_exit(int status) {
     printf("Runtime: guest requested exit(%d)\n", status);
     runtime_finalize(NULL);

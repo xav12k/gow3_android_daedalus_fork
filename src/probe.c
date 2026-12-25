@@ -344,15 +344,17 @@ static void missing_object(const GuestRegs *regs, uintptr_t address, int call) {
                          call ? "call of" : "access to",(unsigned long)address,(unsigned long)place,(unsigned long)callers[0],
                          (unsigned long)callers[1],(unsigned long)callers[2],(unsigned long)callers[3]);
     ssize_t written_=write(2,line,(size_t)n); (void)written_;
+    /* The code there, for the complete log. */
+    if (place>=0x200 && place<0x10000000) crash_code_rows("CODE64",(place-0x140) & ~UINT64_C(63),place+0x100);
 }
 static void fault(int sig, siginfo_t *info, void *context) {
-    /* Objects that are missing because the game's data is damaged. */
-    if (guest_cpu_handle_null(sig,info,context,missing_object)) return;
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
     /* Faults the guest CPU itself raises (JIT bookkeeping) are handled and resumed. */
     if (guest_cpu_handle_fault(sig, info, context)) return;
     if (unaligned_ordered_access(sig, info, context)) return;
+    /* Objects that are missing because the game's data is damaged. */
+    if (guest_cpu_handle_null(sig, info, context, missing_object)) return;
     /* A speculative guest memory read (runtime_memory.c) failed: resume its recovery point. */
     if ((sig == SIGSEGV || sig == SIGBUS) && runtime_fault_recover) {
         sigjmp_buf *recover = runtime_fault_recover;

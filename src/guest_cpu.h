@@ -63,13 +63,14 @@ uintptr_t guest_cpu_host_pc(const void *ucontext);
 /* Faults raised by the guest CPU itself (JIT bookkeeping): handled and to be resumed when 1. */
 int guest_cpu_handle_fault(int sig, siginfo_t *info, void *ucontext);
 /* For games with damaged data (their objects are missing): after guest_cpu_allow_null(limit), guest code may use
- * addresses below `limit`, where nothing is mapped. Loads give zero, stores do nothing, a call of such an address
- * returns 0. guest_cpu_handle_null does that at the fault (1: handled, resume); `note` is called at the first time
+ * addresses below `limit` where nothing is mapped. Loads give zero, stores do nothing, a call of such an address
+ * returns 0. The same goes for the `count` host functions in `functions` (copying memory) when guest code calls them.
+ * guest_cpu_handle_null does that at the fault (1: handled, resume); `note` is called at the first time
  * for each place, with the registers there (for a call: as after its return) and the address. A thread that does
  * nothing else for GUEST_CPU_NULL_RUN accesses gets the fault after all. Nothing of this on x86-64 hosts. */
 #define GUEST_CPU_NULL_RUN 4000000u
 typedef void (*GuestNullNote)(const GuestRegs *regs, uintptr_t address, int call);
-void guest_cpu_allow_null(uintptr_t limit);
+void guest_cpu_allow_null(uintptr_t limit, void *const *functions, unsigned count);
 int guest_cpu_handle_null(int sig, const siginfo_t *info, void *ucontext, GuestNullNote note);
 /* Replaces the guest instruction at `address` (at least `size` >= 2 bytes) with a call of
  * `hook`, which sees and edits the registers and must set rip. RCX and R11 hold garbage when the

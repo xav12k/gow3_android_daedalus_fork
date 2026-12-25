@@ -24,15 +24,26 @@
  * Wrestlers without a skeleton: 0xf88430 copies 22 bone matrices through a table of pointers, which are
  * null when the model was left out. The hook does the copy and gives missing bones the identity matrix.
  *
+ * Stand-ins: a wrestler without a skeleton breaks a lot of code, so a damaged model is replaced by a healthy one
+ * where possible. Healthy models with the bones of a wrestler are kept (a few sizes, also as files for the next
+ * start). For a damaged model the reader gets the data of the kept one with the nearest size; it copies all that
+ * it needs. Its materials are used as well when those of the damaged model are missing.
+ *
+ * Muscles: 0xe30c40 looks up 120 bones by name (indices from +0x74 on, -1: not there) and reads the matrix of
+ * J_Hips without a check, 0xe30e90 moves the bones and would write in front of the matrices. Without J_Hips the
+ * first gets the origin and the second does nothing.
+ *
  * More code expects the resources that are left out. From the first one on, missing objects read as zeros
  * (runtime_allow_null), and the log names each place. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "guest_cpu.h"
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #define CHECK 0xce6f3cu         /* where site_bytes starts */
@@ -55,7 +66,11 @@
 #define UNPACKED 0xaf7483u      /* mov [r12+0x20],rbx: right after the unpacking, its size in r15 */
 #define UNPACKED_NEXT 0xaf7488u
 #define READER_CALL 0xaf74bau   /* mov rdi,r12; call rax */
-#define READER_RETURN 0xaf74bfu
+#define READER_RETURN 0xaf74bfu /* test al,al; je READER_FAILED */
+#define READER_WELL 0xaf74c7u
+#define READER_FAILED 0xaf756bu
+#define REQUEST_GROUP 0x5c      /* memory group */
+#define MODEL_KEY 0x20          /* of a model object: the first word of its request */
 #define REQUEST_DATA 0x20
 #define REQUEST_TYPE 0x30
 /* Model reader: position in rax, letters of the chunk in edx, data in rbx. */
@@ -69,6 +84,14 @@
 #define BONE_TABLE 0x398
 #define BONE_COPIES 0x190
 #define BONE_COUNT 22
+/* Muscles of a wrestler: the object is in r15 (constructor) or r14. */
+#define MUSCLE_ORIGIN 0xe30e5bu /* mov rax,[r15+0x258]: up to MUSCLE_ORIGIN_NEXT the position of J_Hips goes to +0x260 */
+#define MUSCLE_ORIGIN_NEXT 0xe30e80u
+#define MUSCLE_MOVE 0xe30ee4u   /* mov rdi,r14: behind the start of the function */
+#define MUSCLE_BONES 0x74
+#define MUSCLE_SKELETON 0x258
+#define MUSCLE_POSITION 0x260
+#define SKELETON_MATRICES 0xd0
 /* Functions that take a model (rdi) and a resource for it (rsi, may be 0). */
 #define SET_MATERIALS 0x2def330u
 #define SET_SECOND 0x2defea0u
@@ -109,6 +132,19 @@ static const unsigned char bones_bytes[]={
     0x00,0x00,0xc5,0xf8,0x10,0x41,0x30,0xc4,0xc1,0x78,0x11,0x84,0xc6,0x40,0x07,0x00,
     0x00,0x48,0x83,0xc0,0x08,0x75,0xb0,0x8b,0x83,0x28,0x07,0x00,0x00,0xb9,0xa0,0x27,
     0x00,0x00
+};
+static const unsigned char muscle_origin_bytes[]={
+    0x49,0x8b,0x87,0x58,0x02,0x00,0x00,0x41,0x8b,0x4f,0x74,0x48,0x8b,0x80,0xd0,0x00,
+    0x00,0x00,0x48,0xc1,0xe1,0x06,0xc5,0xf8,0x10,0x44,0x08,0x30,0xc4,0xc1,0x78,0x11,
+    0x87,0x60,0x02,0x00,0x00,0x5b,0x41,0x5c,0x41,0x5e,0x41,0x5f,0x5d,0xc3
+};
+static const unsigned char muscle_start_bytes[]={ /* from 0xe30e90 to MUSCLE_MOVE and the call behind it */
+    0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x83,0xe4,
+    0xe0,0x48,0x81,0xec,0x80,0x02,0x00,0x00,0x48,0x8b,0x05,0xa9,0x37,0xf7,0x02,0x49,
+    0x89,0xcc,0x49,0x89,0xd7,0x49,0x89,0xf5,0x49,0x89,0xfe,0x48,0x85,0xc9,0x48,0x8b,
+    0x00,0x48,0x89,0x84,0x24,0x60,0x02,0x00,0x00,0x75,0x07,0x4d,0x8b,0xa6,0x58,0x02,
+    0x00,0x00,0x4d,0x85,0xed,0x0f,0x84,0xfc,0x9e,0x00,0x00,0x4d,0x85,0xff,0x0f,0x84,
+    0x00,0x9f,0x00,0x00,0x4c,0x89,0xf7,0x4c,0x89,0xee,0x4c,0x89,0xfa,0x4c,0x89,0xe1
 };
 static const unsigned char site_bytes[]={
     0x4d,0x85,0xf6, 0x74,0x5d,                      /* test r14,r14; je 0xce6f9e */
@@ -245,6 +281,218 @@ static int lettered_type(uint32_t type, uint32_t start) {
     }
     return 0;
 }
+/* Healthy models with a wrestler's bones, and their materials. */
+enum { STANDINS=6, STANDIN_MAX=48<<20, STANDIN_ALL=96<<20, REPLACED=256 };
+typedef struct { uint64_t key; uint32_t group, size, material_size; unsigned char *data, *materials; } Standin;
+typedef struct { uint32_t magic, group, size, material_size; uint64_t key; } StandinFile;
+static Standin standins[STANDINS];
+static int standin_count;
+static size_t standin_bytes;
+static struct { uint64_t key; int standin; } replaced[REPLACED]; /* models that got a stand-in, by key */
+static unsigned replaced_count;
+static pthread_mutex_t standin_lock=PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local struct { uint64_t request, data; uint32_t size; } swapped; /* the request that reads a stand-in now */
+
+/* Room for materials: the hook of the materials gives the game a request with their address and size, in front. */
+enum { REQUEST_BYTES=128 };
+static unsigned char *materials_room(uint32_t size) {
+    unsigned char *room=runtime_low_map((size_t)size+REQUEST_BYTES,3);
+    if (!room) return NULL;
+    const uint64_t data=(uintptr_t)room+REQUEST_BYTES;
+    memcpy(room+REQUEST_DATA,&data,8);
+    memcpy(room+REQUEST_SIZE,&size,4);
+    return room+REQUEST_BYTES;
+}
+static uint32_t word(const unsigned char *at) { uint32_t v; memcpy(&v,at,4); return v; }
+static uint32_t request_size(uint64_t request) { return word((const unsigned char *)(uintptr_t)(request+REQUEST_SIZE)); }
+static uint64_t request_key(uint64_t request) { uint64_t v; memcpy(&v,(const void *)(uintptr_t)request,8); return v; }
+static uint32_t request_group(uint64_t request) { uint16_t v; memcpy(&v,(const void *)(uintptr_t)(request+REQUEST_GROUP),2); return v; }
+/* A chunk of a model: letters, length, content; from 0x24 on, up to END!. NULL: not there, or the data is broken. */
+static const unsigned char *model_chunk(const unsigned char *data, uint32_t size, uint32_t letters, uint32_t *length) {
+    for (uint64_t at=0x24;at+8<=size;) {
+        const uint32_t kind=word(data+at), bytes=word(data+at+4);
+        if (at+8+bytes>size) return NULL;
+        if (kind==letters) { *length=bytes; return data+at+8; }
+        if (kind==FOURCC('E','N','D','!')) return NULL;
+        at+=8+(uint64_t)bytes;
+    }
+    return NULL;
+}
+/* The number of bones when these are all bones that the game needs of a wrestler, or 0. `name`: the first text. */
+static int wrestler_bones(const unsigned char *data, uint32_t size, char name[32]) {
+    static const char *const needed[]={"J_Hips","J_Spine1","J_Chest","J_Neck","J_Head"};
+    uint32_t text_size=0, bone_size=0; unsigned found=0;
+    name[0]=0;
+    const unsigned char *text=model_chunk(data,size,FOURCC('T','E','X','T'),&text_size);
+    const unsigned char *bones=model_chunk(data,size,FOURCC('B','O','N','E'),&bone_size);
+    if (!text || text_size<8) return 0;
+    const uint64_t first=4+(uint64_t)word(text)*4; /* count, offsets, texts */
+    for (uint64_t at=first;at<text_size;) {
+        const char *entry=(const char *)text+at;
+        const size_t length=strnlen(entry,(size_t)(text_size-at));
+        if (at==first) snprintf(name,32,"%.*s",(int)(length<31 ? length : 31),entry);
+        for (unsigned i=0;i<sizeof(needed)/sizeof(*needed);++i)
+            if (length==strlen(needed[i]) && !strncasecmp(entry,needed[i],length)) found|=1u<<i;
+        at+=length+1;
+    }
+    for (char *c=name;*c;++c) if (*c<32 || *c>126) *c='?';
+    return found==(1u<<(sizeof(needed)/sizeof(*needed)))-1 && bones && bone_size>=8 ? (int)word(bones+4) : 0;
+}
+static void standin_path(int i, char *path, size_t size) { snprintf(path,size,"%s/standin%d.bin",runtime_file_user_dir(),i); }
+static void standin_save(int i) {
+    const Standin *s=&standins[i];
+    const StandinFile head={FOURCC('S','2','3','M'),s->group,s->size,s->materials ? s->material_size : 0,s->key};
+    char path[700], part[720];
+    standin_path(i,path,sizeof(path));
+    snprintf(part,sizeof(part),"%s.part",path);
+    FILE *f=fopen(part,"wb");
+    if (!f) return;
+    int well=fwrite(&head,sizeof(head),1,f)==1 && fwrite(s->data,1,s->size,f)==s->size;
+    if (well && head.material_size) well=fwrite(s->materials,1,head.material_size,f)==head.material_size;
+    if (fclose(f)) well=0;
+    if (!well || rename(part,path)) remove(part);
+}
+static void standins_load(void) {
+    static int done;
+    if (done) return;
+    done=1;
+    for (int i=0;i<STANDINS && standin_count<STANDINS;++i) {
+        char path[700], name[32]; StandinFile head;
+        standin_path(i,path,sizeof(path));
+        FILE *f=fopen(path,"rb");
+        if (!f) continue;
+        Standin s={0};
+        if (fread(&head,sizeof(head),1,f)==1 && head.magic==FOURCC('S','2','3','M') && head.size && head.size<=STANDIN_MAX &&
+            head.material_size<=STANDIN_MAX && standin_bytes+head.size+head.material_size<=STANDIN_ALL &&
+            (s.data=runtime_low_map(head.size,3))!=NULL && fread(s.data,1,head.size,f)==head.size &&
+            wrestler_bones(s.data,head.size,name)) {
+            s.key=head.key; s.group=head.group; s.size=head.size;
+            if (head.material_size && (s.materials=materials_room(head.material_size))!=NULL) {
+                if (fread(s.materials,1,head.material_size,f)==head.material_size) s.material_size=head.material_size;
+                else s.materials=NULL;
+            }
+            standin_bytes+=(size_t)head.size+head.material_size;
+            standins[standin_count++]=s;
+            printf("2K23 stand-in: %s from the last start, %u bytes, materials %u\n",name,s.size,s.material_size);
+        }
+        fclose(f);
+    }
+}
+static double size_ratio(uint32_t a, uint32_t b) { return a>b ? (double)a/(b ? b : 1) : (double)b/(a ? a : 1); }
+/* Keeps a healthy model when it is a wrestler's and none of about its size is kept yet. */
+static void standin_offer(uint64_t request, const unsigned char *data, uint32_t size) {
+    static atomic_uint listed;
+    char name[32];
+    const int bones=wrestler_bones(data,size,name);
+    const uint64_t key=request_key(request); const uint32_t group=request_group(request);
+    if (atomic_fetch_add(&listed,1)<150)
+        printf("2K23 model: key %016llx group %x, %u bytes, %d wrestler bones, %s\n",(unsigned long long)key,group,size,bones,name);
+    if (!bones || size>STANDIN_MAX) return;
+    pthread_mutex_lock(&standin_lock);
+    standins_load();
+    int known=standin_count==STANDINS || standin_bytes+size>STANDIN_ALL;
+    for (int i=0;i<standin_count && !known;++i) known=size_ratio(standins[i].size,size)<1.25;
+    unsigned char *copy=known ? NULL : runtime_low_map(size,3);
+    if (copy) {
+        memcpy(copy,data,size);
+        standins[standin_count]=(Standin){key,group,size,0,copy,NULL};
+        standin_bytes+=size;
+        standin_save(standin_count++);
+        printf("2K23 stand-in: %s kept, %u bytes, %d bones\n",name,size,bones);
+    }
+    pthread_mutex_unlock(&standin_lock);
+}
+/* Lets the reader of a damaged model read a healthy one: 1 when there is one of a similar size. */
+static int standin_use(uint64_t request) {
+    const uint32_t size=request_size(request), group=request_group(request);
+    pthread_mutex_lock(&standin_lock);
+    standins_load();
+    int best=-1; double best_ratio=0;
+    for (int i=0;i<standin_count;++i) {
+        const double ratio=size_ratio(standins[i].size,size)*(standins[i].group==group ? 1 : 1.5);
+        if (ratio<=3 && (best<0 || ratio<best_ratio)) { best=i; best_ratio=ratio; }
+    }
+    if (best>=0) {
+        const Standin *s=&standins[best];
+        swapped.request=request; swapped.size=size;
+        memcpy(&swapped.data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
+        memcpy((void *)(uintptr_t)(request+REQUEST_DATA),&s->data,8);
+        memcpy((void *)(uintptr_t)(request+REQUEST_SIZE),&s->size,4);
+        const uint64_t key=request_key(request);
+        unsigned place=0;
+        while (place<replaced_count && place<REPLACED && replaced[place].key!=key) ++place;
+        if (place==REPLACED) place=replaced_count%REPLACED;
+        if (place>=replaced_count || replaced[place].key!=key) ++replaced_count;
+        replaced[place].key=key; replaced[place].standin=best;
+    }
+    pthread_mutex_unlock(&standin_lock);
+    printf("2K23 stand-in: key %016llx group %x, %u bytes: %s\n",(unsigned long long)request_key(request),group,size,
+           best>=0 ? "healthy model used instead" : "none of this size");
+    fflush(stdout);
+    return best>=0;
+}
+/* The stand-in of a model object, or -1. */
+static int standin_of(uint64_t model) {
+    if (!model) return -1;
+    const uint64_t key=request_key(model+MODEL_KEY);
+    int found=-1;
+    pthread_mutex_lock(&standin_lock);
+    for (unsigned i=0;i<replaced_count && i<REPLACED;++i) if (replaced[i].key==key) found=replaced[i].standin;
+    pthread_mutex_unlock(&standin_lock);
+    return found;
+}
+/* Keeps the materials of a kept model. */
+static void standin_materials(uint64_t model, uint64_t request) {
+    if (!standin_count || standin_of(model)>=0) return;
+    const uint64_t key=request_key(model+MODEL_KEY);
+    const uint32_t size=request_size(request);
+    pthread_mutex_lock(&standin_lock);
+    for (int i=0;i<standin_count;++i) {
+        Standin *s=&standins[i];
+        if (s->key!=key || s->materials || !size || size>STANDIN_MAX || standin_bytes+size>STANDIN_ALL) continue;
+        uint64_t data; memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
+        unsigned char *copy=materials_room(size);
+        if (!copy) break;
+        memcpy(copy,(const void *)(uintptr_t)data,size);
+        s->material_size=size; s->materials=copy; standin_bytes+=size;
+        standin_save(i);
+        printf("2K23 stand-in: materials kept, %u bytes\n",size);
+        break;
+    }
+    pthread_mutex_unlock(&standin_lock);
+}
+static uint64_t reader_of(uint64_t request) {
+    uint64_t type_info, reader;
+    memcpy(&type_info,(const void *)(uintptr_t)(request+REQUEST_TYPE),8);
+    memcpy(&reader,(const void *)(uintptr_t)(type_info+8),8);
+    return reader;
+}
+static void call_reader(GuestRegs *regs, uint64_t request) {
+    const uint64_t back=(uintptr_t)image+READER_RETURN;
+    regs->gpr[GUEST_RDI]=request;
+    regs->gpr[GUEST_RSP]-=8;
+    memcpy((void *)(uintptr_t)regs->gpr[GUEST_RSP],&back,8);
+    regs->rip=reader_of(request);
+}
+static int is_model(uint64_t request) {
+    uint64_t type_info; memcpy(&type_info,(const void *)(uintptr_t)(request+REQUEST_TYPE),8);
+    return type_info && word((const unsigned char *)(uintptr_t)type_info)==FOURCC('M','D','L','!');
+}
+/* Behind the reader: a stand-in goes out of the request again, a model that failed gets one. */
+static void result_hook(GuestRegs *regs) {
+    const uint64_t request=regs->gpr[GUEST_R12];
+    const int well=(regs->gpr[GUEST_RAX] & 0xff)!=0;
+    if (swapped.request==request) {
+        memcpy((void *)(uintptr_t)(request+REQUEST_DATA),&swapped.data,8);
+        memcpy((void *)(uintptr_t)(request+REQUEST_SIZE),&swapped.size,4);
+        swapped.request=0;
+        if (!well) remember_failed(request);
+    } else if (!well && is_model(request)) {
+        if (standin_use(request)) { call_reader(regs,request); return; }
+        remember_failed(request);
+    }
+    regs->rip=(uintptr_t)image+(well ? READER_WELL : READER_FAILED);
+}
 static void reader_hook(GuestRegs *regs) {
     const uint64_t request=regs->gpr[GUEST_R12];
     uint64_t data, type_info; uint32_t type, start=0;
@@ -256,19 +504,21 @@ static void reader_hook(GuestRegs *regs) {
     unpack_failed=0;
     if (why) {
         note_skipped(type,why);
-        remember_failed(request);
-        regs->gpr[GUEST_RAX]=0;
-        regs->rip=(uintptr_t)image+READER_RETURN;
-        return;
+        if (type!=FOURCC('M','D','L','!') || !standin_use(request)) {
+            if (type==FOURCC('M','T','L','s'))
+                printf("2K23 materials: key %016llx group %x, %u bytes: damaged\n",(unsigned long long)request_key(request),
+                       request_group(request),request_size(request));
+            remember_failed(request);
+            regs->rip=(uintptr_t)image+READER_FAILED;
+            return;
+        }
+    } else if (type==FOURCC('M','D','L','!')) {
+        standin_offer(request,(const unsigned char *)(uintptr_t)data,request_size(request));
     }
     /* The memory of a failed request serves another one now (1: a used place, for the search). */
     _Atomic uint64_t *old=find_failed(request);
     if (old) atomic_store(old,1);
-    const uint64_t back=(uintptr_t)image+READER_RETURN;
-    regs->gpr[GUEST_RDI]=request;
-    regs->gpr[GUEST_RSP]-=8;
-    memcpy((void *)(uintptr_t)regs->gpr[GUEST_RSP],&back,8);
-    regs->rip=regs->gpr[GUEST_RAX];
+    call_reader(regs,request);
 }
 static void chunk_hook(GuestRegs *regs) {
     unsigned char *const frame=(unsigned char *)(uintptr_t)regs->gpr[GUEST_RBP];
@@ -327,12 +577,19 @@ static int has_end(uint64_t request) {
     return 0;
 }
 static void set_materials_hook(GuestRegs *regs) {
-    const uint64_t request=regs->gpr[GUEST_RSI];
-    if (request && (find_failed(request) || !has_end(request))) { note_without("materials"); regs->gpr[GUEST_RSI]=0; }
+    const uint64_t request=regs->gpr[GUEST_RSI], model=regs->gpr[GUEST_RDI];
+    if (request && (find_failed(request) || !has_end(request))) {
+        const int i=standin_of(model);
+        if (i>=0 && standins[i].materials) regs->gpr[GUEST_RSI]=(uintptr_t)standins[i].materials-REQUEST_BYTES;
+        else { note_without("materials"); regs->gpr[GUEST_RSI]=0; }
+    } else if (request && model) standin_materials(model,request);
     start_function(regs,SET_MATERIALS);
 }
 static void set_second_hook(GuestRegs *regs) {
-    if (find_failed(regs->gpr[GUEST_RSI])) { note_without("second resource"); regs->gpr[GUEST_RSI]=0; }
+    if (regs->gpr[GUEST_RSI] && (find_failed(regs->gpr[GUEST_RSI]) || standin_of(regs->gpr[GUEST_RDI])>=0)) {
+        note_without("second resource");
+        regs->gpr[GUEST_RSI]=0;
+    }
     start_function(regs,SET_SECOND);
 }
 static void bones_hook(GuestRegs *regs) {
@@ -353,6 +610,34 @@ static void bones_hook(GuestRegs *regs) {
     regs->gpr[GUEST_RAX]=0;
     regs->rip=(uintptr_t)image+BONES_NEXT;
 }
+static void muscle_origin_hook(GuestRegs *regs) {
+    unsigned char *const muscles=(unsigned char *)(uintptr_t)regs->gpr[GUEST_R15];
+    float position[4]={0,0,0,1};
+    const uint32_t hips=word(muscles+MUSCLE_BONES);
+    uint64_t skeleton, matrices=0;
+    memcpy(&skeleton,muscles+MUSCLE_SKELETON,8);
+    if (skeleton) memcpy(&matrices,(const void *)(uintptr_t)(skeleton+SKELETON_MATRICES),8);
+    if (matrices && hips!=0xffffffffu) memcpy(position,(const void *)(uintptr_t)(matrices+(uint64_t)hips*64+0x30),16);
+    memcpy(muscles+MUSCLE_POSITION,position,16);
+    regs->rip=(uintptr_t)image+MUSCLE_ORIGIN_NEXT;
+}
+static void muscle_move_hook(GuestRegs *regs) {
+    if (word((const unsigned char *)(uintptr_t)regs->gpr[GUEST_R14]+MUSCLE_BONES)!=0xffffffffu) {
+        /* mov rdi,r14; the garbage in rcx is replaced three instructions later */
+        regs->gpr[GUEST_RDI]=regs->gpr[GUEST_R14];
+        regs->rip=(uintptr_t)image+MUSCLE_MOVE+3;
+        return;
+    }
+    static atomic_int noted;
+    if (!atomic_exchange(&noted,1)) { printf("2K23 damaged data: muscles of a wrestler without bones left alone\n"); fflush(stdout); }
+    /* The end of the function: pops of rbx, r12 to r15 and rbp in front of the frame, ret. */
+    uint64_t saved[7];
+    memcpy(saved,(const void *)(uintptr_t)(regs->gpr[GUEST_RBP]-0x28),sizeof(saved));
+    regs->gpr[GUEST_RSP]=regs->gpr[GUEST_RBP]+16;
+    regs->gpr[GUEST_RBX]=saved[0]; regs->gpr[GUEST_R12]=saved[1]; regs->gpr[GUEST_R13]=saved[2];
+    regs->gpr[GUEST_R14]=saved[3]; regs->gpr[GUEST_R15]=saved[4]; regs->gpr[GUEST_RBP]=saved[5];
+    regs->rip=saved[6];
+}
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
@@ -363,10 +648,15 @@ void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     const int data=same(UNPACKED,unpacked_bytes,sizeof(unpacked_bytes)) && same(READER_CALL,reader_bytes,sizeof(reader_bytes)) &&
         same(CHUNK,chunk_bytes,sizeof(chunk_bytes)) && same(MODEL_RETURN,model_return_bytes,sizeof(model_return_bytes)) &&
         guest_cpu_hook((uintptr_t)base+UNPACKED,5,unpacked_hook) && guest_cpu_hook((uintptr_t)base+READER_CALL,5,reader_hook) &&
+        guest_cpu_hook((uintptr_t)base+READER_RETURN,2,result_hook) &&
         guest_cpu_hook((uintptr_t)base+CHUNK,6,chunk_hook) &&
         same(SET_MATERIALS,set_materials_bytes,sizeof(set_materials_bytes)) && same(SET_SECOND,set_second_bytes,sizeof(set_second_bytes)) &&
         guest_cpu_hook((uintptr_t)base+SET_MATERIALS,4,set_materials_hook) && guest_cpu_hook((uintptr_t)base+SET_SECOND,4,set_second_hook);
     printf("2K23 fixes: damaged data check %s\n",data ? "installed" : "not installed");
     printf("2K23 fixes: missing bones %s\n",same(BONES,bones_bytes,sizeof(bones_bytes)) &&
            guest_cpu_hook((uintptr_t)base+BONES,7,bones_hook) ? "installed" : "not installed");
+    printf("2K23 fixes: missing muscles %s\n",same(MUSCLE_ORIGIN,muscle_origin_bytes,sizeof(muscle_origin_bytes)) &&
+           same(0xe30e90,muscle_start_bytes,sizeof(muscle_start_bytes)) &&
+           guest_cpu_hook((uintptr_t)base+MUSCLE_ORIGIN,7,muscle_origin_hook) &&
+           guest_cpu_hook((uintptr_t)base+MUSCLE_MOVE,3,muscle_move_hook) ? "installed" : "not installed");
 }
