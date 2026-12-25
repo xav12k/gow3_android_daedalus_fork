@@ -130,8 +130,8 @@ class LogArchiveTest {
 
     @Test
     fun statusLinesGetTheFreeMemory() {
-        val info = File(tempDir(), "meminfo").apply { writeText("MemTotal: 8 kB\nMemAvailable:    2097152 kB\nSwapFree:  1024 kB\n") }
-        assertEquals("Status: 10 s, 30.0 frames per second, phone memory free: 2048 MiB and 1 MiB swap",
+        val info = File(tempDir(), "meminfo").apply { writeText("MemTotal: 8388608 kB\nMemAvailable:    2097152 kB\nSwapFree:  1024 kB\n") }
+        assertEquals("Status: 10 s, 30.0 frames per second, phone memory free: 2048 of 8192 MiB and 1 MiB swap",
             GameLogs.withMemory("Status: 10 s, 30.0 frames per second", info))
         assertEquals("Runtime: x", GameLogs.withMemory("Runtime: x", info))
         assertEquals("Status: 1 s, 1 frames per second", GameLogs.withMemory("Status: 1 s, 1 frames per second", File("/none")))

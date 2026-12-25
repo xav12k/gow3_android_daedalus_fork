@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -50,9 +51,12 @@ public:
     void TickFrame();
 
 private:
+    using Clock = std::chrono::steady_clock;
+
     struct Block {
         std::unique_ptr<VideoCore::StreamBuffer> buffer;
         u64 last_used_frame;
+        Clock::time_point last_used; ///< gow3
     };
 
     struct Ring {
@@ -64,6 +68,7 @@ private:
         std::unique_ptr<VideoCore::Buffer> buffer;
         u64 tick;
         u64 last_used_frame;
+        Clock::time_point last_used; ///< gow3
         bool held;
     };
 
@@ -77,6 +82,10 @@ private:
     void TrimLarge(std::vector<LargeBuffer>& cache);
 
     void PublishStats() const;
+    /// gow3: where the graphics memory is, every 10 s (GOW3_FRAME_STATS).
+    void PrintMemory();
+    /// gow3: not used for the given number of frames; two seconds on phones with little memory.
+    bool Idle(u64 last_used_frame, Clock::time_point last_used, u64 idle_frames) const;
 
     const Instance& instance;
     Scheduler& scheduler;
@@ -85,6 +94,8 @@ private:
     u64 keep_blocks = 0; ///< gow3: ring blocks never trimmed
     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
     u64 frame = 0;
+    Clock::time_point now = Clock::now(); ///< gow3: at the last TickFrame
+    Clock::time_point last_print{};
 };
 
 } // namespace Vulkan

@@ -40,7 +40,7 @@ internal object LogArchive {
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
         "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
-        "Stall: ", "       ",
+        "Stall: ", "       ", "Texture helper: ", "Compiler stats: ", "2K23 owner ",
     )
 
     /**

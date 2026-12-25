@@ -781,6 +781,45 @@ static void report_load(int step) {
     }
     printf("\n");
 }
+/* What the memory of the game is used for: the mappings of the process added up by name, the largest ones. Memory of
+ * the graphics driver is not in there (the renderer has a line of its own). */
+static void report_memory_kinds(void) {
+    enum { KINDS=256, SHOWN=14 };
+    static struct { char name[48]; uint64_t here, swapped; } kinds[KINDS];
+    unsigned count=0, current=0; char line[600];
+    FILE *f=fopen("/proc/self/smaps","r");
+    if (!f) return;
+    while (fgets(line,sizeof(line),f)) {
+        unsigned long long value; char *at=line;
+        if (sscanf(line,"Pss: %llu",&value)==1) { if (count) kinds[current].here+=value; continue; }
+        if (sscanf(line,"SwapPss: %llu",&value)==1) { if (count) kinds[current].swapped+=value; continue; }
+        if (!(*line>='0' && *line<='9') && !(*line>='a' && *line<='f')) continue;
+        /* address, protection, offset, device, inode, name */
+        for (int field=0;field<5 && *at;++field) { at+=strcspn(at," \n"); at+=strspn(at," "); }
+        at[strcspn(at,"\n")]=0;
+        char *deleted=strstr(at," (deleted)"), *slash=strrchr(at,'/');
+        if (deleted) *deleted=0;
+        if (*at=='/' && slash) at=slash+1;
+        char name[48];
+        snprintf(name,sizeof(name),"%.47s",*at ? at : "unnamed");
+        for (size_t length=strlen(name);length>1 && ((name[length-1]>='0' && name[length-1]<='9') || name[length-1]==']');) name[--length]=0; /* thread numbers */
+        for (current=0;current<count && strcmp(kinds[current].name,name);) ++current;
+        if (current<count) continue;
+        if (count==KINDS) { current=KINDS-1; continue; }
+        memcpy(kinds[count].name,name,sizeof(name)); kinds[count].here=kinds[count].swapped=0;
+        ++count;
+    }
+    fclose(f);
+    printf("Status: memory by use, MiB (+ swapped):");
+    for (int n=0;n<SHOWN;++n) {
+        unsigned most=0;
+        for (unsigned k=1;k<count;++k) if (kinds[k].here+kinds[k].swapped>kinds[most].here+kinds[most].swapped) most=k;
+        if (!count || kinds[most].here+kinds[most].swapped<2048) break;
+        printf("%s %s %llu (+%llu)",n ? "," : "",kinds[most].name,(unsigned long long)(kinds[most].here>>10),(unsigned long long)(kinds[most].swapped>>10));
+        kinds[most].here=kinds[most].swapped=0;
+    }
+    printf("\n");
+}
 /* Every 10 seconds a line that tells a loading game from a waiting or a stuck one. When the game reads nothing for
  * a while, also where its threads are. */
 static void *status_thread(void *unused) {
@@ -800,6 +839,7 @@ static void *status_thread(void *unused) {
             *pressed ? ", pressed:" : "",pressed);
         report_missing_use(frames-last_frames);
         report_load(STEP);
+        if (seconds%60==30) report_memory_kinds();
         fflush(stdout);
         /* Slow: where the two most important threads are, a few times. */
         if (frames>last_frames && frames-last_frames<15*STEP && slow<12 && seconds>=30) { ++slow; report_threads(0,0); }

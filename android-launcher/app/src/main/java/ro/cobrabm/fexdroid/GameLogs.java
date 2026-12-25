@@ -24,14 +24,15 @@ public final class GameLogs {
     /** A status line of the game with the free memory of the phone behind it, other lines as they are. */
     public static String withMemory(String line,File meminfo) {
         if (!line.startsWith("Status: ") || !line.contains(" frames per second")) return line;
-        long free=-1, swap=-1;
+        long total=-1, free=-1, swap=-1;
         try (BufferedReader r=new BufferedReader(new FileReader(meminfo))) {
             for (String s; (s=r.readLine())!=null;) {
-                if (s.startsWith("MemAvailable:")) free=mebibytes(s);
+                if (s.startsWith("MemTotal:")) total=mebibytes(s);
+                else if (s.startsWith("MemAvailable:")) free=mebibytes(s);
                 else if (s.startsWith("SwapFree:")) swap=mebibytes(s);
             }
         } catch (Exception ignored) { return line; }
-        return free<0 ? line : line+", phone memory free: "+free+" MiB"+(swap<0 ? "" : " and "+swap+" MiB swap");
+        return free<0 ? line : line+", phone memory free: "+free+(total<0 ? "" : " of "+total)+" MiB"+(swap<0 ? "" : " and "+swap+" MiB swap");
     }
     private static long mebibytes(String line) {
         try { return Long.parseLong(line.replaceAll("[^0-9]",""))/1024; } catch (NumberFormatException ex) { return -1; }

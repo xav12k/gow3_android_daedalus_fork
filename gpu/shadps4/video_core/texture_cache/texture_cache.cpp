@@ -1434,6 +1434,8 @@ void TextureCache::RegisterImage(ImageId image_id) {
     image.flags |= ImageFlagBits::Registered;
     ++registry_generation;
     total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
+    Gow3Memory::images.fetch_add(1, std::memory_order_relaxed);
+    Gow3Memory::image_bytes.fetch_add(image.info.guest_size, std::memory_order_relaxed);
     image.lru_id = lru_cache.Insert(image_id, gc_tick);
     image.lru_touched_tick = gc_tick;
 
@@ -1470,6 +1472,8 @@ void TextureCache::UnregisterImage(ImageId image_id) {
     ++registry_generation;
     lru_cache.Free(image.lru_id);
     total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
+    Gow3Memory::images.fetch_sub(1, std::memory_order_relaxed);
+    Gow3Memory::image_bytes.fetch_sub(image.info.guest_size, std::memory_order_relaxed);
     ForEachPage(image.info.guest_address, image.info.guest_size, [this, image_id](u64 page) {
         const auto page_it = page_table.find(page);
         if (page_it == nullptr) {

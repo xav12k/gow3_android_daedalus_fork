@@ -538,9 +538,15 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
             CopyImage(src, dst);
         } else {
             // Perform depth from/to color copy using the intermediate copy buffer.
-            static constexpr size_t COPY_BUFFER_SIZE = 128_MB;
+            // gow3: as much as the copy needs, not 128 MiB for each one that the GPU has not finished.
+            const u64 pixel_bytes = std::max<u64>(vk::blockSize(src->info.pixel_format),
+                                                  vk::blockSize(dst->info.pixel_format));
+            const u64 copy_bytes = u64{src->info.size.width} * src->info.size.height *
+                                   std::max<u64>(src->info.size.depth, 1) *
+                                   std::max<u64>(src->info.resources.layers, 1) *
+                                   std::max<u64>(pixel_bytes, 4);
             const auto copy_ref =
-                staging_pool.Request(COPY_BUFFER_SIZE, VideoCore::MemoryType::DeviceLocal);
+                staging_pool.Request(copy_bytes, VideoCore::MemoryType::DeviceLocal, 256);
             CopyImageWithBuffer(src, dst, copy_ref.buffer, copy_ref.offset);
         }
     } else if (src->info.num_samples == 1 && dst->info.num_samples > 1 &&

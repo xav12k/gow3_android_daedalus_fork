@@ -40,6 +40,15 @@ export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_READBACK_LINEAR=1
 export GOW3_COPY_GPU_BUFFERS=1
+# Phones with less than 14 GB: a match of WWE 2K23 filled an 8 GB phone, which then swapped all the time (1 FPS)
+# and closed the app. Uploads give their memory back at once, idle threads get small lookup tables, and the
+# graphics memory of the game lives in a file (src/runtime_memory.c).
+if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 14000000 ]; then
+ mkdir -p "$base/out"
+ export GOW3_LOW_MEMORY=${GOW3_LOW_MEMORY:-1} GOW3_FEX_DYNAMIC_L1=${GOW3_FEX_DYNAMIC_L1:-1}
+ export GOW3_MEMORY_FILE=${GOW3_MEMORY_FILE-$base/out/graphics-memory.bin}
+fi
+echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
 probe="$runtime/bin/gow3-probe"

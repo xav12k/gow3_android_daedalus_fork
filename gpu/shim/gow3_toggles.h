@@ -79,6 +79,17 @@ inline bool Disabled(std::uint64_t bit) {
 }
 } // namespace Gow3Toggle
 
+/// Phones with little memory (GOW3_LOW_MEMORY=1): buffers for uploads go back to the system after
+/// two seconds instead of staying, and memory is taken in smaller pieces. The counters are for the
+/// "Graphics memory" line of the log.
+namespace Gow3Memory {
+inline const bool low = [] {
+    const char* env = std::getenv("GOW3_LOW_MEMORY");
+    return env && env[0] == '1';
+}();
+inline std::atomic<std::uint64_t> images{0}, image_bytes{0}, arena_bytes{0};
+} // namespace Gow3Memory
+
 namespace Gow3Stats {
 /// Guest writes caught by page protection, and pages currently left unprotected as hot.
 inline std::atomic<std::uint64_t> tracker_faults{0};

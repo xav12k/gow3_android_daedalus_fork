@@ -4,6 +4,8 @@
 #include "gow3_toggles.h"
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -30,6 +32,11 @@ constexpr u64 LARGE_IDLE_FRAMES = 3000;
 constexpr u64 PREWARM_BLOCKS = 8;
 constexpr u64 LARGE_MIN_GRANULARITY = 64_KB;
 constexpr u64 BLOCK_SIZE = 16_MB;
+// gow3: phones with little memory. Loading a match filled the rings up to the 512 MiB that each of
+// them kept, and idle time counted in frames never ended at 1 FPS.
+constexpr u64 LOW_MEMORY_KEEP_MB = 64;
+constexpr u64 LOW_MEMORY_PREWARM_BLOCKS = 2;
+constexpr auto LOW_MEMORY_IDLE = std::chrono::seconds(2);
 
 u64 RoundAllocationSize(u64 size) {
     const u64 step = std::max(std::bit_floor(size) / 4, LARGE_MIN_GRANULARITY);
@@ -41,13 +48,16 @@ u64 RoundAllocationSize(u64 size) {
 StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_} {
     const char* env = std::getenv("GOW3_STAGING_KEEP_MB");
-    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : 512) * 1_MB / BLOCK_SIZE;
+    keep_blocks = (env ? std::strtoull(env, nullptr, 10) : Gow3Memory::low ? LOW_MEMORY_KEEP_MB : 512) *
+                  1_MB / BLOCK_SIZE;
+    const u64 prewarm_blocks = Gow3Memory::low ? LOW_MEMORY_PREWARM_BLOCKS : PREWARM_BLOCKS;
     Ring& ring = rings[u32(MemoryType::HostUncached)];
-    for (u64 i = 0; i < PREWARM_BLOCKS; ++i) {
+    for (u64 i = 0; i < prewarm_blocks; ++i) {
         auto& block = ring.blocks.emplace_back(Block{
             .buffer = std::make_unique<VideoCore::StreamBuffer>(
                 instance, scheduler, MemoryType::HostUncached, BLOCK_SIZE),
             .last_used_frame = frame,
+            .last_used = now,
         });
         if (!block.buffer->mapped_data.empty()) {
             std::memset(block.buffer->mapped_data.data(), 0, block.buffer->mapped_data.size());
@@ -86,6 +96,7 @@ StagingBufferRef StagingBufferPool::RequestFromRing(Ring& ring, u64 size, u64 al
             .buffer =
                 std::make_unique<VideoCore::StreamBuffer>(instance, scheduler, type, BLOCK_SIZE),
             .last_used_frame = frame,
+            .last_used = now,
         });
         ring.current = ring.blocks.size() - 1;
         best_offset = *best->buffer->Reserve(size, alignment, false);
@@ -93,6 +104,7 @@ StagingBufferRef StagingBufferPool::RequestFromRing(Ring& ring, u64 size, u64 al
 
     auto& buffer = *best->buffer;
     best->last_used_frame = frame;
+    best->last_used = now;
 
     StagingBufferRef ref{
         .buffer = &buffer,
@@ -128,12 +140,14 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
                                                           type, "StagingBufferPool:Dedicated"),
             .tick = 0,
             .last_used_frame = frame,
+            .last_used = now,
             .held = false,
         });
     }
 
     best->tick = scheduler.CurrentTick();
     best->last_used_frame = frame;
+    best->last_used = now;
     best->held = deferred;
 
     VideoCore::Buffer& buffer = *best->buffer;
@@ -157,10 +171,12 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
     it->held = false;
     it->tick = scheduler.CurrentTick();
     it->last_used_frame = frame;
+    it->last_used = now;
 }
 
 void StagingBufferPool::TickFrame() {
     ++frame;
+    now = std::chrono::steady_clock::now();
     for (Ring& ring : rings) {
         TrimRing(ring);
     }
@@ -168,13 +184,44 @@ void StagingBufferPool::TickFrame() {
         TrimLarge(cache);
     }
     PublishStats();
+    PrintMemory();
+}
+
+void StagingBufferPool::PrintMemory() {
+    if (!Gow3Stats::enabled || now - last_print < std::chrono::seconds(10)) {
+        return;
+    }
+    last_print = now;
+    std::array<u64, NUM_TYPES> ring{}, large{};
+    for (size_t i = 0; i < NUM_TYPES; ++i) {
+        for (const Block& block : rings[i].blocks) {
+            ring[i] += block.buffer->SizeBytes();
+        }
+        for (const LargeBuffer& entry : large_caches[i]) {
+            large[i] += entry.buffer->SizeBytes();
+        }
+    }
+    const auto mib = [](u64 bytes) { return static_cast<unsigned long long>(bytes >> 20); };
+    std::printf("Graphics memory: %llu MiB in all; %llu textures and targets %llu MiB, copies of game buffers "
+                "%llu MiB, uploads %llu + %llu MiB, conversions %llu + %llu MiB, downloads %llu + %llu MiB\n",
+                mib(instance.CanReportMemoryUsage() ? instance.GetDeviceMemoryUsage() : 0),
+                static_cast<unsigned long long>(Gow3Memory::images.load(std::memory_order_relaxed)),
+                mib(Gow3Memory::image_bytes.load(std::memory_order_relaxed)),
+                mib(Gow3Memory::arena_bytes.load(std::memory_order_relaxed)), mib(ring[u32(MemoryType::HostUncached)]),
+                mib(large[u32(MemoryType::HostUncached)]), mib(ring[u32(MemoryType::DeviceLocal)]),
+                mib(large[u32(MemoryType::DeviceLocal)]), mib(ring[u32(MemoryType::HostCached)]),
+                mib(large[u32(MemoryType::HostCached)]));
+}
+
+bool StagingBufferPool::Idle(u64 last_used_frame, Clock::time_point last_used, u64 idle_frames) const {
+    return Gow3Memory::low ? now - last_used >= LOW_MEMORY_IDLE : frame - last_used_frame >= idle_frames;
 }
 
 void StagingBufferPool::TrimRing(Ring& ring) {
     auto& blocks = ring.blocks;
     for (size_t i = blocks.size(); i-- > 0;) {
         const Block& block = blocks[i];
-        if (blocks.size() <= keep_blocks || frame - block.last_used_frame < RING_IDLE_FRAMES ||
+        if (blocks.size() <= keep_blocks || !Idle(block.last_used_frame, block.last_used, RING_IDLE_FRAMES) ||
             !scheduler.IsFree(block.buffer->LastTick())) {
             continue;
         }
@@ -192,7 +239,7 @@ void StagingBufferPool::TrimRing(Ring& ring) {
 
 void StagingBufferPool::TrimLarge(std::vector<LargeBuffer>& cache) {
     std::erase_if(cache, [this](const LargeBuffer& entry) {
-        return !entry.held && frame - entry.last_used_frame >= LARGE_IDLE_FRAMES &&
+        return !entry.held && Idle(entry.last_used_frame, entry.last_used, LARGE_IDLE_FRAMES) &&
                scheduler.IsFree(entry.tick);
     });
 }

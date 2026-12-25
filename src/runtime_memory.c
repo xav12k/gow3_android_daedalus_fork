@@ -21,6 +21,7 @@
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 #define MIB (UINT64_C(1024) * 1024)
@@ -256,6 +257,56 @@ static int pool(void) {
     return backing_base ? 0 : -1;
 }
 #else
+/* Phones with little memory: the graphics memory of the game (types 3 and 10) can live in a file in storage,
+ * GOW3_MEMORY_FILE. The game writes textures once and the renderer keeps its own copies, so these pages are cold;
+ * the system can write them to the file and use the memory for something else. In the memfd they would have to
+ * stay, or go to the compressed swap, where packed textures do not get smaller. A page of the pool belongs to the
+ * file or to the memfd, at the same offset; that is chosen when it is allocated, before it can be mapped. The file
+ * has no name any more once it is open, so it disappears with the game. */
+static int file_fd=-1;
+static uint8_t in_file[16384*MIB/PAGE/8];
+static int page_in_file(uint64_t phys) {
+    return file_fd>=0 && phys<POOL_SIZE && (in_file[phys/PAGE/8]>>(phys/PAGE%8) & 1);
+}
+/* The part of [phys,phys+size) from phys on that is all in one place, and the descriptor of that. */
+static uint64_t backing_run(uint64_t phys, uint64_t size, int *fd) {
+    const int file=page_in_file(phys);
+    uint64_t length=PAGE;
+    while (length<size && page_in_file(phys+length)==file) length+=PAGE;
+    *fd=file ? file_fd : pool_fd;
+    return length<size ? length : size;
+}
+static void open_memory_file(void) {
+    const char *path=getenv("GOW3_MEMORY_FILE");
+    struct statvfs space;
+    if (!path || !*path) return;
+    int fd=open(path,O_RDWR|O_CREAT|O_TRUNC|O_CLOEXEC,0600);
+    if (fd<0) { printf("Runtime: graphics memory stays in memory, no file: %s\n",strerror(errno)); return; }
+    unlink(path);
+    if (fstatvfs(fd,&space) || (uint64_t)space.f_bavail*space.f_frsize<POOL_SIZE+512*MIB || ftruncate(fd,(off_t)POOL_SIZE)) {
+        printf("Runtime: graphics memory stays in memory, too little free storage\n");
+        close(fd);
+        return;
+    }
+    file_fd=fd;
+    printf("Runtime: graphics memory of the game is in a file, %llu MiB of storage are free\n",
+           (unsigned long long)((uint64_t)space.f_bavail*space.f_frsize/MIB));
+}
+/* A new block: decides where its pages live. They read as zero in both places. */
+static void choose_backing(uint64_t phys, uint64_t size, int type) {
+    if (file_fd<0) return;
+    const int want=type==3 || type==10;
+    for (uint64_t at=phys;at<phys+size;) {
+        int fd;
+        const uint64_t length=backing_run(at,phys+size-at,&fd);
+        if ((fd==file_fd)!=want &&
+            mmap(backing_base+at,length,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_NORESERVE|MAP_FIXED,want ? file_fd : pool_fd,(off_t)at)!=MAP_FAILED)
+            for (uint64_t page=at/PAGE;page<(at+length)/PAGE;++page) {
+                if (want) in_file[page/8]|=(uint8_t)(1<<(page%8)); else in_file[page/8]&=(uint8_t)~(1<<(page%8));
+            }
+        at+=length;
+    }
+}
 /* Direct memory occupies [0,POOL_SIZE) of the memfd, flexible memory [POOL_SIZE,+FLEX_SPAN). */
 static int pool(void) {
     if (pool_fd>=0) return 0;
@@ -264,19 +315,30 @@ static int pool(void) {
     void *view=mmap(NULL,POOL_SIZE+FLEX_SPAN,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_NORESERVE,pool_fd,0);
     if (view==MAP_FAILED) return -1;
     backing_base=view;
+    open_memory_file();
     return 0;
 }
 void runtime_memory_reserve(void) {}
 static int host_map(uintptr_t address, uint64_t size, int prot, int reserved, uint64_t phys) {
-    void *mapped = !reserved
-        ? mmap((void *)address,size,prot,MAP_SHARED|MAP_FIXED,pool_fd,(off_t)phys)
-        : mmap((void *)address,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED,-1,0);
-    return mapped==MAP_FAILED ? -1 : 0;
+    if (reserved)
+        return mmap((void *)address,size,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED,-1,0)==MAP_FAILED ? -1 : 0;
+    for (uint64_t at=0;at<size;) {
+        int fd;
+        const uint64_t length=backing_run(phys+at,size-at,&fd);
+        if (mmap((void *)(address+at),length,prot,MAP_SHARED|MAP_FIXED,fd,(off_t)(phys+at))==MAP_FAILED) return -1;
+        at+=length;
+    }
+    return 0;
 }
 static int host_unmap(uintptr_t address, uint64_t size) { return munmap((void *)address,size); }
 static int host_protect(uintptr_t address, uint64_t size, int prot) { return mprotect((void *)address,size,prot); }
 static void host_discard(uint64_t phys, uint64_t size) {
-    fallocate(pool_fd,FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE,(off_t)phys,(off_t)size);
+    for (uint64_t at=0;at<size;) {
+        int fd;
+        const uint64_t length=backing_run(phys+at,size-at,&fd);
+        if (fallocate(fd,FALLOC_FL_PUNCH_HOLE|FALLOC_FL_KEEP_SIZE,(off_t)(phys+at),(off_t)length)) memset(backing_base+phys+at,0,length);
+        at+=length;
+    }
 }
 #endif
 static void queue_hook(int kind, uintptr_t address, uint64_t size) {
@@ -443,6 +505,9 @@ static ABI int32_t direct_allocate(int64_t low, int64_t high, uint64_t size,
         if (!overlap) break;
     }
     blocks[slot] = (Block){start, size, type, 1}; *out = (int64_t)start;
+#ifndef _WIN32
+    choose_backing(start,size,type);
+#endif
     ++allocations; live_bytes += size;
     write_unlock();
     printf("Runtime: direct allocation offset=0x%" PRIx64 ", size=%" PRIu64 " bytes, type=%d\n", start, size, type);

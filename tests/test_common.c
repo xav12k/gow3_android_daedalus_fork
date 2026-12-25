@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 static const struct { const char *nid, *symbol; } names[]={
 #include "../src/engine_names.inc"
@@ -160,6 +162,41 @@ static void memory(void) {
     assert(FN(int32_t,sceKernelAvailableFlexibleMemorySize,uint64_t *)(&size)==0 && size==448*MIB-5*16384);
     assert(FN(int32_t,sceKernelCheckedReleaseDirectMemory,uint64_t,uint64_t)((uint64_t)second,MIB)==0);
 }
+/* Graphics memory (type 3) in a file, everything else in the memfd: one mapping may cover both, both views of the
+ * memory agree, and released memory reads as zero in the next block, whatever its type. */
+static uint64_t file_blocks(const char *folder) { /* 512-byte blocks of the open file without a name */
+    char path[64], target[512]; uint64_t found=0;
+    for (int fd=3;fd<64;++fd) {
+        struct stat st;
+        snprintf(path,sizeof(path),"/proc/self/fd/%d",fd);
+        const ssize_t n=readlink(path,target,sizeof(target)-1);
+        if (n<=0) continue;
+        target[n]=0;
+        if (strstr(target,folder) && !fstat(fd,&st)) found+=(uint64_t)st.st_blocks;
+    }
+    return found;
+}
+static void memory_file(const char *file) {
+    int64_t graphics=-1, plain=-1, again=-1; unsigned char *p=NULL, *q=NULL;
+    assert(FN(int32_t,sceKernelAllocateMainDirectMemory,uint64_t,uint64_t,int,int64_t *)(MIB,MIB,3,&graphics)==0 && graphics==0);
+    assert(FN(int32_t,sceKernelAllocateMainDirectMemory,uint64_t,uint64_t,int,int64_t *)(MIB,MIB,0,&plain)==0 && plain==(int64_t)MIB);
+    assert(access(file,F_OK) && !file_blocks(file));
+    assert(FN(int32_t,sceKernelMapDirectMemory2,void **,uint64_t,int,int,int,int64_t,uint64_t)((void **)&p,2*MIB,3,0x33,0,graphics,0)==0 && p);
+    for (uint64_t i=0;i<2*MIB;++i) assert(!p[i]);
+    memset(p,0x5a,MIB); memset(p+MIB,0xa5,MIB);
+    assert(!msync(p,MIB,MS_SYNC) && file_blocks(file)>=MIB/512 && file_blocks(file)<2*MIB/512);
+    assert(runtime_memory_write_backing((uintptr_t)p+MIB-2,"abcd",4)==1 && !memcmp(p+MIB-3,"\x5a""abcd\xa5",6));
+    assert(FN(int32_t,mprotect,const void *,uint64_t,int)(p+MIB-16384,32768,1)==0 && p[MIB]=='c');
+    assert(FN(int32_t,sceKernelCheckedReleaseDirectMemory,uint64_t,uint64_t)((uint64_t)graphics,2*MIB)==0);
+    /* The other way round: the memory of the file becomes plain memory and the reverse. */
+    assert(FN(int32_t,sceKernelAllocateMainDirectMemory,uint64_t,uint64_t,int,int64_t *)(MIB+16384,16384,0,&again)==0 && again==0);
+    assert(FN(int32_t,sceKernelAllocateMainDirectMemory,uint64_t,uint64_t,int,int64_t *)(MIB,16384,3,&plain)==0 && plain==(int64_t)MIB+16384);
+    assert(FN(int32_t,sceKernelMapDirectMemory2,void **,uint64_t,int,int,int,int64_t,uint64_t)((void **)&q,2*MIB+16384,0,0x33,0,again,0)==0 && q);
+    for (uint64_t i=0;i<2*MIB+16384;++i) assert(!q[i]);
+    q[5]=1; q[2*MIB]=2; assert(runtime_memory_write_backing((uintptr_t)q+2*MIB,"x",1)==1 && q[2*MIB]=='x' && q[5]==1);
+    assert(FN(int32_t,sceKernelCheckedReleaseDirectMemory,uint64_t,uint64_t)(0,2*MIB+16384)==0);
+    puts("memory file ok");
+}
 /* ---- files ---- */
 typedef struct { int64_t value; uint32_t state; } AioResult;
 typedef struct { int64_t offset, size; void *buffer; AioResult *result; int32_t fd; } AioRequest;
@@ -260,6 +297,11 @@ int main(int argc,char **argv) {
         runtime_memory_configure(strtoull(argv[2],NULL,10)*MIB,5248*MIB);
         assert(FN(int32_t,sceKernelConfiguredFlexibleMemorySize,uint64_t *)(&size)==0);
         printf("direct %llu flexible %llu\n",(unsigned long long)(((Size)runtime_resolve("pO96TwzOm5E#libkernel",0))()/MIB),(unsigned long long)(size/MIB));
+        return 0;
+    }
+    if (argc>2 && !strcmp(argv[1],"--memory-file")) {
+        setenv("GOW3_MEMORY_FILE",argv[2],1);
+        memory_file(argv[2]);
         return 0;
     }
     assert(argc==2);

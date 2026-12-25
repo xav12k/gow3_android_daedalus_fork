@@ -53,6 +53,16 @@ class CommonFunctions(unittest.TestCase):
         self.assertIn('PASS: functions other games use', r.stdout)
         self.assertIn('MISSING MODULE: the game wants to load /app0/x.prx', r.stdout)
 
+    def test_graphics_memory_in_a_file(self):
+        if shutil.disk_usage(self.tmp.name).free < 6 << 30:
+            self.skipTest('needs 6 GB of free storage')
+        r = self.run_case('--memory-file', str(Path(self.tmp.name) / 'graphics-memory.bin'))
+        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr)
+        self.assertIn('memory file ok', r.stdout)
+        # Without a place for the file the memory stays where it was.
+        r = subprocess.run([str(self.exe), '--split', '128'], env={'GOW3_MEMORY_FILE': '/none/file'}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_memory_split_follows_the_game(self):
         for flexible, direct in ((0, 5184), (128, 5056), (448, 4736)):
             with self.subTest(flexible=flexible):
