@@ -34,9 +34,11 @@ internal object LogArchive {
     private const val COPY_SHADERS = 60
     private const val COPY_ARCHIVES = 80
     private const val COPY_MISSING = 200
+    private const val COPY_MEASURED = 80
+    private val MEASURED = listOf("Speed test: ", "GPU profile", "CPU profile: ", "Wait profile: ", "2K23 picture: ")
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(
-        "MEM sp", "MEM vt", "SHADER CODE ", "CODE64 ", "Runtime: memory pool range ",
+        "MEM sp", "MEM vt", "SHADER CODE ", "CPU SAMPLES ", "Scene native read", "Scene fill", "Scene resolve", "CODE64 ", "Runtime: memory pool range ",
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
         "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
@@ -55,7 +57,7 @@ internal object LogArchive {
             all.filterNot { line ->
                 SKIPPED.any(line::startsWith) || line.startsWith("Game folder: ") && " holds " !in line
             }
-                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ") && !it.startsWith("Frame stats: ") && !it.startsWith("Speed test: ")) it.take(COPY_LINE) + "…" else it }.toList()
+                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ") && !it.startsWith("Frame stats: ") && !it.startsWith("Speed test: ") && !it.startsWith("CPU profile: ")) it.take(COPY_LINE) + "…" else it }.toList()
         }
         // What matters most goes first: shaders that were left out, then the state of the game files.
         val (shaders, others) = lines.partition { it.startsWith("BAD SHADER") }
@@ -65,14 +67,26 @@ internal object LogArchive {
         // Then how the game read the headers of its big archives.
         val (archives, played) = rest.partition { it.startsWith("Archive read: ") }
         // And every place of the game that needed data which is not there: a long match must not push them out.
-        val (missing, remaining) = played.partition { it.startsWith("Missing object ") }
-        val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES) + missing.take(COPY_MISSING)
+        val (missing, running) = played.partition { it.startsWith("Missing object ") }
+        // The measurements of a match come once, early in it: a long match must not push them out either.
+        val (measured, remaining) = measurements(running)
+        val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES) + missing.take(COPY_MISSING) +
+            measured.take(COPY_MEASURED)
         val text = (first + remaining).joinToString("\n")
         if (text.length <= limit) return text
         val head = text.take(minOf(COPY_HEAD + first.sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
         val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
         return head + note + tail
+    }
+
+    /** The speed test, the list of the costly passes with its indented lines, who waits: apart from the other lines. */
+    private fun measurements(lines: List<String>): Pair<List<String>, List<String>> {
+        var inside = false
+        return lines.partition { line ->
+            inside = MEASURED.any(line::startsWith) || inside && line.startsWith("  ")
+            inside
+        }
     }
 
     /** Signs that a start got far enough to tell something: a crash, an end, or a minute of play. */

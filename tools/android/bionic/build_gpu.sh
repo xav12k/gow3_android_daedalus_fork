@@ -30,6 +30,7 @@ cmake -S gpu -B "$build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_shared \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGOW3_PGO=off -DGOW3_LTO=OFF \
+    -DCMAKE_C_FLAGS=-march=armv8.2-a -DCMAKE_CXX_FLAGS=-march=armv8.2-a \
     -DCMAKE_FIND_ROOT_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
     -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -Dpkgcfg_lib_FFMPEG_atomic:FILEPATH="$atomic" \
     -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH "-DCMAKE_PREFIX_PATH=$prefix;$headers" \
@@ -39,3 +40,6 @@ if [[ ${1:-} == --configure-only ]]; then exit 0; fi
 cmake --build "$build" --target gow3gpu --parallel "${GOW3_JOBS:-2}"
 mkdir -p "$out/lib"
 cp "$build/libgow3gpu.so" "$out/lib/"
+# The names of the functions, for the CPU profile a log of the phone holds (tools/cpu_profile.py).
+"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -n -C --defined-only "$build/libgow3gpu.so" | grep -i ' [tw] ' \
+    | cut -c1-220 | gzip -9 | base64 -w 4000 | sed 's/^/SYM /' || true

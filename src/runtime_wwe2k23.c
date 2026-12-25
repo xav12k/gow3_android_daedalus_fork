@@ -641,37 +641,35 @@ static void muscle_move_hook(GuestRegs *regs) {
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
-/* Where the game holds the size of its picture, 1920x1080: drawing at 1280x720 from the start would be cheaper than
- * shrinking its targets afterwards. The places are only written to the log. */
-static void list_picture_sizes(void) {
-    static const struct { uint32_t width, height; const char *kind; } sizes[]={
-        {1920,1080,"whole"}, {0x44f00000u,0x44870000u,"float"}, {1280,720,"whole"}, {960,540,"whole"}};
-    unsigned found=0;
-    for (unsigned s=0;s<sizeof(sizes)/sizeof(*sizes);s++) {
-        unsigned shown=0;
-        for (uint64_t at=32;at+64<code_size && shown<24;at++) {
-            uint32_t value;
-            memcpy(&value,image+at,4);
-            if (value!=sizes[s].width) continue;
-            int64_t height=0;
-            for (int64_t near=-24;near<=24 && !height;near++) {
-                uint32_t other;
-                if (near<=-4 || near>=4) { memcpy(&other,image+at+near,4); if (other==sizes[s].height) height=near; }
-            }
-            if (!height) continue;
-            printf("2K23 size: %ux%u %s at 0x%llx (height at %+lld):",sizes[s].width==0x44f00000u ? 1920u : sizes[s].width,
-                   sizes[s].height==0x44870000u ? 1080u : sizes[s].height,sizes[s].kind,(unsigned long long)at,(long long)height);
-            for (int i=-24;i<40;i++) printf("%s%02x",i ? "" : " | ",image[(int64_t)at+i]);
-            printf("\n");
-            shown++; found++;
-        }
+/* The size of the picture the game draws, 1920x1080 on a PS4 and 3200x1800 on a PS4 Pro with a 4K screen (it stretches
+ * that to the screen itself, with the menus on top). A phone spends 50 ms on one 1920x1080 picture of a match, so the
+ * setting "Rendering resolution" (GOW3_GAME_RES=<width>x<height>) goes in here:
+ *   mov eax,3200; mov ecx,1920; mov edx,1080; lea rsi,[rbp-0x90]; cmovae ecx,eax; mov eax,1800; cmovae edx,eax;
+ *   mov [width],ecx; mov [height],edx */
+enum { SIZE_CODE=0x1b3077c };
+static const unsigned char size_bytes[]={0xb8,0x80,0x0c,0,0, 0xb9,0x80,0x07,0,0, 0xba,0x38,0x04,0,0,
+    0x48,0x8d,0xb5,0x70,0xff,0xff,0xff, 0x0f,0x43,0xc8, 0xb8,0x08,0x07,0,0, 0x0f,0x43,0xd0, 0x89,0x0d};
+static void set_picture_size(const char *wanted) {
+    unsigned width=0, height=0;
+    if (!wanted || !*wanted) return;
+    if (sscanf(wanted,"%ux%u",&width,&height)!=2 || width<640 || height<360 || width>3840 || height>2160 || width%2 || height%2) {
+        printf("2K23 picture: \"%s\" is no size, the game keeps its own\n",wanted);
+        return;
     }
-    printf("2K23 size: %u places\n",found); fflush(stdout);
+    if (code_size<SIZE_CODE+sizeof(size_bytes) || memcmp(image+SIZE_CODE,size_bytes,sizeof(size_bytes))) {
+        printf("2K23 picture: another version of the game, it keeps its own size\n");
+        return;
+    }
+    unsigned char bytes[sizeof(size_bytes)];
+    memcpy(bytes,size_bytes,sizeof(bytes));
+    const uint32_t w=width, h=height;
+    memcpy(bytes+1,&w,4); memcpy(bytes+6,&w,4); memcpy(bytes+11,&h,4); memcpy(bytes+26,&h,4);
+    printf("2K23 picture: %ux%u %s\n",width,height,guest_cpu_patch((uintptr_t)image+SIZE_CODE,bytes,sizeof(bytes)) ? "set" : "could not be set");
 }
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;
     image=base; code_size=size;
-    list_picture_sizes();
+    set_picture_size(getenv("GOW3_GAME_RES"));
     printf("2K23 fixes: list check %s\n",guest_cpu_hook((uintptr_t)base+SITE,SITE_SIZE,list_hook) ? "installed" : "not installed");
     const int data=same(UNPACKED,unpacked_bytes,sizeof(unpacked_bytes)) && same(READER_CALL,reader_bytes,sizeof(reader_bytes)) &&
         same(CHUNK,chunk_bytes,sizeof(chunk_bytes)) && same(MODEL_RETURN,model_return_bytes,sizeof(model_return_bytes)) &&

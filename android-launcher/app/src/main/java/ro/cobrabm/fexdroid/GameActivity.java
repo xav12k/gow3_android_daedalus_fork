@@ -770,7 +770,12 @@ public final class GameActivity extends Activity {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(GameLogs.file(logs,0))) {
                     startNotes(out); out.flush();
-                    String line; while ((line=r.readLine())!=null) { out.println(GameLogs.withMemory(line,meminfo)); out.flush(); }
+                    int states=0;
+                    for (String line; (line=r.readLine())!=null;) {
+                        out.println(GameLogs.withMemory(line,meminfo));
+                        if (line.startsWith("Status: ") && line.contains(" frames per second") && states++%3==0) out.println(heat());
+                        out.flush();
+                    }
                     int code=launched.waitFor();
                     out.println("Game ended with code "+code+(code==137 ? " (stopped from outside: by the phone, or closed)" : "")
                         +" at "+new java.util.Date()); out.flush();
@@ -788,6 +793,19 @@ public final class GameActivity extends Activity {
                 }
             },"WWE 2K23-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
+    }
+    private String heat() {
+        int battery=0, level=-1; boolean charging=false;
+        try {
+            android.content.Intent state=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (state!=null) {
+                battery=state.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,0);
+                charging=state.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,0)!=0;
+            }
+            if (Build.VERSION.SDK_INT>=29) level=((android.os.PowerManager)getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
+        } catch (Exception ignored) { /* the line says "?" */ }
+        return GameLogs.heat(battery,charging,level,
+            GameLogs.clocks(new File("/sys/devices/system/cpu/cpufreq"),new File("/sys/class/kgsl/kgsl-3d0")));
     }
     /** First lines of a log: when, which build, and how the app ended the last times. */
     private void startNotes(PrintWriter out) {

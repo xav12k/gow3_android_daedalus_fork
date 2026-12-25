@@ -37,6 +37,38 @@ public final class GameLogs {
     private static long mebibytes(String line) {
         try { return Long.parseLong(line.replaceAll("[^0-9]",""))/1024; } catch (NumberFormatException ex) { return -1; }
     }
+    /** How warm the phone is and what it does about it, behind every third status line: a phone that slows itself
+     *  down looks like a slow game otherwise. battery: tenths of a degree; status: PowerManager.THERMAL_STATUS_*. */
+    public static String heat(int battery,boolean charging,int status,String clocks) {
+        String[] levels={"normal","light","moderate","severe","critical","emergency","shutdown"};
+        return "Status: battery "+(battery<=0 ? "?" : battery/10+"."+battery%10)+" C"+(charging ? ", charging" : "")
+            +", heat level "+(status>=0 && status<levels.length ? levels[status] : "?")+(clocks.isEmpty() ? "" : ", "+clocks);
+    }
+    /** The clocks of the processor's groups of cores: now, the highest the phone allows at the moment, the highest there is.
+     *  cpufreq: /sys/devices/system/cpu/cpufreq; gpu: /sys/class/kgsl/kgsl-3d0. What cannot be read is left out. */
+    public static String clocks(File cpufreq,File gpu) {
+        StringBuilder text=new StringBuilder();
+        File[] groups=cpufreq.listFiles((folder,name) -> name.startsWith("policy"));
+        if (groups!=null) {
+            java.util.Arrays.sort(groups);
+            for (File group : groups) {
+                long now=number(new File(group,"scaling_cur_freq")), allowed=number(new File(group,"scaling_max_freq")), highest=number(new File(group,"cpuinfo_max_freq"));
+                if (now<0 && allowed<0) continue;
+                text.append(text.length()==0 ? "processor MHz " : " / ").append(now<0 ? "?" : ""+now/1000)
+                    .append(" (allowed ").append(allowed<0 ? "?" : ""+allowed/1000).append(" of ").append(highest<0 ? "?" : ""+highest/1000).append(")");
+            }
+        }
+        long clock=number(new File(gpu,"gpuclk")), most=number(new File(gpu,"max_gpuclk")), busy=number(new File(gpu,"gpu_busy_percentage"));
+        if (clock>=0) text.append(text.length()==0 ? "" : ", ").append("graphics MHz ").append(clock/1000000).append(most<0 ? "" : " (allowed "+most/1000000+")");
+        if (busy>=0) text.append(text.length()==0 ? "" : ", ").append("graphics busy ").append(busy).append("%");
+        return text.toString();
+    }
+    private static long number(File file) {
+        try (BufferedReader r=new BufferedReader(new FileReader(file))) {
+            String line=r.readLine();
+            return line==null ? -1 : Long.parseLong(line.replaceAll("[^0-9]",""));
+        } catch (Exception ignored) { return -1; }
+    }
     /** ApplicationExitInfo.REASON_* in words. */
     public static String reason(int reason) {
         String[] names={"unknown","it ended itself","a signal","low memory of the phone","a crash","a native crash","not responding",

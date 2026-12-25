@@ -129,6 +129,33 @@ class LogArchiveTest {
     }
 
     @Test
+    fun measurementsOfAMatchStayInTheCopiedLog() {
+        val log = File(tempDir(), "android-game.log")
+        val filler = (1..4000).joinToString("\n") { "Frame stats: $it" }
+        log.writeText("start\n$filler\nSpeed test: as now 20.0 FPS\nother\nGPU profile: 40 ms/frame\n  17.0 ms/frame pass\n" +
+            "CPU profile: x\nCPU SAMPLES AAAA\n  not of it\n$filler\nend")
+        val text = LogArchive.shortText(log, 20_000)
+        assertTrue(text.startsWith("Speed test: as now 20.0 FPS\nGPU profile: 40 ms/frame\n  17.0 ms/frame pass\nCPU profile: x\n"))
+        assertFalse(text.contains("CPU SAMPLES"))
+        assertTrue(text.endsWith("end"))
+    }
+
+    @Test
+    fun heatLineTellsTemperatureAndClocks() {
+        val cpu = File(tempDir(), "cpufreq")
+        for ((name, now, allowed) in listOf(Triple("policy0", 1_804_800, 1_804_800), Triple("policy4", 1_000_000, 1_500_000))) {
+            File(cpu, name).mkdirs()
+            File(cpu, "$name/scaling_cur_freq").writeText("$now\n")
+            File(cpu, "$name/scaling_max_freq").writeText("$allowed\n")
+        }
+        File(cpu, "policy4/cpuinfo_max_freq").writeText("2496000\n")
+        val clocks = GameLogs.clocks(cpu, File("/none"))
+        assertEquals("processor MHz 1804 (allowed 1804 of ?) / 1000 (allowed 1500 of 2496)", clocks)
+        assertEquals("Status: battery 43.5 C, charging, heat level moderate, $clocks", GameLogs.heat(435, true, 2, clocks))
+        assertEquals("Status: battery ? C, heat level ?", GameLogs.heat(0, false, -1, GameLogs.clocks(File("/none"), File("/none"))))
+    }
+
+    @Test
     fun statusLinesGetTheFreeMemory() {
         val info = File(tempDir(), "meminfo").apply { writeText("MemTotal: 8388608 kB\nMemAvailable:    2097152 kB\nSwapFree:  1024 kB\n") }
         assertEquals("Status: 10 s, 30.0 frames per second, phone memory free: 2048 of 8192 MiB and 1 MiB swap",

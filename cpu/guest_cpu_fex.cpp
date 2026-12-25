@@ -671,6 +671,19 @@ int guest_cpu_null_place(unsigned index, uint64_t* rip, uint64_t* count) {
     return 1;
 }
 
+int guest_cpu_patch(uintptr_t address, const void* bytes, size_t size) {
+    const long page_size = sysconf(_SC_PAGESIZE);
+    auto* page = reinterpret_cast<void*>(address & ~uintptr_t(page_size - 1));
+    const size_t span = address + size - reinterpret_cast<uintptr_t>(page);
+    if (mprotect(page, span, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        return 0;
+    }
+    memcpy(reinterpret_cast<void*>(address), bytes, size);
+    mprotect(page, span, PROT_READ | PROT_EXEC);
+    InvalidateCode(address, size);
+    return 1;
+}
+
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) {
     if (size < 2) {
         return 0;

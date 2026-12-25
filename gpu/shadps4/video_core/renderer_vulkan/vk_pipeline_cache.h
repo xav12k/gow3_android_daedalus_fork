@@ -122,6 +122,9 @@ struct PrepWorker {
 
 struct PreparedDraw;
 
+/// gow3: guest shader code for the complete log ("SHADER CODE" lines).
+void PrintShaderCode(const char* label, std::span<const u32> code);
+
 class PipelineCache {
 public:
     explicit PipelineCache(const Instance& instance, Scheduler& scheduler,

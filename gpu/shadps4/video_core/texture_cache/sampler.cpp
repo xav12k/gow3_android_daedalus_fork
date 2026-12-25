@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include "gow3_settings.h"
+#include "gow3_toggles.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/texture_cache/sampler.h"
@@ -22,8 +23,11 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
         instance.IsAnisotropicFilteringSupported() && (game_anisotropy || force_anisotropy);
     const float requested = std::max(game_anisotropy ? sampler.MaxAniso() : 1.0f,
                                      force_anisotropy ? float(forced) : 1.0f);
-    const float max_anisotropy =
-        anisotropy_enable ? std::clamp(requested, 1.0f, instance.MaxSamplerAnisotropy()) : 1.0f;
+    // LightFilter (the speed test tries it): 2x at most. The key of the cache tells them apart.
+    const float limit = Gow3Tune::On(Gow3Tune::LightFilter)
+                            ? std::min(2.0f, instance.MaxSamplerAnisotropy())
+                            : instance.MaxSamplerAnisotropy();
+    const float max_anisotropy = anisotropy_enable ? std::clamp(requested, 1.0f, limit) : 1.0f;
     auto border_color = LiverpoolToVK::BorderColor(sampler.border_color_type);
     if (border_color == vk::BorderColor::eFloatCustomEXT &&
         !instance.IsCustomBorderColorSupported()) {

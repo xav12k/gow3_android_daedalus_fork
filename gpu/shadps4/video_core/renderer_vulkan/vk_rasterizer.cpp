@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <unordered_set>
 #include <xxhash.h>
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "gow3_toggles.h"
@@ -21,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_speed_test.h"
+#include "gow3_thread_profile.h"
 #include "gow3_threads.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
@@ -1345,6 +1347,14 @@ void Rasterizer::DispatchDirect() {
     DispatchRecord(pipeline, pred);
 }
 
+/// The code of a shader the profile of the passes names, once: what costs so much can be read then.
+static void PrintProfiled(const Shader::ShaderParams& params) {
+    static std::unordered_set<u64> printed;
+    if (printed.insert(params.hash).second) {
+        PrintShaderCode(fmt::format("{:08x}", params.hash).c_str(), params.code);
+    }
+}
+
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredication& pred) {
     FrameCapture::Poll();
     gbuffer_draw = false;
@@ -1358,6 +1368,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     const auto mark = [&] {
         if (auto* profiler = GpuProfiler::Get()) {
             profiler->Mark(cs.pgm_hash ^ 0xD15Aull, [&] {
+                PrintProfiled(AmdGpu::GetParams(cs_program));
                 return fmt::format("dispatch cs {:016x} ({}x{}x{} groups)", cs.pgm_hash,
                                    cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
             });
@@ -3704,6 +3715,9 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
     }
     const u64 key = XXH3_64bits(parts.data(), sizeof(parts));
     profiler->Mark(key, [&] {
+        if (ps) {
+            PrintProfiled(AmdGpu::GetParams(Regs().ps_program));
+        }
         std::string targets;
         for (u32 cb = 0; cb < state.num_color_attachments; ++cb) {
             targets += cb_descs[cb].first
@@ -3730,20 +3744,17 @@ void Rasterizer::OnGameFrame() {
         return;
     }
     using namespace Gow3SpeedTest;
-    static const std::array<Step, 7> steps{{
-        {"as before", 0},
-        {"720p scene", Gow3Tune::SmallScene},
-        {"fences without wait", Gow3Tune::AsyncFences},
-        {"late pictures at once", Gow3Tune::FineFlips},
-        {"longer queue", Gow3Tune::DeepQueue},
-        {"everything", 15},
-        {"as before", 0},
+    static const std::uint32_t base = Gow3Tune::active.load();
+    static const std::array<Step, 3> steps{{
+        {"as now", base},
+        {"lighter filter", base | Gow3Tune::LightFilter},
+        {"as now", base},
     }};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
-        return env && env[0] == '1' && Gow3Stats::enabled && !std::getenv("GOW3_TUNE");
+        return env && env[0] == '1' && Gow3Stats::enabled;
     }();
-    static Test<7> test{steps, 15};
+    static Test<3> test{steps, base | Gow3Tune::LightFilter};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;
@@ -3768,9 +3779,11 @@ void Rasterizer::OnGameFrame() {
         WaitDiagnostics::Enable(test.Diagnose());
         switch (action) {
         case Action::Describe:
-            described = scene_debug_frame = scene_targets->debug = true;
+            described = scene_debug_frame = scene_targets->debug = direct_scaling;
+            Gow3ThreadProfile::Start(); // the pause before the passes are measured is for this thread
             break;
         case Action::Profile:
+            Gow3ThreadProfile::Stop("graphics command thread");
             GpuProfiler::Start(instance, scheduler);
             break;
         case Action::ProfileEnd:

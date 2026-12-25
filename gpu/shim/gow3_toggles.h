@@ -98,6 +98,7 @@ enum : std::uint32_t {
     AsyncFences = 2, ///< end-of-pipe fences are written by the recording thread (liverpool.cpp)
     FineFlips = 4,   ///< a late picture is shown within a quarter of a vblank (videoout driver)
     DeepQueue = 8,   ///< 32 submissions in flight instead of 8 (scheduler)
+    LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp)
 };
 inline std::atomic<std::uint32_t> active{[] {
     const char* env = std::getenv("GOW3_TUNE");

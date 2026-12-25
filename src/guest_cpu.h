@@ -81,6 +81,8 @@ int guest_cpu_null_place(unsigned index, uint64_t *rip, uint64_t *count);
  * (bbport_guest_hooks.cpp uses int3 there): returns 0. */
 typedef void (*GuestHook)(GuestRegs *regs);
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook);
+/* Other bytes in the game's code (constants). 1: written. */
+int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size);
 /* The guest's time stamp counter (RDTSC) and its frequency in Hz. */
 uint64_t guest_cpu_tsc(void);
 uint64_t guest_cpu_tsc_frequency(void);

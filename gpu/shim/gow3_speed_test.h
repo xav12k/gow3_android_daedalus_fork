@@ -3,7 +3,7 @@
 // what each of them brought and where the time goes ("Speed test: ..." lines). One log of one match then
 // answers what otherwise takes a build for each question.
 //
-// GOW3_SPEED_TEST=1 turns it on, GOW3_TUNE=<bits> fixes the settings instead. Frame() runs on the GPU
+// GOW3_SPEED_TEST=1 turns it on, GOW3_TUNE=<bits> is what stays on in every step. Frame() runs on the GPU
 // command thread at the start of every frame. No clock and no counters in here: they come in, so the test
 // can be tested (tests/test_speed_test.cpp).
 #pragma once
@@ -36,13 +36,14 @@ class Test {
 public:
     static constexpr double Settle = 1.5, Measure = 5.0;  ///< seconds of each step
     static constexpr double Steady = 8.0;                 ///< a match runs this long before the start
-    static constexpr double Profile = 6.0;                ///< passes are measured at the end
+    static constexpr double Threads = 8.0;                ///< the command thread is measured at the end
+    static constexpr double Profile = 6.0;                ///< and then the passes
     static constexpr double Heavy = 500;                  ///< draws per frame: a match, not a menu
 
-    /// The first and the last step are the same (nothing on): the phone gets warm and the camera moves,
+    /// The first and the last step are the same (nothing new on): the phone gets warm and the camera moves,
     /// so what the speed-ups bring is measured against both.
     explicit Test(const std::array<Step, N>& steps_, std::uint32_t everything_)
-        : steps{steps_}, everything{everything_} {}
+        : steps{steps_}, everything{everything_}, bits{steps_[0].bits} {}
 
     [[nodiscard]] std::uint32_t Bits() const noexcept {
         return bits;
@@ -95,7 +96,7 @@ public:
             return Action::Describe;
         case Phase::Profile:
             if (!measuring) {
-                if (now.seconds - from.seconds < Settle) {
+                if (now.seconds - from.seconds < Threads) {
                     return Action::None;
                 }
                 measuring = true;

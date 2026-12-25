@@ -51,8 +51,18 @@ fi
 echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
-# In a match the phone tries the speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
-export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1}
+# In a match the phone tries new speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
+# 14: those that were faster in the first test (2026-12-25) are always on.
+export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-14}
+# WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
+if [ -z "${GOW3_GAME_RES:-}" ]; then
+ case "$(setting render_resolution)" in
+  240p|360p|640x360) GOW3_GAME_RES=640x360 ;; 424p|752x424) GOW3_GAME_RES=752x424 ;; 480p|854x480) GOW3_GAME_RES=854x480 ;;
+  540p|960x540) GOW3_GAME_RES=960x540 ;; ''|720p|1280x720) GOW3_GAME_RES=1280x720 ;;
+  800p|900p|1600x900) GOW3_GAME_RES=1600x900 ;; *) GOW3_GAME_RES=1920x1080 ;;
+ esac
+fi
+export GOW3_GAME_RES
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"

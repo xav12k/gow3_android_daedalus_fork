@@ -592,19 +592,26 @@ void ReportBadShader(std::span<const u32> code, u64 hash, Shader::HwStage stage,
     std::fprintf(stderr, "BAD SHADER %zu: %s 0x%016llx, %zu bytes, skipped: %s\n", reported.size(),
                  name.c_str(), static_cast<unsigned long long>(hash), code.size_bytes(),
                  reason.c_str());
-    constexpr size_t MaxShaders = 8, MaxDwords = 8192;
-    if (reported.size() > MaxShaders) {
-        return;
+    constexpr size_t MaxShaders = 8;
+    if (reported.size() <= MaxShaders) {
+        PrintShaderCode(std::to_string(reported.size()).c_str(), code);
     }
+}
+} // namespace
+
+void PrintShaderCode(const char* label, std::span<const u32> code) {
+    constexpr size_t MaxDwords = 8192;
     const size_t count = std::min(code.size(), MaxDwords);
     for (size_t i = 0; i < count; i += 16) {
         std::string line;
         for (size_t k = i; k < std::min(i + 16, count); ++k) {
             line += fmt::format(" {:08x}", code[k]);
         }
-        std::fprintf(stderr, "SHADER CODE %zu %05zx%s\n", reported.size(), i * 4, line.c_str());
+        std::fprintf(stderr, "SHADER CODE %s %05zx%s\n", label, i * 4, line.c_str());
     }
 }
+
+namespace {
 struct CompileTimer {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~CompileTimer() {
