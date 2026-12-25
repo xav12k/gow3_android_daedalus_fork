@@ -1,6 +1,7 @@
 package com.gow3.android.data
 
 import java.io.File
+import ro.cobrabm.fexdroid.GameLogs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,12 +33,14 @@ internal object LogArchive {
     private const val COPY_LINE = 300
     private const val COPY_SHADERS = 60
     private const val COPY_ARCHIVES = 80
+    private const val COPY_MISSING = 200
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(
         "MEM sp", "MEM vt", "SHADER CODE ", "CODE64 ", "Runtime: memory pool range ",
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
         "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
+        "Stall: ", "       ",
     )
 
     /**
@@ -51,7 +54,7 @@ internal object LogArchive {
             all.filterNot { line ->
                 SKIPPED.any(line::startsWith) || line.startsWith("Game folder: ") && " holds " !in line
             }
-                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ")) it.take(COPY_LINE) + "…" else it }.toList()
+                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ") && !it.startsWith("Frame stats: ")) it.take(COPY_LINE) + "…" else it }.toList()
         }
         // What matters most goes first: shaders that were left out, then the state of the game files.
         val (shaders, others) = lines.partition { it.startsWith("BAD SHADER") }
@@ -59,14 +62,38 @@ internal object LogArchive {
             it.startsWith("Game check") || it.startsWith("Game folder: ") && " holds " in it
         }
         // Then how the game read the headers of its big archives.
-        val (archives, remaining) = rest.partition { it.startsWith("Archive read: ") }
-        val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES)
+        val (archives, played) = rest.partition { it.startsWith("Archive read: ") }
+        // And every place of the game that needed data which is not there: a long match must not push them out.
+        val (missing, remaining) = played.partition { it.startsWith("Missing object ") }
+        val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES) + missing.take(COPY_MISSING)
         val text = (first + remaining).joinToString("\n")
         if (text.length <= limit) return text
         val head = text.take(minOf(COPY_HEAD + first.sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
         val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
         return head + note + tail
+    }
+
+    /** Signs that a start got far enough to tell something: a crash, an end, or a minute of play. */
+    private val TELLING = listOf("Guest fault", "Host fault", "Fault (signal", "Missing object ", "2K23 damaged data:", "Status: 60 s", "STOP:")
+
+    /**
+     * The newest log that tells something, or the newest one: after a crash the game is often started again before
+     * the log is copied, and that short start says nothing.
+     */
+    fun mostUseful(folder: File): File? {
+        val logs = (0..GameLogs.OLDER).map { GameLogs.file(folder, it) }.filter { it.isFile && it.length() > 0L }
+        return logs.firstOrNull { log ->
+            log.useLines { lines -> lines.any { line -> TELLING.any(line::startsWith) } }
+        } ?: logs.firstOrNull()
+    }
+
+    /** [shortText] of the most useful log, with a note when it is not the newest one. */
+    fun shortTextOf(folder: File): String? {
+        val log = mostUseful(folder) ?: return null
+        if (log.name == GameLogs.NEWEST) return shortText(log)
+        val note = "Log of an earlier start (${log.name}), the newest one is short and has no problem in it\n"
+        return note + shortText(log, COPY_LIMIT - note.length)
     }
 
     /** 将整个 [logs] 目录树写入 [target] 的 zip，条目保留 `logs/` 前缀。 */

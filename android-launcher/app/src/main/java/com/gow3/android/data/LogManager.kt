@@ -31,7 +31,6 @@ internal class LogManager(private val activity: Activity) {
         /** 区别于 GameFolderManager 的 1001/1002 和 SaveManager 的 1004/1005。 */
         const val REQUEST_EXPORT = 1006
         private const val DEFAULT_EXPORT_NAME = "WWE2K23-Logs"
-        private const val GAME_LOG = "android-game.log"
         /** Below cacheDir; must match res/xml/shared_logs.xml. */
         private const val SHARE_DIR = "shared-logs"
     }
@@ -67,13 +66,12 @@ internal class LogManager(private val activity: Activity) {
 
     /** Puts the short version of the game log on the clipboard, ready to paste into a chat. */
     fun copyToClipboard(onResult: (LogResult) -> Unit) {
-        val log = File(logsDir(), GAME_LOG)
-        if (!log.isFile || log.length() == 0L) {
+        if (LogArchive.mostUseful(logsDir()) == null) {
             onResult(LogResult.Failed(activity.getString(R.string.log_no_logs)))
             return
         }
         Thread {
-            val text = runCatching { LogArchive.shortText(log) }
+            val text = runCatching { LogArchive.shortTextOf(logsDir())!! }
             activity.runOnUiThread {
                 onResult(text.mapCatching {
                     val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

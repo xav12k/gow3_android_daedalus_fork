@@ -72,8 +72,14 @@ public final class GameActivity extends Activity {
     private EditText imeField;
     private AlertDialog imeDialog;
 
+    /** This process has shown the game before; a saved state without that means the app was closed from outside. */
+    private static boolean shownBefore;
+    private boolean closedFromOutside;
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        closedFromOutside=saved!=null && !shownBefore;
+        shownBefore=true;
         FILES=getFilesDir().getAbsolutePath();
         ROOT=FILES+"/rootfs"; BASE=FILES+"/gow3port";
         gameDir=getSharedPreferences("gow3",MODE_PRIVATE).getString("game_dir",null);
@@ -176,6 +182,10 @@ public final class GameActivity extends Activity {
                 if (!hasGame()) {
                     pendingHolder=h;
                     error("Game folder is unavailable. Return to the launcher and choose it again.");
+                } else if (closedFromOutside) {
+                    // Android opens the screen again after it closed the app: the game must not start over unasked.
+                    pendingHolder=h;
+                    error("The phone closed the app ("+lastEnd()+"). Open the menu to start the game again.");
                 } else startRuntime(h);
             }
             @Override public void surfaceChanged(SurfaceHolder h,int format,int w,int height) {}
@@ -297,7 +307,16 @@ public final class GameActivity extends Activity {
         setContentView(screen);
     }
 
+    private String lastEnd() {
+        if (Build.VERSION.SDK_INT>=30) try {
+            android.app.ActivityManager manager=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+            for (android.app.ApplicationExitInfo e : manager.getHistoricalProcessExitReasons(getPackageName(),0,1))
+                return GameLogs.reason(e.getReason());
+        } catch (Exception ignored) {}
+        return GameLogs.reason(0);
+    }
     private void restartGame() {
+        closedFromOutside=false;
         closeDrawer(); status.setText(UiText.get(this, "Restarting WWE 2K23…")); status.setVisibility(View.VISIBLE);
         if (!runtimeReady) { startPending(); return; }
         worker.execute(() -> { stopGame(); startGame(); });
@@ -745,11 +764,16 @@ public final class GameActivity extends Activity {
             Process launched=bionicRuntime() ? process("/system/bin/sh",BASE+"/run-bionic.sh","game")
                 : process(ROOT+"/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
                     ROOT+"/bin/sh",BASE+"/run-gow3.sh","game"); game=launched;
+            File logs=new File(BASE,"logs"), meminfo=new File("/proc/meminfo");
+            GameLogs.keepOlder(logs);
             Thread log=new Thread(() -> {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
-                     PrintWriter out=new PrintWriter(new File(BASE,"logs/android-game.log"))) {
-                    String line; while ((line=r.readLine())!=null) { out.println(line); out.flush(); }
+                     PrintWriter out=new PrintWriter(GameLogs.file(logs,0))) {
+                    startNotes(out); out.flush();
+                    String line; while ((line=r.readLine())!=null) { out.println(GameLogs.withMemory(line,meminfo)); out.flush(); }
                     int code=launched.waitFor();
+                    out.println("Game ended with code "+code+(code==137 ? " (stopped from outside: by the phone, or closed)" : "")
+                        +" at "+new java.util.Date()); out.flush();
                     if (game==launched) {
                         game=null;
                         // run-gow3.sh exits 4 when Vulkan/Turnip cannot initialize: the driver
@@ -764,6 +788,18 @@ public final class GameActivity extends Activity {
                 }
             },"WWE 2K23-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
+    }
+    /** First lines of a log: when, which build, and how the app ended the last times. */
+    private void startNotes(PrintWriter out) {
+        try {
+            out.println("Start: "+new java.util.Date()+", app installed "
+                +new java.util.Date(getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime));
+            if (Build.VERSION.SDK_INT<30) return;
+            android.app.ActivityManager manager=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+            for (android.app.ApplicationExitInfo e : manager.getHistoricalProcessExitReasons(getPackageName(),0,3))
+                out.println("Earlier end: "+new java.util.Date(e.getTimestamp())+", because of "+GameLogs.reason(e.getReason())
+                    +" (status "+e.getStatus()+", "+e.getRss()/1024+" MiB"+(e.getDescription()==null ? "" : ", "+e.getDescription())+")");
+        } catch (Exception ex) { out.println("Start notes: "+ex); }
     }
     private void error(String message) {
         hadError=true;

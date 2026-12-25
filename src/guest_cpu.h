@@ -72,6 +72,9 @@ int guest_cpu_handle_fault(int sig, siginfo_t *info, void *ucontext);
 typedef void (*GuestNullNote)(const GuestRegs *regs, uintptr_t address, int call);
 void guest_cpu_allow_null(uintptr_t limit, void *const *functions, unsigned count);
 int guest_cpu_handle_null(int sig, const siginfo_t *info, void *ucontext, GuestNullNote note);
+/* What guest_cpu_handle_null did so far, by place (index from 0 on): the guest address and how often. 0: no such index;
+ * places without a count are unused. */
+int guest_cpu_null_place(unsigned index, uint64_t *rip, uint64_t *count);
 /* Replaces the guest instruction at `address` (at least `size` >= 2 bytes) with a call of
  * `hook`, which sees and edits the registers and must set rip. RCX and R11 hold garbage when the
  * hook runs, so the original code must not read them there. Not available on x86-64 hosts

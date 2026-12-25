@@ -296,19 +296,23 @@ bool TakesNull(const void* fn) {
     return false;
 }
 // Places (host code, or the return address of a call) where a missing object was used before.
-std::array<std::atomic<uintptr_t>, 4096> null_places;
-bool NewNullPlace(uintptr_t place) {
+struct NullPlace {
+    std::atomic<uintptr_t> place;
+    std::atomic<uint64_t> rip, count;
+};
+std::array<NullPlace, 4096> null_places;
+// Counts the use of a place; the entry when it is the first one there.
+NullPlace* NewNullPlace(uintptr_t place) {
     for (size_t i = 0; i < 64; ++i) {
         auto& entry = null_places[(place / 4 + i) % null_places.size()];
-        uintptr_t known = entry.load(std::memory_order_relaxed);
-        if (known == place || (!known && !entry.compare_exchange_strong(known, place) && known == place)) {
-            return false;
-        }
-        if (!known) {
-            return true;
+        uintptr_t known = entry.place.load(std::memory_order_relaxed);
+        const bool mine = !known && entry.place.compare_exchange_strong(known, place);
+        if (mine || known == place) {
+            entry.count.fetch_add(1, std::memory_order_relaxed);
+            return mine ? &entry : nullptr;
         }
     }
-    return false;
+    return nullptr;
 }
 
 uint64_t ReadGuest(uintptr_t address) {
@@ -617,7 +621,8 @@ int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestN
         m.regs[1] = 0; // no single step
         m.pc = live ? config.AbsoluteLoopTopAddress : config.AbsoluteLoopTopAddressFillSRA;
         ++t->null_run;
-        if (NewNullPlace(back)) {
+        if (NullPlace* entry = NewNullPlace(back)) {
+            entry->rip.store(back, std::memory_order_relaxed);
             GuestRegs regs;
             for (unsigned i = 0; i < GUEST_GPRS; ++i) {
                 regs.gpr[i] = reg(i);
@@ -644,15 +649,25 @@ int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestN
         return 0;
     }
     ++t->null_run;
-    if (NewNullPlace(m.pc)) {
+    if (NullPlace* entry = NewNullPlace(m.pc)) {
         GuestRegs regs;
         guest_cpu_signal_regs(ucontext, &regs);
+        entry->rip.store(regs.rip, std::memory_order_relaxed);
         note(&regs, address, 0);
     }
     std::memcpy(m.regs, r.x, sizeof(m.regs));
     m.sp = r.x[31];
     std::memcpy(fp->v, r.v, sizeof(r.v));
     m.pc += 4;
+    return 1;
+}
+
+int guest_cpu_null_place(unsigned index, uint64_t* rip, uint64_t* count) {
+    if (index >= null_places.size()) {
+        return 0;
+    }
+    *rip = null_places[index].rip.load(std::memory_order_relaxed);
+    *count = null_places[index].count.load(std::memory_order_relaxed);
     return 1;
 }
 

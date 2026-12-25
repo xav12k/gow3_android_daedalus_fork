@@ -348,6 +348,8 @@ static void missing_object(const GuestRegs *regs, uintptr_t address, int call) {
     if (place>=0x200 && place<0x10000000) crash_code_rows("CODE64",(place-0x140) & ~UINT64_C(63),place+0x100);
 }
 static void fault(int sig, siginfo_t *info, void *context) {
+    /* Null pointers of a game with damaged data can come in great numbers: first, without the search for GPU pages. */
+    if ((uintptr_t)info->si_addr<0x100000 && guest_cpu_handle_null(sig,info,context,missing_object)) return;
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
     /* Faults the guest CPU itself raises (JIT bookkeeping) are handled and resumed. */
@@ -706,6 +708,79 @@ static void thread_dump(int sig, siginfo_t *info, void *context) {
     if (atomic_load(&short_stacks)) short_stack(context); else dump_frames(context);
     errno=saved;
 }
+/* How much missing data the game used since the last call, and where most. */
+static void report_missing_use(uint64_t frames) {
+    enum { PLACES=4096, SHOWN=8 };
+    static uint64_t last[PLACES], at[PLACES], used[PLACES];
+    unsigned count=0; uint64_t all=0, rip, total;
+    for (unsigned i=0;i<PLACES && guest_cpu_null_place(i,&rip,&total);++i) {
+        const uint64_t now=total-last[i];
+        last[i]=total;
+        if (!now) continue;
+        all+=now;
+        unsigned k=0;
+        while (k<count && at[k]!=rip) ++k;
+        if (k==count) { at[count]=rip; used[count++]=0; }
+        used[k]+=now;
+    }
+    if (!all) return;
+    printf("Status: missing data used %llu times (%.0f per frame) at %u places, most at",(unsigned long long)all,
+           (double)all/(double)(frames ? frames : 1),count);
+    for (int n=0;n<SHOWN;++n) {
+        unsigned most=0;
+        for (unsigned k=1;k<count;++k) if (used[k]>used[most]) most=k;
+        if (!used[most]) break;
+        printf(" %llx x%llu",(unsigned long long)(at[most]-(uint64_t)(uintptr_t)image),(unsigned long long)used[most]);
+        used[most]=0;
+    }
+    printf("\n");
+}
+/* The threads that used the processor most since the last call, in percent of one core, and the memory of the game. */
+static void report_load(int step) {
+    enum { THREADS=512, SHOWN=8 };
+    static struct { int tid; uint64_t ticks; } last[THREADS];
+    static struct { char name[32]; double percent; } now[THREADS];
+    unsigned count=0; double all=0;
+    const double hertz=(double)sysconf(_SC_CLK_TCK);
+    DIR *tasks=opendir("/proc/self/task");
+    for (struct dirent *e; tasks && (e=readdir(tasks));) {
+        const int tid=(int)strtol(e->d_name,NULL,10);
+        char path[64], text[512]; unsigned long long user=0, system=0;
+        if (tid<=0) continue;
+        snprintf(path,sizeof(path),"/proc/self/task/%d/stat",tid);
+        FILE *f=fopen(path,"r");
+        if (!f) continue;
+        const size_t length=fread(text,1,sizeof(text)-1,f);
+        fclose(f);
+        text[length]=0;
+        char *open=strchr(text,'('), *close=strrchr(text,')'); /* names may hold spaces */
+        if (!open || !close || sscanf(close+1," %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu",&user,&system)!=2) continue;
+        *close=0;
+        unsigned k=0;
+        while (k<THREADS && last[k].tid && last[k].tid!=tid) ++k;
+        if (k==THREADS) continue;
+        const uint64_t ticks=user+system, before=last[k].tid==tid ? last[k].ticks : 0;
+        last[k].tid=tid; last[k].ticks=ticks;
+        if (ticks<=before || count==THREADS) continue;
+        snprintf(now[count].name,sizeof(now[count].name),"%s",open+1);
+        now[count].percent=(double)(ticks-before)*100/hertz/step;
+        all+=now[count++].percent;
+    }
+    if (tasks) closedir(tasks);
+    long memory=0, swapped=0; char text[128];
+    FILE *f=fopen("/proc/self/status","r");
+    while (f && fgets(text,sizeof(text),f)) { sscanf(text,"VmRSS: %ld",&memory); sscanf(text,"VmSwap: %ld",&swapped); }
+    if (f) fclose(f);
+    printf("Status: game memory %ld MiB and %ld MiB swapped, processor %.0f%%:",memory/1024,swapped/1024,all);
+    for (int n=0;n<SHOWN;++n) {
+        unsigned most=0;
+        for (unsigned k=1;k<count;++k) if (now[k].percent>now[most].percent) most=k;
+        if (!count || now[most].percent<1) break;
+        printf("%s %s %.0f%%",n ? "," : "",now[most].name,now[most].percent);
+        now[most].percent=0;
+    }
+    printf("\n");
+}
 /* Every 10 seconds a line that tells a loading game from a waiting or a stuck one. When the game reads nothing for
  * a while, also where its threads are. */
 static void *status_thread(void *unused) {
@@ -713,7 +788,7 @@ static void *status_thread(void *unused) {
     prctl(PR_SET_NAME,(unsigned long)"StatusLines",0,0,0);
     enum { STEP=10, QUIET=3, REPORTS=3 };
     uint64_t last_frames=0, last_reads=0, last_bytes=0;
-    unsigned quiet=0, reports=0;
+    unsigned quiet=0, reports=0, slow=0;
     for (unsigned seconds=STEP;;seconds+=STEP) {
         for (struct timespec left={STEP,0}; nanosleep(&left,&left) && errno==EINTR;) {}
         uint64_t count, bytes; runtime_file_totals(&count,&bytes);
@@ -723,7 +798,11 @@ static void *status_thread(void *unused) {
             (double)(frames-last_frames)/STEP,(unsigned long long)frames,(unsigned long long)(bytes>>20),
             (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads),
             *pressed ? ", pressed:" : "",pressed);
+        report_missing_use(frames-last_frames);
+        report_load(STEP);
         fflush(stdout);
+        /* Slow: where the two most important threads are, a few times. */
+        if (frames>last_frames && frames-last_frames<15*STEP && slow<12 && seconds>=30) { ++slow; report_threads(0,0); }
         /* Music goes on during a stuck loading: that is less than 1 MiB. */
         quiet=bytes-last_bytes<(1u<<20) ? quiet+1 : 0;
         last_frames=frames; last_reads=count; last_bytes=bytes;

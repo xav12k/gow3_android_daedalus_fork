@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.zip.ZipInputStream
+import ro.cobrabm.fexdroid.GameLogs
 
 class LogArchiveTest {
 
@@ -103,6 +104,38 @@ class LogArchiveTest {
         assertTrue(text.endsWith("Guest fault at the end"))
         assertFalse(text.contains("CODE64") || text.contains("MEM sp4") || text.contains("a.pac") || text.contains("memory pool range"))
         assertTrue(text.contains("CODE 10"))
+    }
+
+    @Test
+    fun olderLogsAreKeptAndTheUsefulOneIsCopied() {
+        val logs = File(tempDir(), "logs").apply { mkdirs() }
+        fun start(text: String) {
+            GameLogs.keepOlder(logs)
+            GameLogs.file(logs, 0).writeText(text)
+        }
+        assertEquals(null, LogArchive.shortTextOf(logs))
+        start("match\n2K23 damaged data: MDL! left out\nStall: 90 ms\n       1 draws\nMissing object 1: access to 0x0")
+        assertEquals("Missing object 1: access to 0x0\nmatch\n2K23 damaged data: MDL! left out", LogArchive.shortTextOf(logs))
+        start("only the menu")
+        val copied = LogArchive.shortTextOf(logs)!!
+        assertTrue(copied.startsWith("Log of an earlier start (android-game-1.log)"))
+        assertTrue(copied.contains("Missing object 1"))
+        start("next\nStatus: 60 s, 30.0 frames per second")
+        assertTrue(LogArchive.shortTextOf(logs)!!.startsWith("next"))
+        for (i in 1..9) start("start $i")
+        assertEquals("start 9", LogArchive.shortTextOf(logs))
+        assertEquals((0..4).map { "start ${9 - it}" }, (0..4).map { GameLogs.file(logs, it).readText() })
+        assertEquals(5, logs.listFiles()!!.size)
+    }
+
+    @Test
+    fun statusLinesGetTheFreeMemory() {
+        val info = File(tempDir(), "meminfo").apply { writeText("MemTotal: 8 kB\nMemAvailable:    2097152 kB\nSwapFree:  1024 kB\n") }
+        assertEquals("Status: 10 s, 30.0 frames per second, phone memory free: 2048 MiB and 1 MiB swap",
+            GameLogs.withMemory("Status: 10 s, 30.0 frames per second", info))
+        assertEquals("Runtime: x", GameLogs.withMemory("Runtime: x", info))
+        assertEquals("Status: 1 s, 1 frames per second", GameLogs.withMemory("Status: 1 s, 1 frames per second", File("/none")))
+        assertEquals("low memory of the phone", GameLogs.reason(3))
     }
 
     @Test
