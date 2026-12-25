@@ -1630,6 +1630,14 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             reported = sampler_lod_bias;
             std::printf("Upscaler: scene texture LOD bias %.2f\n", sampler_lod_bias);
         }
+    } else if (!pipeline->IsCompute() && Regs().depth_control.depth_enable) {
+        // A game that draws smaller than it was made for (WWE 2K23) picks smaller mip levels: textures
+        // get blurry. Things in the scene (they have a depth) get back some of it.
+        static const float small_picture_bias = [] {
+            const char* env = std::getenv("GOW3_MIP_BIAS");
+            return env ? std::clamp(std::strtof(env, nullptr), -2.0f, 0.0f) : 0.0f;
+        }();
+        sampler_lod_bias = small_picture_bias;
     }
 
     bool uses_dma = false;

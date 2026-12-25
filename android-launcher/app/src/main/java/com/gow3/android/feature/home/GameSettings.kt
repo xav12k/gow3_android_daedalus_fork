@@ -433,7 +433,7 @@ internal fun GraphicsSettings(
             "preset", focus, "Quick Preset",
             QuickPresets.map { it.id to it.label } + ("custom" to "CUSTOM"),
             preset,
-            "Fast: 960x540 · Balanced: 1280x720. Both run at 30 FPS with FSR 1 sharpening.",
+            "Fast: 960x540 · Balanced: 1280x720. Both run at 30 FPS and are sharpened to 1920x1080.",
         ) { picked ->
             val p = QuickPresets.firstOrNull { it.id == picked }
             customPicked = p == null

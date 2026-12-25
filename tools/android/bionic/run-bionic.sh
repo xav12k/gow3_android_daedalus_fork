@@ -63,6 +63,17 @@ if [ -z "${GOW3_GAME_RES:-}" ]; then
  esac
 fi
 export GOW3_GAME_RES
+# The screen gets a 1920x1080 picture: a smaller one is enlarged along its edges (post_process.frag), and its
+# textures are taken a little sharper.
+export GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080
+if [ -z "${GOW3_SHARP_SCALING:-}" ]; then # the setting "Upscale": off, soft or sharp
+ case "$(setting fsr1)/$(setting rcas)" in 1/0) GOW3_SHARP_SCALING=0.15 ;; 1/*) GOW3_SHARP_SCALING=0.4 ;; *) GOW3_SHARP_SCALING=0 ;; esac
+fi
+export GOW3_SHARP_SCALING
+if [ -z "${GOW3_MIP_BIAS:-}" ]; then
+ case "$GOW3_GAME_RES" in 1920x*|1600x*) GOW3_MIP_BIAS=0 ;; 1280x*) GOW3_MIP_BIAS=-0.4 ;; *) GOW3_MIP_BIAS=-0.6 ;; esac
+fi
+export GOW3_MIP_BIAS
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
