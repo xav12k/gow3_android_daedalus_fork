@@ -14,7 +14,7 @@ struct Phone {
     int changes = 0;
     int most = 0;
     // `ms`: at full detail; pictures come at the rate, or as fast as the chip can.
-    void Play(double length, double ms, unsigned rate, std::array<double, 3> share = {1, 0.85, 0.75}) {
+    void Play(double length, double ms, unsigned rate, std::array<double, 4> share = {1, 0.85, 0.75, 0.68}) {
         for (const double end = seconds + length; seconds < end;) {
             const double needed = ms * share[control.Level()];
             seconds += std::max(needed, rate ? 1000.0 / rate : 1.0) / 1000;
@@ -51,7 +51,7 @@ int main() {
     }
     { // The picture must not change all the time, even when a step takes more away than expected.
         Phone p;
-        p.Play(300, 34, 30, {1, 0.6, 0.5});
+        p.Play(300, 34, 30, {1, 0.6, 0.5, 0.4});
         assert(p.changes <= 14);
     }
     { // Back in the menu (another rate): full detail at once.
@@ -71,24 +71,26 @@ int main() {
         p.Play(20, 50, 0);
         assert(p.most == 0);
     }
-    { // Frame generation: only when the detail is gone and the chip is still late, and longer each time.
+    { // The hot phone of 2026-12-26: even less detail, and it stays there.
+        Phone p;
+        p.Play(120, 46, 30);
+        assert(p.control.Level() == 3 && p.changes == 3);
+    }
+    { // Frame generation: only with room for it, and it ends when the chip gets late.
         Gow3Coarse::Extra extra;
         double t = 0;
-        const auto play = [&](int windows, double ms, bool least) {
+        const auto play = [&](int windows, double ms) {
             int changes = 0;
-            for (int i = 0; i < windows; ++i) changes += extra.Window(t += 1, ms, 33.3, least);
+            for (int i = 0; i < windows; ++i) changes += extra.Window(t += 1, ms, 33.3);
             return changes;
         };
-        assert(play(100, 40, false) == 0 && extra.Allowed()); // first the detail
-        assert(play(100, 32, true) == 0 && extra.Allowed());  // in time
-        assert(play(2, 36, true) == 0 && play(1, 30, true) == 0 && play(2, 36, true) == 0); // a short moment
-        assert(play(1, 36, true) == 1 && !extra.Allowed() && extra.Seconds() == 20);
-        assert(play(19, 28, true) == 0 && play(1, 28, true) == 1 && extra.Allowed());
-        assert(play(3, 36, true) == 1 && !extra.Allowed() && extra.Seconds() == 40);
-        assert(play(40, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 80);
-        assert(play(80, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 160);
-        assert(play(160, 28, true) == 1 && play(3, 36, true) == 1 && extra.Seconds() == 160);
-        assert(play(160, 28, true) == 1 && play(70, 28, true) == 0 && play(3, 36, true) == 1 && extra.Seconds() == 20);
+        assert(play(300, 35) == 0 && !extra.Allowed()); // the match that got slower
+        assert(play(300, 27) == 0);                     // in time, but not with 5 ms more
+        assert(play(4, 22) == 0 && play(1, 30) == 0 && play(4, 22) == 0 && play(1, 22) == 1 && extra.Allowed());
+        assert(play(100, 28) == 0);
+        assert(play(1, 34) == 0 && play(1, 28) == 0 && play(2, 34) == 1 && !extra.Allowed()); // it cost 12 ms
+        assert(play(100, 22) == 0 && play(5, 17) == 1 && extra.Allowed());
+        assert(play(2, 34) == 1 && play(39, 5) == 0 && play(1, 5) == 1); // back too early: a longer rest
     }
     std::puts("coarse shading: OK");
 }

@@ -51,6 +51,20 @@ enum SchedulerType {
 
 class Rasterizer;
 
+/// gow3: how long the last pass takes (Gow3Coarse::screen_pass_ns).
+class ScreenClock {
+public:
+    void Begin(vk::CommandBuffer cmdbuf, Scheduler& scheduler, const Instance& instance);
+    void End(vk::CommandBuffer cmdbuf, Scheduler& scheduler, bool counts);
+
+private:
+    vk::Device device;
+    vk::UniqueQueryPool pool;
+    double period_ns = 1.0;
+    u64 tick = 0;
+    bool open = false, counts = false, failed = false;
+};
+
 class Presenter {
 public:
     Presenter(Frontend::WindowSDL& window, AmdGpu::Liverpool* liverpool);
@@ -128,6 +142,7 @@ private:
     HostPasses::FsrPass::Settings fsr_settings{};
     HostPasses::PostProcessingPass::Settings pp_settings{};
     HostPasses::PostProcessingPass pp_pass;
+    ScreenClock screen_clock;
     HostPasses::MotionPass motion_pass;                       ///< gow3: frame generation
     std::chrono::steady_clock::time_point last_game_frame{};  ///< when PrepareFrame ran (GPU command thread)
     std::chrono::steady_clock::time_point last_shown{};       ///< the last picture of the game (present thread)

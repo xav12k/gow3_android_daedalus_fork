@@ -3355,7 +3355,7 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     if (instance.IsFragmentShadingRateSupported()) {
         const int level = Gow3Coarse::level.load(std::memory_order_relaxed);
         dynamic_state.SetFragmentRate(level && MayBeCoarse(*pipeline)
-                                          ? vk::Extent2D{2u, level > 1 ? 2u : 1u}
+                                          ? vk::Extent2D{level > 2 ? 4u : 2u, level > 1 ? 2u : 1u}
                                           : vk::Extent2D{1u, 1u});
     }
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
@@ -3833,21 +3833,22 @@ void Rasterizer::OnGameFrame() {
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const bool changed = control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate);
-        if (Gow3Coarse::extra_wanted && std::exchange(windows, control.Windows()) != control.Windows() && rate && rate <= 31 &&
-            extra.Window(seconds, control.Milliseconds(), control.Budget(),
-                         control.Level() == Gow3Coarse::Control::Levels)) {
-            Gow3Coarse::extra_allowed.store(extra.Allowed(), std::memory_order_relaxed);
-            if (extra.Allowed()) {
-                std::printf("Frame generation: on again\n");
-            } else {
-                std::printf("Frame generation: off for %.0f s (the graphics chip needed %.1f of %.1f ms)\n",
-                            extra.Seconds(), control.Milliseconds(), control.Budget());
+        if (Gow3Coarse::extra_wanted && std::exchange(windows, control.Windows()) != control.Windows() && rate && rate <= 31) {
+            static bool explained = false;
+            if (extra.Window(seconds, control.Milliseconds(), control.Budget())) {
+                Gow3Coarse::extra_allowed.store(extra.Allowed(), std::memory_order_relaxed);
+                std::printf("Frame generation: %s (the graphics chip needs %.1f of %.1f ms)\n",
+                            extra.Allowed() ? "on" : "off, no room", control.Milliseconds(), control.Budget());
+            } else if (!explained && !extra.Allowed()) {
+                explained = true;
+                std::printf("Frame generation: waits until the graphics chip needs less than %.1f ms, now %.1f\n",
+                            extra.Needed(control.Budget()), control.Milliseconds());
             }
         }
         if (changed && instance.IsFragmentShadingRateSupported()) {
             Gow3Coarse::level.store(control.Level(), std::memory_order_relaxed);
             if (++told <= 60) {
-                static constexpr std::array names{"full detail", "half", "a quarter"};
+                static constexpr std::array names{"full detail", "half", "a quarter", "an eighth, plain scaling"};
                 std::printf("Steady FPS: arena at %s (the graphics chip needed %.1f of %.1f ms)\n",
                             names[control.Level()], control.Milliseconds(), control.Budget());
             }

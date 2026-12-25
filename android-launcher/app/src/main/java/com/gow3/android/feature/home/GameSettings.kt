@@ -473,7 +473,7 @@ internal fun GraphicsSettings(
             "frame_gen", focus, "Frame generation",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "frame_gen", "1"),
-            "Makes a picture between every two in a match: 30 FPS look like 60. Turn it off if you see wrong edges.",
+            "Makes a picture between every two in a match: 30 FPS look like 60. It starts by itself when the phone has room for it: a smaller picture size helps.",
         ) { save("frame_gen", it) }
         SettingsHeading("More")
         SegmentRow(

@@ -6,8 +6,8 @@
 // shading rate of 2x1 such a shader runs once for two pixels. Edges, depth and everything drawn by other shaders
 // stay as they are.
 //
-// Control finds out how much of it is needed: level 0 nothing, 1 two pixels, 2 four pixels. It looks at the time the
-// chip works per picture, against the time a picture has. No clock and no counters in here (tests/test_coarse.cpp).
+// Control finds out how much of it is needed: level 0 nothing, 1 two pixels, 2 four pixels, 3 eight pixels and the
+// picture enlarged for the screen the plain way (vk_presenter.cpp). It looks at the time the chip works per picture, against the time a picture has. No clock and no counters in here (tests/test_coarse.cpp).
 #pragma once
 
 #include <algorithm>
@@ -26,7 +26,7 @@ public:
     static constexpr double StillTooMuch = 0.96; ///< the same once some is gone: the second step is easier to see
     static constexpr double Plenty = 0.70;  ///< there is room: detail comes back
     static constexpr double Settle = 0.5;   ///< after a change the pictures in flight still have the old level
-    static constexpr int Levels = 2;
+    static constexpr int Levels = 3;
 
     /// Once per picture. `gpu_ns`: a counter that only grows. `rate`: pictures per second that are wanted, 0: none.
     /// Returns whether the level changed.
@@ -122,48 +122,52 @@ private:
     double start = 0, quiet = 0, patience = Patience, since_drop = 1e9, last_ms = 0, last_budget = 0;
 };
 
-/// Whether there is room for the pictures in between (frame generation, motion_pass.h). They cost the chip a few
-/// milliseconds; when it then cannot keep the pictures of the game in time, although the detail has gone already, the
-/// game comes first: no pictures in between for a while, every time a longer one.
+/// Whether there is room for the pictures in between (frame generation, motion_pass.h). They cost the chip some
+/// milliseconds, and a chip that is late already makes the game slower with them (the match of 2026-12-26: 41 ms of
+/// 33.3 with them, 35 without). So they start only when the chip has had that time to spare for a while, end when it
+/// is late, and what they really cost is learned.
 class Extra {
 public:
-    static constexpr int Late = 3; ///< measurements in a row
-    static constexpr double Rest = 20.0, LongestRest = 160.0, Good = 60.0;
+    static constexpr int Late = 2, Ready = 5; ///< measurements in a row
+    static constexpr double Room = 0.90;      ///< of the time of a picture, with the pictures in between
+    static constexpr double Cost = 5.0, MostCost = 15.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
 
     /// Once per measurement of Control. Returns whether it changed.
-    bool Window(double seconds, double ms, double budget, bool least_detail) {
+    bool Window(double seconds, double ms, double budget) {
         if (!allowed) {
-            if (seconds < until) {
+            ready = ms > 0 && ms + cost <= budget * Room ? ready + 1 : 0;
+            if (ready < Ready || seconds < until) {
                 return false;
             }
             allowed = true;
             since = seconds;
+            before = ms;
             late = 0;
             return true;
         }
-        if (since < 0) {
-            since = seconds;
-        }
-        late = least_detail && ms > budget * 1.02 ? late + 1 : 0;
+        late = ms > budget * 0.97 ? late + 1 : 0;
         if (late < Late) {
             return false;
         }
+        cost = std::clamp(ms - before, cost, MostCost);
         rest = seconds - since > Good ? Rest : std::min(rest * 2, LongestRest);
         until = seconds + rest;
+        ready = 0;
         allowed = false;
         return true;
     }
     [[nodiscard]] bool Allowed() const noexcept {
         return allowed;
     }
-    [[nodiscard]] double Seconds() const noexcept {
-        return rest;
+    /// What a picture may take at most for them to start.
+    [[nodiscard]] double Needed(double budget) const noexcept {
+        return budget * Room - cost;
     }
 
 private:
-    bool allowed = true;
-    int late = 0;
-    double until = 0, since = -1, rest = Rest / 2;
+    bool allowed = false;
+    int late = 0, ready = 0;
+    double until = 0, since = 0, before = 0, cost = Cost, rest = Rest / 2;
 };
 
 } // namespace Gow3Coarse

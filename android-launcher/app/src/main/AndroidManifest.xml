@@ -13,10 +13,15 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/icon"
+        android:appCategory="game"
         android:isGame="true"
         android:label="${appLabel}"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/GameTheme">
+        <!-- The phone may offer its fast mode for games, and leaves the picture alone. -->
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

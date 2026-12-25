@@ -153,7 +153,7 @@ inline bool InMatch(std::uint32_t bit) {
 }
 } // namespace Gow3Tune
 
-/// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1) or 2 (2x2).
+/// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1), 2 (2x2) or 3 (4x2).
 namespace Gow3Coarse {
 inline std::atomic<int> level{0};
 /// Frame generation: wanted by the settings, and there is room for it (rasterizer), read by the presenter.
@@ -161,9 +161,12 @@ inline const bool extra_wanted = [] {
     const char* env = std::getenv("GOW3_FRAME_GEN");
     return env && env[0] == '1';
 }();
-inline std::atomic<bool> extra_allowed{true};
+inline std::atomic<bool> extra_allowed{false};
 /// Pictures between two pictures of the game that were shown.
 inline std::atomic<std::uint64_t> extra_shown{0};
+/// The last pass draws the same number of pixels with the same shader every time (detail level 0 to 2). When it takes
+/// longer, the phone has slowed the graphics chip down.
+inline std::atomic<std::uint64_t> screen_pass_ns{0}, screen_passes{0};
 } // namespace Gow3Coarse
 
 namespace Gow3Stats {

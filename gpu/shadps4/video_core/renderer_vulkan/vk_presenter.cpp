@@ -552,7 +552,13 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     }();
     pp_settings.sharpen = image_size.width < frame->width && image_size.height < frame->height
                               ? sharpen : 0.0f;
+    const bool plain = Gow3Coarse::level.load(std::memory_order_relaxed) > 2;
+    if (plain) {
+        pp_settings.sharpen = 0.0f; // the chip is late with everything else gone already
+    }
+    screen_clock.Begin(cmdbuf, draw_scheduler, instance);
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
+    screen_clock.End(cmdbuf, draw_scheduler, !plain);
     frame->between = nullptr;
     if (between) {
         Frame* extra = GetRenderFrame();
@@ -734,6 +740,47 @@ void Presenter::PresentLoadingFrame() {
     }
     // A few frames a second during start-up: waiting keeps semaphores and the swapchain simple.
     present_scheduler.Finish();
+}
+
+void ScreenClock::Begin(vk::CommandBuffer cmdbuf, Scheduler& scheduler, const Instance& instance) {
+    if (!Gow3Stats::enabled || failed) {
+        return;
+    }
+    if (!pool) {
+        device = instance.GetDevice();
+        period_ns = instance.GetPhysicalDevice().getProperties().limits.timestampPeriod;
+        auto [result, created] = device.createQueryPoolUnique({.queryType = vk::QueryType::eTimestamp, .queryCount = 2});
+        failed = !instance.IsHostQueryResetSupported() || result != vk::Result::eSuccess;
+        if (failed) {
+            return;
+        }
+        pool = std::move(created);
+    }
+    if (tick) { // the last measurement: read when the chip has finished it, one at a time is enough
+        if (!scheduler.IsFree(tick)) {
+            return;
+        }
+        std::array<u64, 2> stamps{};
+        if (counts && device.getQueryPoolResults(*pool, 0, 2, sizeof(stamps), stamps.data(), sizeof(u64),
+                                                 vk::QueryResultFlagBits::e64) == vk::Result::eSuccess &&
+            stamps[1] > stamps[0]) {
+            Gow3Coarse::screen_pass_ns.fetch_add(u64(double(stamps[1] - stamps[0]) * period_ns), std::memory_order_relaxed);
+            Gow3Coarse::screen_passes.fetch_add(1, std::memory_order_relaxed);
+        }
+        tick = 0;
+    }
+    device.resetQueryPool(*pool, 0, 2);
+    cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *pool, 0);
+    open = true;
+}
+
+void ScreenClock::End(vk::CommandBuffer cmdbuf, Scheduler& scheduler, bool counts_) {
+    if (!std::exchange(open, false)) {
+        return;
+    }
+    cmdbuf.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *pool, 1);
+    counts = counts_;
+    tick = scheduler.CurrentTick();
 }
 
 bool Presenter::WantsBetween(bool plain_picture) {
