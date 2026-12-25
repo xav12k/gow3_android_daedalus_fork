@@ -31,6 +31,7 @@ class MemoryManager;
 namespace Vulkan {
 
 class GraphicsPipeline;
+class PixelProfile;
 class Runtime;
 
 /// gow3: predicate state captured on the packet thread and handed to the recording thread (see
@@ -316,6 +317,8 @@ private:
     VAddr last_display_buffer = 0;
     /// GOW3_GPU_PROFILE: a timestamp where a render pass starts (vk_gpu_profiler.h).
     void MarkPass(const GraphicsPipeline* pipeline, const RenderState& state);
+    /// The query that counts the pixels of this draw, or PixelProfile::None.
+    u32 CountPixels(PixelProfile& pixels, const GraphicsPipeline* pipeline, const RenderState& state);
     void BindVertexBuffers(const GraphicsPipeline* pipeline,
                            const PreparedDraw* prepared = nullptr);
     void BindIndexBuffer(u32 index_offset = 0);

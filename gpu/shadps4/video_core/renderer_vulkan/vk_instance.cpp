@@ -175,6 +175,19 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
     properties = physical_device.getProperties();
     memory_properties = physical_device.getMemoryProperties();
     CollectDeviceParameters();
+    // Can surfaces be shaded with less detail than the picture has? Not used yet: for the log.
+    if (std::ranges::find(available_extensions, std::string{VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME}) !=
+            available_extensions.end() &&
+        VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFragmentShadingRatesKHR) {
+        std::printf("GPU: shading rates");
+        const auto [result, rates] = physical_device.getFragmentShadingRatesKHR();
+        for (const auto& rate : rates) {
+            std::printf(" %ux%u", rate.fragmentSize.width, rate.fragmentSize.height);
+        }
+        std::printf("\n");
+    } else {
+        std::printf("GPU: no shading rates\n");
+    }
     ASSERT_MSG(properties.apiVersion >= TargetVulkanApiVersion,
                "Vulkan {}.{} is required, but only {}.{} is supported by device!",
                VK_VERSION_MAJOR(TargetVulkanApiVersion), VK_VERSION_MINOR(TargetVulkanApiVersion),
@@ -484,6 +497,7 @@ bool Instance::CreateDevice() {
                 .wideLines = features.wideLines,
                 .multiViewport = features.multiViewport,
                 .samplerAnisotropy = features.samplerAnisotropy,
+                .occlusionQueryPrecise = features.occlusionQueryPrecise,
                 .vertexPipelineStoresAndAtomics = features.vertexPipelineStoresAndAtomics,
                 .fragmentStoresAndAtomics = features.fragmentStoresAndAtomics,
                 .shaderImageGatherExtended = features.shaderImageGatherExtended,

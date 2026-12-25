@@ -1150,6 +1150,12 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     MarkPass(pipeline, state);
     const auto zpass_query = predication.PrepareDrawQuery();
     const auto predicate_state = predication.CapturePredicate();
+    u32 pixel_query = PixelProfile::None;
+    vk::QueryPool pixel_pool{};
+    if (auto* pixels = PixelProfile::Get(); pixels && !zpass_query) [[unlikely]] {
+        pixel_query = CountPixels(*pixels, pipeline, state);
+        pixel_pool = pixels->Pool();
+    }
     scheduler.BeginRendering(state);
 
     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
@@ -1173,10 +1179,16 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         };
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, handle);
         predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
+        if (pixel_query != PixelProfile::None) [[unlikely]] {
+            cmdbuf.beginQuery(pixel_pool, pixel_query, vk::QueryControlFlagBits::ePrecise);
+        }
         draw();
         if (square) [[unlikely]] {
             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, square);
             draw();
+        }
+        if (pixel_query != PixelProfile::None) [[unlikely]] {
+            cmdbuf.endQuery(pixel_pool, pixel_query);
         }
         predication.EndDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);
     });
@@ -1371,10 +1383,11 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
     // After the resource binding: its transfers (image uploads, downloads) mark themselves.
     const auto mark = [&] {
         if (auto* profiler = GpuProfiler::Get()) {
-            profiler->Mark(cs.pgm_hash ^ 0xD15Aull, [&] {
+            profiler->Mark(cs.pgm_hash ^ (needs_barrier ? 0xB15Aull : 0xD15Aull), [&] {
                 PrintProfiled(AmdGpu::GetParams(cs_program));
-                return fmt::format("dispatch cs {:016x} ({}x{}x{} groups)", cs.pgm_hash,
-                                   cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
+                return fmt::format("dispatch cs {:016x} ({}x{}x{} groups{})", cs.pgm_hash,
+                                   cs_program.dim_x, cs_program.dim_y, cs_program.dim_z,
+                                   needs_barrier ? ", waits for the one before" : "");
             });
         }
     };
@@ -3746,6 +3759,35 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
     });
 }
 
+u32 Rasterizer::CountPixels(PixelProfile& pixels, const GraphicsPipeline* pipeline, const RenderState& state) {
+    const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+    std::array<u64, AmdGpu::NUM_COLOR_BUFFERS + 2> parts{};
+    parts[0] = state.width | u64(state.height) << 32;
+    parts[1] = db_desc.first ? u64(texture_cache.GetImage(db_desc.first).info.pixel_format) : 0;
+    for (u32 cb = 0; cb < state.num_color_attachments && cb < AmdGpu::NUM_COLOR_BUFFERS; ++cb) {
+        parts[2 + cb] = cb_descs[cb].first
+                            ? u64(texture_cache.GetImage(cb_descs[cb].first).info.pixel_format) + 1 : 0;
+    }
+    const PixelProfile::Draw draw = {
+        .ps = ps ? ps->pgm_hash : 0,
+        .vs = pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash,
+        .targets = XXH3_64bits(parts.data(), sizeof(parts)),
+        .words = ps ? static_cast<u32>(AmdGpu::GetParams(Regs().ps_program).code.size()) : 0u,
+        .width = state.width,
+        .height = state.height,
+    };
+    return pixels.Query(draw, [&] {
+        std::string targets = fmt::format("{}x{}", state.width, state.height);
+        for (u32 cb = 0; cb < state.num_color_attachments; ++cb) {
+            targets += ' ';
+            targets += cb_descs[cb].first
+                           ? vk::to_string(texture_cache.GetImage(cb_descs[cb].first).info.pixel_format)
+                           : std::string{"-"};
+        }
+        return targets + (db_desc.first ? " with depth" : "");
+    });
+}
+
 void Rasterizer::OnGameFrame() {
     // A game that finishes its picture in a compute shader draws nothing into the display buffer.
     if (Gow3Stats::gpu_frames.load(std::memory_order_relaxed) == frames_noted) {
@@ -3812,6 +3854,7 @@ void Rasterizer::OnGameFrame() {
             break;
         case Action::ProfileEnd:
             GpuProfiler::Stop();
+            PixelProfile::Start(instance, scheduler);
             break;
         case Action::None:
             break;
@@ -3839,6 +3882,9 @@ void Rasterizer::OnGameFrame() {
 void Rasterizer::NoteFrameStart() {
     if (auto* profiler = GpuProfiler::Get()) {
         profiler->BeginFrame();
+    }
+    if (auto* pixels = PixelProfile::Get()) {
+        pixels->BeginFrame();
     }
     const u64 frame = Gow3Stats::gpu_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     // GOW3_BUFFER_STATS=1: how many earlier frames the GPU has not finished when the GPU thread

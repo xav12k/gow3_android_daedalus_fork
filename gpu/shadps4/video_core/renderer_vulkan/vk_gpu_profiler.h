@@ -91,4 +91,62 @@ private:
     std::chrono::steady_clock::time_point window = std::chrono::steady_clock::now();
 };
 
+/// Which pixel shaders cover how much of the picture: an occlusion query around every draw of some frames, after
+/// the speed test ("Pixels: ..."). On a tiled GPU only whole passes can be timed; this tells what fills them.
+class PixelProfile {
+public:
+    struct Draw {
+        u64 ps{}, vs{};
+        u64 targets{};          ///< tells the kinds of passes apart
+        u32 words{};            ///< length of the pixel shader's code
+        u32 width{}, height{};
+    };
+    static constexpr u32 None = ~0u;
+
+    static PixelProfile* Get() noexcept {
+        return instance_ptr;
+    }
+    /// Once: for some frames, then it prints and ends by itself.
+    static void Start(const Instance& instance, Scheduler& scheduler);
+
+    /// The query for this draw, or None. `describe` names the targets the first time they are seen.
+    template <typename Describe>
+    u32 Query(const Draw& draw, Describe&& describe) {
+        if (!recording || draws.size() >= MaxDraws) {
+            return None;
+        }
+        if (!target_names.contains(draw.targets)) {
+            target_names.emplace(draw.targets, describe());
+        }
+        draws.push_back(draw);
+        return static_cast<u32>(draws.size() - 1);
+    }
+    [[nodiscard]] vk::QueryPool Pool() const noexcept {
+        return *pool;
+    }
+    void BeginFrame();
+
+private:
+    PixelProfile(const Instance& instance, Scheduler& scheduler);
+    void Collect();
+    void Print() const;
+
+    static constexpr u32 MaxDraws = 2048, Frames = 12;
+    static inline PixelProfile* instance_ptr = nullptr;
+
+    vk::Device device;
+    Scheduler& scheduler;
+    vk::UniqueQueryPool pool;
+    bool recording = false, waiting = false;
+    u64 tick = 0;
+    u32 frames = 0;
+    std::vector<Draw> draws; ///< of the frame with the queries, in their order
+    struct Total {
+        Draw draw;
+        u64 pixels = 0, count = 0;
+    };
+    std::unordered_map<u64, Total> totals;
+    std::unordered_map<u64, std::string> target_names;
+};
+
 } // namespace Vulkan

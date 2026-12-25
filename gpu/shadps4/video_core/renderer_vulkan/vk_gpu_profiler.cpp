@@ -130,4 +130,88 @@ void GpuProfiler::Print() {
     frames = 0;
 }
 
+void PixelProfile::Start(const Instance& instance, Scheduler& scheduler) {
+    static bool started = false;
+    if (!started && instance.IsHostQueryResetSupported()) {
+        started = true;
+        instance_ptr = new PixelProfile(instance, scheduler);
+    }
+}
+
+PixelProfile::PixelProfile(const Instance& instance, Scheduler& scheduler_)
+    : device{instance.GetDevice()}, scheduler{scheduler_} {
+    const vk::QueryPoolCreateInfo info = {
+        .queryType = vk::QueryType::eOcclusion,
+        .queryCount = MaxDraws,
+    };
+    pool = Check<"create occlusion query pool">(device.createQueryPoolUnique(info));
+    device.resetQueryPool(*pool, 0, MaxDraws);
+    draws.reserve(MaxDraws);
+}
+
+void PixelProfile::BeginFrame() {
+    if (recording) { // the frame with the queries has ended
+        recording = false;
+        waiting = true;
+        tick = scheduler.CurrentTick();
+        return;
+    }
+    if (waiting) {
+        if (!scheduler.IsFree(tick)) {
+            return;
+        }
+        waiting = false;
+        Collect();
+        if (++frames == Frames) {
+            Print();
+            instance_ptr = nullptr;
+            return;
+        }
+        device.resetQueryPool(*pool, 0, MaxDraws);
+        draws.clear();
+    }
+    recording = true;
+}
+
+void PixelProfile::Collect() {
+    if (draws.empty()) {
+        return;
+    }
+    std::vector<u64> pixels(draws.size());
+    const auto result = device.getQueryPoolResults(
+        *pool, 0, static_cast<u32>(draws.size()), pixels.size() * sizeof(u64), pixels.data(), sizeof(u64),
+        vk::QueryResultFlagBits::e64);
+    if (result != vk::Result::eSuccess) {
+        return;
+    }
+    for (size_t i = 0; i < draws.size(); ++i) {
+        auto& total = totals[draws[i].ps * 0x9E3779B97F4A7C15ull ^ draws[i].targets];
+        total.draw = draws[i];
+        total.pixels += pixels[i];
+        ++total.count;
+    }
+}
+
+void PixelProfile::Print() const {
+    std::vector<const Total*> sorted;
+    double sum = 0;
+    const auto weight = [](const Total& total) { return double(total.pixels) * total.draw.words; };
+    for (const auto& [key, total] : totals) {
+        sorted.push_back(&total);
+        sum += weight(total);
+    }
+    std::ranges::sort(sorted, [&](const auto* a, const auto* b) { return weight(*a) > weight(*b); });
+    std::printf("Pixels: %zu pixel shaders over %u frames; share of all pixels times length of the code, "
+                "pictures filled, draws, length\n", sorted.size(), frames);
+    for (size_t i = 0; i < std::min<size_t>(sorted.size(), 45); ++i) {
+        const auto& [draw, pixels, count] = *sorted[i];
+        std::printf("  %5.1f %% %6.2f pictures %6.1f draws %5u words  ps %08llx vs %08llx into %s\n",
+                    sum > 0 ? 100 * weight(*sorted[i]) / sum : 0.0,
+                    double(pixels) / frames / std::max(1.0, double(draw.width) * draw.height), double(count) / frames,
+                    draw.words, static_cast<unsigned long long>(draw.ps), static_cast<unsigned long long>(draw.vs),
+                    target_names.at(draw.targets).c_str());
+    }
+    std::fflush(stdout);
+}
+
 } // namespace Vulkan
