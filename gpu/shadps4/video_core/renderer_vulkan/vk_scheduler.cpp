@@ -211,10 +211,11 @@ void Scheduler::WaitDeferredSignals() {
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
     KickRecording(true);
+    Gow3Pause pause;
     while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
         // Helps the copy threads the signals wait for.
         Gow3Copy::WaitAsync();
-        std::this_thread::yield();
+        pause();
     }
 }
 
@@ -223,8 +224,9 @@ void Scheduler::WaitHostCopies() {
         Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
         Gow3Stats::host_copy_waits.fetch_add(1, std::memory_order_relaxed);
         KickRecording(true);
+        Gow3Pause pause;
         while (host_copies_done.load(std::memory_order_acquire) < host_copies_issued) {
-            std::this_thread::yield();
+            pause();
         }
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::copy_threads_wait_ns};

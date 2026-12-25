@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <thread>
 #ifdef _WIN32
 // gow3 (Windows): no signals. The loader's exception handler resumes the faulting thread
 // in gow3_longjmp (src/compat_win.c: no unwinding through the faulting frames).
@@ -90,6 +91,29 @@ inline const bool low = [] {
 inline std::atomic<std::uint64_t> images{0}, image_bytes{0}, arena_bytes{0};
 } // namespace Gow3Memory
 
+/// The FSR path with a fixed output size, asked for with GOW3_ANDROID_FSR_FIXED_OUTPUT. Looked up once: getenv
+/// for every constant buffer of every draw took 9 % of the command thread's time.
+inline bool Gow3FsrFixedOutput() {
+    static const bool wanted = std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") != nullptr;
+    return wanted;
+}
+
+/// For loops that wait for another thread: yields at first, then sleeps. On a phone a thread that only yields
+/// keeps its core hot and takes clock speed from the graphics chip.
+class Gow3Pause {
+public:
+    void operator()() {
+        if (++rounds <= 64) {
+            std::this_thread::yield();
+        } else {
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+    }
+
+private:
+    unsigned rounds = 0;
+};
+
 /// Speed-ups that are switched while the game runs, by the speed test (gow3_speed_test.h) or for good
 /// with GOW3_TUNE=<sum of the bits>.
 namespace Gow3Tune {
@@ -98,7 +122,7 @@ enum : std::uint32_t {
     AsyncFences = 2, ///< end-of-pipe fences are written by the recording thread (liverpool.cpp)
     FineFlips = 4,   ///< a late picture is shown within a quarter of a vblank (videoout driver)
     DeepQueue = 8,   ///< 32 submissions in flight instead of 8 (scheduler)
-    LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp)
+    LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp): brought nothing
 };
 inline std::atomic<std::uint32_t> active{[] {
     const char* env = std::getenv("GOW3_TUNE");

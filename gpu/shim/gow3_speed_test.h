@@ -35,7 +35,7 @@ template <std::size_t N>
 class Test {
 public:
     static constexpr double Settle = 1.5, Measure = 5.0;  ///< seconds of each step
-    static constexpr double Steady = 8.0;                 ///< a match runs this long before the start
+    static constexpr double Steady = 15.0;                ///< a match runs this long before the start
     static constexpr double Threads = 8.0;                ///< the command thread is measured at the end
     static constexpr double Profile = 6.0;                ///< and then the passes
     static constexpr double Heavy = 500;                  ///< draws per frame: a match, not a menu

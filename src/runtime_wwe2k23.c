@@ -646,7 +646,7 @@ static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
  * setting "Rendering resolution" (GOW3_GAME_RES=<width>x<height>) goes in here:
  *   mov eax,3200; mov ecx,1920; mov edx,1080; lea rsi,[rbp-0x90]; cmovae ecx,eax; mov eax,1800; cmovae edx,eax;
  *   mov [width],ecx; mov [height],edx */
-enum { SIZE_CODE=0x1b3077c };
+enum { SIZE_CODE=0x1b3077e };
 static const unsigned char size_bytes[]={0xb8,0x80,0x0c,0,0, 0xb9,0x80,0x07,0,0, 0xba,0x38,0x04,0,0,
     0x48,0x8d,0xb5,0x70,0xff,0xff,0xff, 0x0f,0x43,0xc8, 0xb8,0x08,0x07,0,0, 0x0f,0x43,0xd0, 0x89,0x0d};
 static void set_picture_size(const char *wanted) {
@@ -656,7 +656,11 @@ static void set_picture_size(const char *wanted) {
         printf("2K23 picture: \"%s\" is no size, the game keeps its own\n",wanted);
         return;
     }
-    if (code_size<SIZE_CODE+sizeof(size_bytes) || memcmp(image+SIZE_CODE,size_bytes,sizeof(size_bytes))) {
+    const unsigned char *code=same(SIZE_CODE,size_bytes,sizeof(size_bytes)) ? image+SIZE_CODE : NULL;
+#ifndef _WIN32
+    if (!code) code=memmem(image,code_size,size_bytes,sizeof(size_bytes));
+#endif
+    if (!code) {
         printf("2K23 picture: another version of the game, it keeps its own size\n");
         return;
     }
@@ -664,12 +668,78 @@ static void set_picture_size(const char *wanted) {
     memcpy(bytes,size_bytes,sizeof(bytes));
     const uint32_t w=width, h=height;
     memcpy(bytes+1,&w,4); memcpy(bytes+6,&w,4); memcpy(bytes+11,&h,4); memcpy(bytes+26,&h,4);
-    printf("2K23 picture: %ux%u %s\n",width,height,guest_cpu_patch((uintptr_t)image+SIZE_CODE,bytes,sizeof(bytes)) ? "set" : "could not be set");
+    printf("2K23 picture: %ux%u %s at 0x%llx\n",width,height,guest_cpu_patch((uintptr_t)code,bytes,sizeof(bytes)) ? "set" : "could not be set",
+           (unsigned long long)(code-image));
+}
+/* Slow motion below 30 pictures per second: the main loop measures the time of the last picture at 0xab2988, turns it into
+ * seconds and hands it on; a limit there keeps one picture from standing for more than about 1/30 s, so the game falls behind
+ * the clock at 20 per second. The limit is a constant that an instruction reads relative to its own place. Those that read
+ * a value between 1/50 and 1/22 s there read STEP_LIMIT instead, from 12 unused bytes between two functions. */
+enum { STEP_CODE=0xab29bf, STEP_CODE_END=0xab2a80, STEP_VALUE=0x511b3e0, STEP_ROOM=0x2de39d4, STEP_ROOM_SIZE=12, CONSTANTS_END=0x5100000 };
+#define STEP_LIMIT 0.05
+static const unsigned char step_bytes[]={0x48,0x89,0xc1, 0x48,0x2b,0x8d,0x00,0xee,0xff,0xff, 0x48,0x89,0x85,0x00,0xee,0xff,0xff}; /* 0xab298d */
+static int step_known;
+static void print_code(uint64_t from, uint64_t to) {
+    static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (uint64_t row=from;row<to && row+192<=code_size;row+=192) {
+        char text[257];
+        for (int i=0;i<64;++i) {
+            const unsigned char *b=image+row+i*3; const unsigned v=(unsigned)b[0]<<16 | (unsigned)b[1]<<8 | b[2];
+            for (int k=0;k<4;++k) text[i*4+k]=digits[v>>(18-6*k) & 63];
+        }
+        text[256]=0;
+        printf("CODE64 %llx:%s\n",(unsigned long long)row,text);
+    }
+}
+static void raise_step_limit(void) {
+    unsigned char room[STEP_ROOM_SIZE];
+    memset(room,0x90,sizeof(room));
+    if (!same(0xab298d,step_bytes,sizeof(step_bytes)) || !same(STEP_ROOM,room,sizeof(room))) {
+        printf("2K23 time: other code, the step stays as it is\n");
+        return;
+    }
+    step_known=1;
+    const float single=(float)STEP_LIMIT; const double twice=STEP_LIMIT;
+    memcpy(room,&single,4); memcpy(room+4,&twice,8);
+    unsigned found=0;
+    for (uint64_t at=STEP_CODE;at+9<=STEP_CODE_END;++at) {
+        /* vex, opcode, modrm (relative to the next instruction), distance */
+        const unsigned char *b=image+at;
+        const unsigned char op=b[2];
+        if (b[0]!=0xc5 || (b[3] & 0xc7)!=0x05 || !(op==0x10 || op==0x2e || op==0x2f || op==0x5d || op==0x5f || op==0xc2)) continue;
+        const int compare=op==0x2e || op==0x2f, prefix=b[1] & 3; /* 0 and 2: float, 1 and 3: double */
+        const int wide=compare ? prefix==1 : prefix==3;
+        if (!wide && !(compare ? prefix==0 : prefix==2)) continue;
+        int32_t distance; memcpy(&distance,b+4,4);
+        const uint64_t next=at+8+(op==0xc2);
+        const int64_t place=(int64_t)next+distance;
+        if (place<0 || place+8>CONSTANTS_END) continue;
+        double value;
+        if (wide) memcpy(&value,image+place,8);
+        else { float v; memcpy(&v,image+place,4); value=v; }
+        printf("2K23 time: %s constant %g read at 0x%llx (operation %02x)\n",wide ? "double" : "float",value,(unsigned long long)at,op);
+        if (!(value>=0.02 && value<=0.045)) continue;
+        if (!found && !guest_cpu_patch((uintptr_t)image+STEP_ROOM,room,sizeof(room))) break;
+        const int32_t instead=(int32_t)((int64_t)STEP_ROOM+(wide ? 4 : 0)-(int64_t)next);
+        if (guest_cpu_patch((uintptr_t)image+at+4,&instead,4)) {
+            ++found;
+            printf("2K23 time: the limit of %.1f ms for one picture is %.1f ms now\n",value*1000,STEP_LIMIT*1000);
+        }
+    }
+    if (!found) printf("2K23 time: no limit found, the code is in the log\n");
+    print_code(0xab2880,0xab3180); print_code(0x2dbebc0,0x2dbf280);
+}
+void runtime_wwe2k23_status(void) {
+    float step;
+    if (!step_known) return;
+    memcpy(&step,image+STEP_VALUE,4);
+    printf("Status: the game counts %.1f ms for the last picture\n",(double)step*1000);
 }
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;
     image=base; code_size=size;
     set_picture_size(getenv("GOW3_GAME_RES"));
+    raise_step_limit();
     printf("2K23 fixes: list check %s\n",guest_cpu_hook((uintptr_t)base+SITE,SITE_SIZE,list_hook) ? "installed" : "not installed");
     const int data=same(UNPACKED,unpacked_bytes,sizeof(unpacked_bytes)) && same(READER_CALL,reader_bytes,sizeof(reader_bytes)) &&
         same(CHUNK,chunk_bytes,sizeof(chunk_bytes)) && same(MODEL_RETURN,model_return_bytes,sizeof(model_return_bytes)) &&

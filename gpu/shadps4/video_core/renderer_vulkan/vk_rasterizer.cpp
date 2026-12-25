@@ -2123,7 +2123,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 // true.  Inspect camera candidates from its scene vertex
                 // constants too; OnConstants still validates the signature.
                 const bool android_scene_camera =
-                    std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") &&
+                    Gow3FsrFixedOutput() &&
                     upscaler && upscaler->Enabled() &&
                     camera_motion->Depth() && stage.sw_stage == Shader::SwStage::Vertex;
                 if (ring->size >= 64 && ring->size <= 4096 &&
@@ -2190,7 +2190,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
             const bool android_scene_camera =
-                std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT") &&
+                Gow3FsrFixedOutput() &&
                     upscaler && upscaler->Enabled() &&
                 camera_motion->Depth() && stage.sw_stage == Shader::SwStage::Vertex;
             if (vsharp.GetSize() >= 64 && vsharp.GetSize() <= 4096 &&
@@ -2797,7 +2797,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
             }
         }
         const bool eligible = scene_targets->EligibleScene(depth);
-        if (std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT")) {
+        if (Gow3FsrFixedOutput()) {
             static unsigned gbuffer_traces = 0;
             if (gbuffer_traces++ < 4) {
                 std::printf("GOW3_GBUFFER_INPUT size=%ux%u eligible=%d depth_format=%u mrt=%u\n",
@@ -2869,7 +2869,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         }
         std::printf("Scene pass: reduced %d %s\n", reduced, why.c_str());
     }
-    if (std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT")) {
+    if (Gow3FsrFixedOutput()) {
         static u32 inspected = 0, accepted = 0;
         if (inspected < 1024) {
             ++inspected;
@@ -3745,16 +3745,13 @@ void Rasterizer::OnGameFrame() {
     }
     using namespace Gow3SpeedTest;
     static const std::uint32_t base = Gow3Tune::active.load();
-    static const std::array<Step, 3> steps{{
-        {"as now", base},
-        {"lighter filter", base | Gow3Tune::LightFilter},
-        {"as now", base},
-    }};
+    // Nothing new to try at the moment: two measurements, then the threads and the passes.
+    static const std::array<Step, 2> steps{{{"as now", base}, {"as now", base}}};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
         return env && env[0] == '1' && Gow3Stats::enabled;
     }();
-    static Test<3> test{steps, base | Gow3Tune::LightFilter};
+    static Test<2> test{steps, base};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;

@@ -115,7 +115,7 @@ bool SceneTargets::Eligible(const VideoCore::Image& image) const {
 void SceneTargets::ObserveGuestScene(u32 width, u32 height) {
     // Called only for a credible 5+ MRT G-buffer depth attachment, and
     // never inferred from the configured output resolution alone.
-    if (guest_scene_observed || !std::getenv("GOW3_ANDROID_FSR_FIXED_OUTPUT")) return;
+    if (guest_scene_observed || !Gow3FsrFixedOutput()) return;
     if (!((width == guest_size.width && height == guest_size.height) ||
           (width == 1280 && height == 720) ||
           (width == 1920 && height == 1080))) {

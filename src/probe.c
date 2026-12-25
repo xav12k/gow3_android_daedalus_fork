@@ -838,6 +838,7 @@ static void *status_thread(void *unused) {
             (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads),
             *pressed ? ", pressed:" : "",pressed);
         report_missing_use(frames-last_frames);
+        runtime_wwe2k23_status();
         report_load(STEP);
         if (seconds%60==30) report_memory_kinds();
         fflush(stdout);

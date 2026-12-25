@@ -76,6 +76,7 @@ public:
 
     void WaitAll() {
         // The waiting thread helps instead of only spinning.
+        Gow3Pause pause;
         while (true) {
             Task task;
             {
@@ -91,7 +92,7 @@ public:
             if (task.run) {
                 RunAsync(task);
             } else {
-                std::this_thread::yield();
+                pause();
             }
         }
     }
