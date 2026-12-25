@@ -9,8 +9,10 @@
 #include <time.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#include <sys/auxv.h>
 #endif
 #include "gow3_copy.h"
+#include "gow3_labels.h"
 #include "gow3_toggles.h"
 #include <cstdio>
 #include <boost/preprocessor/stringize.hpp>
@@ -130,6 +132,36 @@ void Liverpool::ProcessCommands() {
 /// gow3: packets decoded so far (GPU command thread only): tells waiting from working.
 static u64 packets_decoded = 0;
 
+/// gow3: the value in memory a queue found unready last (GPU command thread only), for Gow3Labels::Rest.
+static struct {
+    const u32* address;
+    u32 value;
+} waited_for{};
+
+static void NoteWait(const PM4CmdWaitRegMem& wait) {
+    if (wait.mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
+        waited_for = {wait.Address(), *wait.Address()};
+    }
+}
+
+/// Whether a core can rest until a value changes: without the regular events of the timer it might sleep for long.
+static bool CanRest() {
+#if defined(__linux__) && defined(__aarch64__)
+    static const bool can = (getauxval(AT_HWCAP) & (1ul << 2)) != 0; // HWCAP_EVTSTRM
+    return can;
+#else
+    return false;
+#endif
+}
+
+static void RestForLabels() {
+    const auto start = std::chrono::steady_clock::now();
+    Gow3Labels::Rest(waited_for.address, waited_for.value);
+    Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - start).count(),
+                                     std::memory_order_relaxed);
+}
+
 /// gow3: every queue waits for a value that the game or the recording thread has yet to write. Asking again and
 /// again keeps a core of the phone at full clock (WWE 2K23: more than half of this thread's time). But with the
 /// rest the phone lowers its clocks and the pictures come less evenly (2026-12-25: +-6 ms instead of +-0.3 ms in
@@ -186,12 +218,16 @@ void Liverpool::Process(std::stop_token stoken) {
 
             curr_qid = (curr_qid + 1) % num_mapped_queues;
             if (curr_qid == 0) { // a round over all queues
-                if (!Gow3Tune::On(Gow3Tune::RestingThread) || packets_decoded != packets_seen) {
+                if (packets_decoded != packets_seen) {
                     packets_seen = packets_decoded;
                     rounds_waiting = 0;
-                } else if (++rounds_waiting > 64) {
+                } else if (++rounds_waiting > 64 && Gow3Tune::On(Gow3Tune::RestingThread)) {
                     WaitForLabels();
+                } else if (rounds_waiting > 16 && waited_for.address &&
+                           Gow3Tune::On(Gow3Tune::CoolWaits) && CanRest()) {
+                    RestForLabels();
                 }
+                waited_for = {}; // queues that still wait set it again
             }
 
             auto& queue = mapped_queues[curr_qid];
@@ -310,6 +346,40 @@ void SignalEop(const PM4CmdEventWriteEop& eop) {
         [] { Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxEop); });
 }
 
+/// gow3: labels the recording thread has yet to write (GPU command thread without the draw pipeline).
+Gow3Labels::Deferred deferred_labels;
+
+/// Notes the label of an event that is about to be deferred; 0 when its value is only known at the end.
+u64 DeferLabel(DataSelect select, VAddr address, u64 value) {
+    if (Vulkan::DrawPipe::OnStageB() || !Gow3Tune::On(Gow3Tune::AsyncLabels) ||
+        (select != DataSelect::Data32Low && select != DataSelect::Data64)) {
+        return 0;
+    }
+    return deferred_labels.Add(address, value, select == DataSelect::Data64 ? 8 : 4);
+}
+
+/// Whether the value a queue waits for is on its way: everything decoded from here on is recorded behind it.
+bool IsLabelComing(const PM4CmdWaitRegMem& wait) {
+    u32 value;
+    return !deferred_labels.Empty() && wait.mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory &&
+           deferred_labels.Find(wait.Address<VAddr>(), value) && wait.TestValue(value);
+}
+
+/// Before this thread reads or writes a value that may be such a label.
+void SettleLabel(Vulkan::Rasterizer* rasterizer, VAddr address) {
+    if (rasterizer && !deferred_labels.Empty() && deferred_labels.Overlaps(address, sizeof(u32))) {
+        rasterizer->WaitHostCopies();
+        rasterizer->WaitDeferredSignals();
+    }
+}
+
+void WriteLabel(void* address, u64 data, u32 num_bytes) {
+    Gow3WriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, Gow3WriteLog::Fence);
+    if (!Core::Memory::Instance()->TryWriteBacking(address, &data, num_bytes)) {
+        std::memcpy(address, &data, num_bytes);
+    }
+}
+
 // gow3: end-of-pipe/-shader events run in order with the draws (Rasterizer::RunInOrder: on
 // the draw recording thread when the draw pipeline is in use).
 void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
@@ -329,7 +399,14 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
                !Gow3Toggle::Disabled(Gow3Toggle::RecorderFences)) {
         // The draw recording thread (on phones the GPU command thread itself) does not wait: the Vulkan recording thread signals the
         // fence after the copies queued before it.
-        rasterizer.SignalAfterHostCopies([eop] { SignalEop(eop); });
+        const u64 label = DeferLabel(eop.data_sel.Value(), VAddr(eop.Address<u8>()), eop.DataQWord());
+        rasterizer.SignalAfterHostCopies([eop, label] {
+            if (label) {
+                deferred_labels.Begin(label);
+            }
+            SignalEop(eop);
+            Gow3Labels::Wake();
+        });
     } else {
         // Labels are written in order: not before the ones deferred to the recording thread.
         rasterizer.WaitHostCopies();
@@ -383,6 +460,15 @@ void RunPixelPipeStat(Vulkan::Rasterizer& rasterizer, const u8* data) {
 void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
     const auto* dma_data = reinterpret_cast<const PM4DmaData*>(data);
     ASSERT(dma_data->command.das == 0);
+    // gow3: a label deferred before (the game may clear labels this way) is written first.
+    const bool to_memory = dma_data->dst_sel == DmaDataDst::Memory || dma_data->dst_sel == DmaDataDst::MemoryUsingL2;
+    const bool from_memory = dma_data->src_sel == DmaDataSrc::Memory || dma_data->src_sel == DmaDataSrc::MemoryUsingL2;
+    if (!Vulkan::DrawPipe::OnStageB() && !deferred_labels.Empty() &&
+        ((to_memory && deferred_labels.Overlaps(dma_data->DstAddress<VAddr>(), dma_data->NumBytes())) ||
+         (from_memory && deferred_labels.Overlaps(dma_data->SrcAddress<VAddr>(), dma_data->NumBytes())))) {
+        rasterizer.WaitHostCopies();
+        rasterizer.WaitDeferredSignals();
+    }
     if (dma_data->src_sel == DmaDataSrc::Data && dma_data->dst_sel == DmaDataDst::Gds) {
         rasterizer.FillBuffer(dma_data->dst_addr_lo, dma_data->NumBytes(),
                                dma_data->data, true);
@@ -1385,6 +1471,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                         rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
                         continue;
                     }
+                    if (IsLabelComing(*wait_reg_mem)) {
+                        break;
+                    }
+                    NoteWait(*wait_reg_mem);
                     YIELD_GFX();
                 }
                 break;
@@ -1438,6 +1528,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
             }
             case PM4ItOpcode::CondExec: {
                 const auto* cond_exec = reinterpret_cast<const PM4CmdCondExec*>(header);
+                SettleLabel(rasterizer, cond_exec->Address());
                 if (ShouldSkipCondExec(*cond_exec)) {
                     dcb = NextPacket(dcb,
                                      header->type3.NumWords() + 1 + cond_exec->exec_count.Value());
@@ -1730,19 +1821,41 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::WaitRegMem: {
             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
-            while (!wait_reg_mem->Test(regs.reg_array)) {
+            while (!wait_reg_mem->Test(regs.reg_array) && !IsLabelComing(*wait_reg_mem)) {
+                NoteWait(*wait_reg_mem);
                 YIELD_ASC(vqid);
             }
             break;
         }
         case PM4ItOpcode::ReleaseMem: {
+            const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
+            // gow3: like the end-of-pipe events of the graphics queue (RunEventWriteEop): written by the
+            // recording thread after the copies queued before it. (The pipe was drained before this packet.)
+            if (rasterizer && Gow3Tune::On(Gow3Tune::AsyncLabels) &&
+                !Gow3Toggle::Disabled(Gow3Toggle::RecorderFences)) {
+                const auto select = release_mem->data_sel.Value();
+                if (const u64 label = DeferLabel(select, release_mem->Address<VAddr>(), release_mem->DataQWord())) {
+                    rasterizer->ProcessDownloadImages();
+                    rasterizer->SignalAfterHostCopies(
+                        [label, address = release_mem->Address<void*>(), data = release_mem->DataQWord(),
+                         num_bytes = select == DataSelect::Data64 ? 8u : 4u, interrupt = release_mem->int_sel.Value(),
+                         pipe_id = queue.pipe_id] {
+                            deferred_labels.Begin(label);
+                            WriteLabel(address, data, num_bytes);
+                            if (interrupt != InterruptSelect::None) {
+                                Platform::IrqC::Instance()->Signal(static_cast<Platform::InterruptId>(pipe_id));
+                            }
+                            Gow3Labels::Wake();
+                        });
+                    break;
+                }
+            }
             // gow3: copies deferred to the recording thread precede writes the guest sees, and
-            // so do graphics fences deferred to it (the pipe was drained before this packet).
+            // so do graphics fences deferred to it.
             if (rasterizer) {
                 rasterizer->WaitHostCopies();
                 rasterizer->WaitDeferredSignals();
             }
-            const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
                 rasterizer->ProcessDownloadImages();
             }
@@ -1766,6 +1879,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         }
         case PM4ItOpcode::CondExec: {
             const auto* cond_exec = reinterpret_cast<const PM4CmdCondExec*>(header);
+            SettleLabel(rasterizer, cond_exec->Address());
             if (ShouldSkipCondExec(*cond_exec)) {
                 next_dw_off += cond_exec->exec_count.Value();
             }
@@ -1847,6 +1961,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
     ++num_submits;
     work_retired = false;
     submit_cv.notify_one();
+    Gow3Labels::Wake();
 }
 
 void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
@@ -1865,6 +1980,7 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
     ++num_submits;
     work_retired = false;
     submit_cv.notify_one();
+    Gow3Labels::Wake();
 }
 
 } // namespace AmdGpu

@@ -16,6 +16,7 @@ class Android3NativeTests(unittest.TestCase):
         cases = [
             (cxx, '-std=c++20', ['tests/test_graphics_settings.cpp', 'gpu/shim/gow3_settings.cpp']),
             (cxx, '-std=c++20', ['tests/test_speed_test.cpp']),
+            (cxx, '-std=c++20', ['tests/test_labels.cpp']),
             (cxx, '-std=c++20', ['tests/test_thread_profile.cpp']),
             (cxx, '-std=c++20', ['tests/test_pad_input.cpp']),
             (cc, '-std=c11', ['tests/test_services.c']),

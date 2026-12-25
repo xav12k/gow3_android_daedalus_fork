@@ -17,6 +17,7 @@
 #include <vector>
 #include <queue>
 
+#include "gow3_labels.h"
 #include "common/assert.h"
 #include "common/slot_vector.h"
 #include "common/types.h"
@@ -156,6 +157,7 @@ public:
                 });
                 ++num_commands;
                 submit_cv.notify_one();
+                Gow3Labels::Wake();
             }
             sem.acquire();
         } else {
@@ -163,6 +165,7 @@ public:
             command_queue.emplace(std::move(func));
             ++num_commands;
             submit_cv.notify_one();
+            Gow3Labels::Wake();
         }
     }
 
