@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -40,18 +41,17 @@ public:
         return result;
     }
     static bool Enabled() {
-        static const bool enabled = [] {
-            const char* value = std::getenv("GOW3_PERF_DIAG");
-            return value && value[0] == '1';
-        }();
-        return enabled;
+        return Asked() || on.load(std::memory_order_relaxed);
+    }
+    /// For a while, without GOW3_PERF_DIAG (gow3_speed_test.h).
+    static void Enable(bool value) {
+        on.store(value, std::memory_order_relaxed);
     }
     static WaitDiagnostics& Get() {
         static WaitDiagnostics stats;
         return stats;
     }
     static void Report() {
-        if (!Enabled()) return;
         auto rows = Get().Take();
         std::sort(rows.begin(), rows.end(), [](const Entry& a, const Entry& b) {
             return a.submit_ns + a.wait_ns > b.submit_ns + b.wait_ns;
@@ -65,6 +65,14 @@ public:
         }
     }
 private:
+    static bool Asked() {
+        static const bool asked = [] {
+            const char* value = std::getenv("GOW3_PERF_DIAG");
+            return value && value[0] == '1';
+        }();
+        return asked;
+    }
+    static inline std::atomic<bool> on{false};
     std::mutex mutex;
     std::array<Entry, 64> entries{};
 };

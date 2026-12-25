@@ -90,6 +90,24 @@ inline const bool low = [] {
 inline std::atomic<std::uint64_t> images{0}, image_bytes{0}, arena_bytes{0};
 } // namespace Gow3Memory
 
+/// Speed-ups that are switched while the game runs, by the speed test (gow3_speed_test.h) or for good
+/// with GOW3_TUNE=<sum of the bits>.
+namespace Gow3Tune {
+enum : std::uint32_t {
+    SmallScene = 1,  ///< passes into 1920x1080 targets draw at GOW3_SCENE_RES (rasterizer)
+    AsyncFences = 2, ///< end-of-pipe fences are written by the recording thread (liverpool.cpp)
+    FineFlips = 4,   ///< a late picture is shown within a quarter of a vblank (videoout driver)
+    DeepQueue = 8,   ///< 32 submissions in flight instead of 8 (scheduler)
+};
+inline std::atomic<std::uint32_t> active{[] {
+    const char* env = std::getenv("GOW3_TUNE");
+    return env ? static_cast<std::uint32_t>(std::strtoul(env, nullptr, 10)) : 0u;
+}()};
+inline bool On(std::uint32_t bit) {
+    return (active.load(std::memory_order_relaxed) & bit) != 0;
+}
+} // namespace Gow3Tune
+
 namespace Gow3Stats {
 /// Guest writes caught by page protection, and pages currently left unprotected as hot.
 inline std::atomic<std::uint64_t> tracker_faults{0};
@@ -136,6 +154,10 @@ inline std::atomic<std::uint64_t> reduced_draws{0}, scene_draws{0};
 /// for host copies before a submission or fence, and for GPU ticks.
 inline std::atomic<std::uint64_t> sync_recording_ns{0}, host_copies_wait_ns{0}, tick_wait_ns{0},
     copy_threads_wait_ns{0}, host_copy_waits{0};
+/// Likewise: for a free place among the submissions in flight, and for a display buffer to be free.
+inline std::atomic<std::uint64_t> submit_wait_ns{0}, display_wait_ns{0};
+/// Time the GPU worked on the game's submissions, and how many there were (vk_gpu_clock.h).
+inline std::atomic<std::uint64_t> gpu_busy_ns{0}, gpu_submits{0};
 struct WaitTimer {
     std::atomic<std::uint64_t>& total;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();

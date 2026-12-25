@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -492,28 +493,38 @@ void VideoOutDriver::Flip(const Request& req) {
             const double draws_per_frame = frames ? double(all_draws - window_draws) / frames : 0.0;
             window_draws = all_draws;
             window_gpu_us = gpu_us;
+            // The counters only grow (the speed test reads them too): what came since the last line.
+            static std::array<u64, 11> seen{};
+            const auto since = [](const std::atomic<u64>& counter, size_t index) {
+                const u64 value = counter.load();
+                return double(value - std::exchange(seen[index], value));
+            };
             std::printf("Frame stats: %.1f FPS, worst frame %.1f ms (vblank %u Hz); "
                         "%u shader/pipeline compiles, %.1f ms; async: capture %.1f ms, workers "
                         "%.1f ms, sync wait %.1f ms, snapshots %.1f ms, GPU capture wait %.1f ms, "
                         "%u pending draws; %llu recorder syncs; "
                         "%.0f write faults/s, %lld hot pages; GPU thread %.2f us/draw, "
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
-                        "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%; "
-                        "reduced-size draws %.0f/frame of %.0f in the scene\n",
+                        "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%, "
+                        "submissions %.1f%%, display %.1f%%; GPU busy %.1f ms/frame, "
+                        "%.0f submissions/frame; reduced-size draws %.0f/frame\n",
                         frames / window, worst_ms, EmulatorSettings.GetVblankFrequency(), compiles,
                         compile_ns / 1e6, capture_ms, async_ms, wait_ms, snapshot_ms, guest_wait_ms,
                         pending_draws,
                         static_cast<unsigned long long>(direct),
                         faults / window, static_cast<long long>(Gow3Stats::hot_pages.load()),
                         us_per_draw, draws_per_frame,
-                        Gow3Stats::gpu_idle_ns.exchange(0) / (window * 1e7),
-                        Gow3Stats::sync_recording_ns.exchange(0) / (window * 1e7),
-                        Gow3Stats::host_copies_wait_ns.exchange(0) / (window * 1e7),
-                        frames ? double(Gow3Stats::host_copy_waits.exchange(0)) / frames : 0.0,
-                        Gow3Stats::copy_threads_wait_ns.exchange(0) / (window * 1e7),
-                        Gow3Stats::tick_wait_ns.exchange(0) / (window * 1e7),
-                        frames ? double(Gow3Stats::reduced_draws.exchange(0)) / frames : 0.0,
-                        frames ? double(Gow3Stats::scene_draws.exchange(0)) / frames : 0.0);
+                        since(Gow3Stats::gpu_idle_ns, 0) / (window * 1e7),
+                        since(Gow3Stats::sync_recording_ns, 1) / (window * 1e7),
+                        since(Gow3Stats::host_copies_wait_ns, 2) / (window * 1e7),
+                        frames ? since(Gow3Stats::host_copy_waits, 3) / frames : 0.0,
+                        since(Gow3Stats::copy_threads_wait_ns, 4) / (window * 1e7),
+                        since(Gow3Stats::tick_wait_ns, 5) / (window * 1e7),
+                        since(Gow3Stats::submit_wait_ns, 6) / (window * 1e7),
+                        since(Gow3Stats::display_wait_ns, 7) / (window * 1e7),
+                        frames ? since(Gow3Stats::gpu_busy_ns, 8) / 1e6 / frames : 0.0,
+                        frames ? since(Gow3Stats::gpu_submits, 9) / frames : 0.0,
+                        frames ? since(Gow3Stats::reduced_draws, 10) / frames : 0.0);
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
@@ -539,7 +550,7 @@ void VideoOutDriver::Flip(const Request& req) {
             frames = 0;
             worst_ms = 0;
             stalls_shown = 0;
-            std::fill(std::begin(last_wait) + 1, std::begin(last_wait) + 6, 0);
+            std::fill(std::begin(last_wait) + 4, std::begin(last_wait) + 6, 0); // compiles
         }
     }
 
@@ -632,6 +643,7 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         ASSERT_MSG(buffer.group_index >= 0, "Trying to flip an unregistered buffer!");
         const auto& group = port->groups[buffer.group_index];
         frame = presenter->PrepareFrame(group, buffer.address_left);
+        presenter->GetRasterizer().OnGameFrame();
     }
 
     {
@@ -755,6 +767,22 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         }
 
         if (!immediate_flips || main_port.flip_rate != 0) {
+            // FineFlips: a picture that is late for its vblank is shown at the next quarter of one.
+            // Waiting for the full vblank made every slow frame 50 ms long: 20 FPS or 30, nothing between.
+            if (main_port.flip_rate == 0 && Gow3Tune::On(Gow3Tune::FineFlips)) {
+                for (u32 quarter = 1; quarter < 4 && !token.stop_requested(); ++quarter) {
+                    std::this_thread::sleep_until(tick_deadline - vblank_period * (4 - quarter) / 4);
+                    const auto late = std::chrono::steady_clock::now();
+                    if (frame_limit && late < next_flip) {
+                        continue;
+                    }
+                    if (const auto request = receive_request()) {
+                        next_flip = std::max(next_flip + frame_period, late - frame_period);
+                        Flip(request);
+                        FRAME_END;
+                    }
+                }
+            }
             timer.End();
             continue;
         }

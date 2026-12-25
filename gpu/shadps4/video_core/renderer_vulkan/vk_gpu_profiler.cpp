@@ -17,6 +17,14 @@ void GpuProfiler::Init(const Instance& instance, Scheduler& scheduler) {
     instance_ptr = new GpuProfiler(instance, scheduler);
 }
 
+void GpuProfiler::Start(const Instance& instance, Scheduler& scheduler) {
+    static bool started = false;
+    if (!instance_ptr && !started && instance.IsHostQueryResetSupported()) {
+        started = true;
+        instance_ptr = new GpuProfiler(instance, scheduler);
+    }
+}
+
 GpuProfiler::GpuProfiler(const Instance& instance, Scheduler& scheduler_)
     : device{instance.GetDevice()}, scheduler{scheduler_} {
     const vk::QueryPoolCreateInfo info = {

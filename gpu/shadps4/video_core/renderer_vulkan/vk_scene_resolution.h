@@ -69,6 +69,8 @@ public:
         return !copying && tracked.contains(image_uid);
     }
     void ResolveAll();
+    /// Drops the proxies of images that are gone (a game that loads and unloads scenes).
+    void Prune();
     bool debug = false; ///< GOW3_SCENE_DEBUG frame: print resolves and fills
 private:
     struct Entry {

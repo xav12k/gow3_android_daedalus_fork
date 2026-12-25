@@ -641,9 +641,37 @@ static void muscle_move_hook(GuestRegs *regs) {
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
+/* Where the game holds the size of its picture, 1920x1080: drawing at 1280x720 from the start would be cheaper than
+ * shrinking its targets afterwards. The places are only written to the log. */
+static void list_picture_sizes(void) {
+    static const struct { uint32_t width, height; const char *kind; } sizes[]={
+        {1920,1080,"whole"}, {0x44f00000u,0x44870000u,"float"}, {1280,720,"whole"}, {960,540,"whole"}};
+    unsigned found=0;
+    for (unsigned s=0;s<sizeof(sizes)/sizeof(*sizes);s++) {
+        unsigned shown=0;
+        for (uint64_t at=32;at+64<code_size && shown<24;at++) {
+            uint32_t value;
+            memcpy(&value,image+at,4);
+            if (value!=sizes[s].width) continue;
+            int64_t height=0;
+            for (int64_t near=-24;near<=24 && !height;near++) {
+                uint32_t other;
+                if (near<=-4 || near>=4) { memcpy(&other,image+at+near,4); if (other==sizes[s].height) height=near; }
+            }
+            if (!height) continue;
+            printf("2K23 size: %ux%u %s at 0x%llx (height at %+lld):",sizes[s].width==0x44f00000u ? 1920u : sizes[s].width,
+                   sizes[s].height==0x44870000u ? 1080u : sizes[s].height,sizes[s].kind,(unsigned long long)at,(long long)height);
+            for (int i=-24;i<40;i++) printf("%s%02x",i ? "" : " | ",image[(int64_t)at+i]);
+            printf("\n");
+            shown++; found++;
+        }
+    }
+    printf("2K23 size: %u places\n",found); fflush(stdout);
+}
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;
     image=base; code_size=size;
+    list_picture_sizes();
     printf("2K23 fixes: list check %s\n",guest_cpu_hook((uintptr_t)base+SITE,SITE_SIZE,list_hook) ? "installed" : "not installed");
     const int data=same(UNPACKED,unpacked_bytes,sizeof(unpacked_bytes)) && same(READER_CALL,reader_bytes,sizeof(reader_bytes)) &&
         same(CHUNK,chunk_bytes,sizeof(chunk_bytes)) && same(MODEL_RETURN,model_return_bytes,sizeof(model_return_bytes)) &&

@@ -28,6 +28,11 @@ public:
         return instance_ptr;
     }
     static void Init(const Instance& instance, Scheduler& scheduler);
+    /// The same for a while, between two frames (gow3_speed_test.h).
+    static void Start(const Instance& instance, Scheduler& scheduler);
+    static void Stop() noexcept {
+        instance_ptr = nullptr; // the timestamps of the last frames may still be written: it stays
+    }
 
     /// Starts a segment labelled `key`; `describe` names it the first time the key is seen.
     template <typename Describe>

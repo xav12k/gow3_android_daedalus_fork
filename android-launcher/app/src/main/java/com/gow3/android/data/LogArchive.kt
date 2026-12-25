@@ -40,7 +40,8 @@ internal object LogArchive {
         "Runtime: direct allocation offset=", "Runtime: mapped direct memory ",
         "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
         "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
-        "Stall: ", "       ", "Texture helper: ", "Compiler stats: ", "2K23 owner ",
+        "Stall: ", "       ", "Texture helper: ", "Compiler stats: ", "2K23 owner ", "Scene pass: reduced 1",
+        "2K23 model: ", "Runtime: semaphore id=",
     )
 
     /**
@@ -54,7 +55,7 @@ internal object LogArchive {
             all.filterNot { line ->
                 SKIPPED.any(line::startsWith) || line.startsWith("Game folder: ") && " holds " !in line
             }
-                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ") && !it.startsWith("Frame stats: ")) it.take(COPY_LINE) + "…" else it }.toList()
+                .map { if (it.length > COPY_LINE && !it.startsWith("MEM ") && !it.startsWith("Frame stats: ") && !it.startsWith("Speed test: ")) it.take(COPY_LINE) + "…" else it }.toList()
         }
         // What matters most goes first: shaders that were left out, then the state of the game files.
         val (shaders, others) = lines.partition { it.startsWith("BAD SHADER") }

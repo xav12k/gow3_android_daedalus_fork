@@ -293,8 +293,9 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
     }();
     if (async_fences && !Gow3Toggle::Disabled(Gow3Toggle::AsyncFences)) {
         Gow3Copy::AfterCopies([eop] { SignalEop(eop); });
-    } else if (Vulkan::DrawPipe::OnStageB() && !Gow3Toggle::Disabled(Gow3Toggle::RecorderFences)) {
-        // The draw recording thread does not wait: the Vulkan recording thread signals the
+    } else if ((Vulkan::DrawPipe::OnStageB() || Gow3Tune::On(Gow3Tune::AsyncFences)) &&
+               !Gow3Toggle::Disabled(Gow3Toggle::RecorderFences)) {
+        // The draw recording thread (on phones the GPU command thread itself) does not wait: the Vulkan recording thread signals the
         // fence after the copies queued before it.
         rasterizer.SignalAfterHostCopies([eop] { SignalEop(eop); });
     } else {

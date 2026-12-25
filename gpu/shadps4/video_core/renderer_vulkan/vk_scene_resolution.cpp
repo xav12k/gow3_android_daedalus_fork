@@ -170,6 +170,20 @@ void SceneTargets::ResolveAll() {
         }
     }
 }
+void SceneTargets::Prune() {
+    for (auto it = entries.begin(); it != entries.end();) {
+        if (lookup(it->second->source, it->second->uid)) {
+            ++it;
+            continue;
+        }
+        tracked.erase(it->second->uid);
+        recent = {};
+        ++generation; // remembered views of the proxy
+        // The GPU may still use it: destroyed once it has caught up.
+        scheduler.DeferOperation([entry = std::move(it->second)] {});
+        it = entries.erase(it);
+    }
+}
 void SceneTargets::NativeAccess(VideoCore::Image& image, vk::AccessFlags2 access) {
     if (copying || !image.scene_proxy) return; // most images never had a proxy
     constexpr auto writes = vk::AccessFlagBits2::eShaderWrite | vk::AccessFlagBits2::eTransferWrite |

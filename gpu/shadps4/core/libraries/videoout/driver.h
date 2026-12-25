@@ -9,6 +9,7 @@
 #include "common/debug.h"
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
+#include "gow3_toggles.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -54,6 +55,7 @@ struct VideoOutPort {
     }
 
     void WaitVoLabel(auto&& pred) {
+        Gow3Stats::WaitTimer timer{Gow3Stats::display_wait_ns};
         std::unique_lock lk{vo_mutex};
         vo_cv.wait(lk, pred);
     }

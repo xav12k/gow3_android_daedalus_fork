@@ -34,6 +34,7 @@ class VkCtxScope;
 namespace Vulkan {
 
 class Instance;
+class GpuClock;
 
 struct RenderAttachment {
     vk::ImageView image_view;
@@ -948,6 +949,7 @@ private:
     // compares thread ids, which on Windows (libc++ over winpthreads) costs two system calls.
     bool recording_threaded{false};
     std::jthread recorder_thread;
+    std::unique_ptr<GpuClock> gpu_clock; ///< measures the game's submissions (GOW3_FRAME_STATS)
     tracy::VkCtxScope* profiler_scope{};
 };
 

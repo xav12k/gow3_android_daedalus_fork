@@ -20,7 +20,9 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+#include "gow3_speed_test.h"
 #include "gow3_threads.h"
+#include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_hle.h"
@@ -2796,10 +2798,11 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     }
     // A proxy attachment cannot represent MSAA or a feedback loop that reads the
     // same image through the guest's native descriptor during this draw.
-    bool reduced = scene_started && upscaler->RasterScaling() && key.num_samples == 1;
+    bool reduced = (scene_started || direct_scaling) && upscaler->RasterScaling() &&
+                   key.num_samples == 1;
     // GOW3_SCENE_DEBUG=<file>: once the file exists, why the passes of one frame keep the
     // native size (see NoteFrameStart).
-    const bool debug_pass = scene_debug_frame && scene_started;
+    const bool debug_pass = scene_debug_frame && (scene_started || direct_scaling);
     std::string why;
     if (debug_pass) {
         why = fmt::format("pass vs {:08x} ps {:08x} mrt {:#x} samples {} raster_scaling {}:",
@@ -2827,7 +2830,11 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
             // Mip levels of eligible chains have their own proxies (SceneTargets::Get).
             if (!scene_targets->Eligible(image) || image.binding.is_bound ||
                 image.binding.needs_rebind || desc.view_info.range.base.layer ||
-                !same_size(image, desc.view_info.range.base.level)) reduced = false;
+                !same_size(image, desc.view_info.range.base.level) ||
+                // The menus and names drawn over the picture stay sharp.
+                (direct_scaling && FrameCapture::IsDisplayBuffer(image.info.guest_address))) {
+                reduced = false;
+            }
             if (debug_pass) {
                 why += fmt::format(" [{} {}x{} eligible {} bound {} rebind {} level {} layer {}]",
                                    vk::to_string(image.info.pixel_format), image.info.size.width,
@@ -3711,6 +3718,85 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                                          : std::string{"-"},
                            vs.pgm_hash, ps ? ps->pgm_hash : 0);
     });
+}
+
+void Rasterizer::OnGameFrame() {
+    // A game that finishes its picture in a compute shader draws nothing into the display buffer.
+    if (Gow3Stats::gpu_frames.load(std::memory_order_relaxed) == frames_noted) {
+        NoteFrameStart();
+    }
+    frames_noted = Gow3Stats::gpu_frames.load(std::memory_order_relaxed);
+    if (upscaler->Enabled()) {
+        return;
+    }
+    using namespace Gow3SpeedTest;
+    static const std::array<Step, 7> steps{{
+        {"as before", 0},
+        {"720p scene", Gow3Tune::SmallScene},
+        {"fences without wait", Gow3Tune::AsyncFences},
+        {"late pictures at once", Gow3Tune::FineFlips},
+        {"longer queue", Gow3Tune::DeepQueue},
+        {"everything", 15},
+        {"as before", 0},
+    }};
+    static const bool wanted = [] {
+        const char* env = std::getenv("GOW3_SPEED_TEST");
+        return env && env[0] == '1' && Gow3Stats::enabled && !std::getenv("GOW3_TUNE");
+    }();
+    static Test<7> test{steps, 15};
+    static bool described = false;
+    if (described) {
+        described = scene_debug_frame = scene_targets->debug = false;
+    }
+    if (wanted && !test.Done()) {
+        const auto action = test.Frame({
+            .seconds = std::chrono::duration<double>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count(),
+            .shown = Gow3Stats::flips.load(),
+            .draws = Gow3Stats::draws.load(),
+            .reduced = Gow3Stats::reduced_draws.load(),
+            .submits = Gow3Stats::gpu_submits.load(),
+            .gpu_ns = Gow3Stats::gpu_busy_ns.load(),
+            .cpu_us = Gow3Stats::gpu_user_us.load() + Gow3Stats::gpu_sys_us.load(),
+            .fences_ns = Gow3Stats::host_copies_wait_ns.load(),
+            .ticks_ns = Gow3Stats::tick_wait_ns.load(),
+            .submit_ns = Gow3Stats::submit_wait_ns.load(),
+            .display_ns = Gow3Stats::display_wait_ns.load(),
+            .readback_ns = Gow3Stats::t_readback_wait.load(),
+        });
+        Gow3Tune::active.store(test.Bits(), std::memory_order_relaxed);
+        WaitDiagnostics::Enable(test.Diagnose());
+        switch (action) {
+        case Action::Describe:
+            described = scene_debug_frame = scene_targets->debug = true;
+            break;
+        case Action::Profile:
+            GpuProfiler::Start(instance, scheduler);
+            break;
+        case Action::ProfileEnd:
+            GpuProfiler::Stop();
+            break;
+        case Action::None:
+            break;
+        }
+    }
+    static const SceneResolution::Size small = [] {
+        SceneResolution::Size size{1280, 720};
+        if (const char* env = std::getenv("GOW3_SCENE_RES")) {
+            unsigned width = 0, height = 0;
+            if (std::sscanf(env, "%ux%u", &width, &height) == 2 && width >= 640 && width <= 1920 &&
+                height >= 360 && height <= 1080 && width % 2 == 0 && height % 2 == 0) {
+                size = {width, height};
+            }
+        }
+        return size;
+    }();
+    if (const bool scale = Gow3Tune::On(Gow3Tune::SmallScene); scale != direct_scaling) {
+        direct_scaling = scale;
+        scene_targets->SetSize(scale ? small : scene_targets->GuestSize());
+    } else if (direct_scaling && frames_noted % 128 == 0) {
+        scene_targets->Prune();
+    }
 }
 
 void Rasterizer::NoteFrameStart() {

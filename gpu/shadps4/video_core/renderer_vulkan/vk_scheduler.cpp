@@ -22,6 +22,7 @@
 #include "imgui/renderer/texture_manager.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_gpu_clock.h"
 #include "gow3_threads.h"
 
 namespace Vulkan {
@@ -40,6 +41,9 @@ Scheduler::Scheduler(const Instance& instance, bool threaded_recording)
 #if TRACY_GPU_ENABLED
     profiler_scope = reinterpret_cast<tracy::VkCtxScope*>(std::malloc(sizeof(tracy::VkCtxScope)));
 #endif
+    if (recording_threaded && Gow3Stats::enabled) { // only the scheduler of the game's own commands
+        gpu_clock = std::make_unique<GpuClock>(instance);
+    }
     AllocateWorkerCommandBuffers();
     priority_pending_ops_thread =
         std::jthread(std::bind_front(&Scheduler::PriorityPendingOpsThread, this));
@@ -400,6 +404,11 @@ void Scheduler::AllocateWorkerCommandBuffers() {
     current_cmdbuf = command_pool.Commit();
     Check(current_cmdbuf.begin(begin_info));
 
+    if (gpu_clock) {
+        gpu_clock->Collect([this](u64 tick) { return work_semaphore.IsFree(tick); });
+        gpu_clock->Begin(current_cmdbuf);
+    }
+
     // Invalidate dynamic state so it gets applied to the new command buffer.
     dynamic_state.Invalidate();
 
@@ -431,8 +440,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
         return std::getenv("GOW3_ANDROID_PORT") != nullptr &&
                !(opt_out && opt_out[0] == '1');
     }();
-    if (bounded_submit && signal_value > MaxAndroidInFlightSubmissions) {
-        work_semaphore.Wait(signal_value - MaxAndroidInFlightSubmissions);
+    // DeepQueue: a frame of WWE 2K23 has more submissions than eight. Frames stay bounded
+    // by frames_queued (Presenter::PrepareFrame).
+    const u64 in_flight = Gow3Tune::On(Gow3Tune::DeepQueue) ? 32 : MaxAndroidInFlightSubmissions;
+    if (bounded_submit && signal_value > in_flight &&
+        !work_semaphore.IsFree(signal_value - in_flight)) {
+        Gow3Stats::WaitTimer timer{Gow3Stats::submit_wait_ns};
+        work_semaphore.Wait(signal_value - in_flight);
     }
 
 #if TRACY_GPU_ENABLED
@@ -455,6 +469,9 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     SyncRecording();
     // Guest memory copies into staging read by this submission (copy threads).
     WaitHostCopies();
+    if (gpu_clock) {
+        gpu_clock->End(current_cmdbuf, signal_value);
+    }
     Check(current_cmdbuf.end());
 
     const vk::Semaphore timeline = work_semaphore.Handle();

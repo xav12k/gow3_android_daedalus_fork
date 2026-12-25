@@ -51,6 +51,8 @@ fi
 echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
+# In a match the phone tries the speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
+export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1}
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
