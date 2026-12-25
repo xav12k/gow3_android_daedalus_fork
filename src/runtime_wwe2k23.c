@@ -786,7 +786,7 @@ static void print_code(const char *name, uint64_t from, uint64_t to) {
         printf("%s %llx:%s\n",name,(unsigned long long)row,text);
     }
 }
-/* Where else the game counts time: every place that uses the frame rate (these with their code also in the copied log) or the
+/* Where else the game counts time: every place that uses the frame rate or the
  * time of the last picture, and those that compute with 1/60, 1/30, 60 or 30. */
 static void list_clock_users(void) {
     static const float constants[]={1/60.0f, 1/30.0f, 60, 30};
@@ -809,7 +809,7 @@ static void list_clock_users(void) {
         if (!pass) {
             if (!is_rate) continue;
             ++rates;
-            printf("Clock users: 0x%llx op %02x %02x uses 0x%x\n",(unsigned long long)(at-2),op,image[at-1],(unsigned)is_rate);
+            printf("Clock place: 0x%llx op %02x %02x uses 0x%x\n",(unsigned long long)(at-2),op,image[at-1],(unsigned)is_rate);
         } else {
             if (is_rate) continue;
             const int64_t place=(int64_t)at+4+distance;
@@ -825,10 +825,10 @@ static void list_clock_users(void) {
         }
         const uint64_t from=(at>ROW ? at-ROW : 0)/ROW, to=(at+(pass ? 320 : ROW))/ROW;
         for (uint64_t row=from;row<=to && (row+1)*ROW<=end;++row) {
-            if (printed[row/8]>>(row%8) & 1 || (pass ? rows>=1500 : rate_rows>=150)) continue;
+            if (printed[row/8]>>(row%8) & 1 || (pass ? rows>=1500 : rate_rows>=700)) continue;
             printed[row/8]|=(unsigned char)(1u<<(row%8));
             if (pass) ++rows; else ++rate_rows;
-            print_code(!pass && rate_rows<=50 ? "TIME CODE64" : "CODE64",row*ROW,row*ROW+1);
+            print_code("CODE64",row*ROW,row*ROW+1);
         }
     }
     free(printed);

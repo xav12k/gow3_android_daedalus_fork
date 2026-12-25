@@ -34,8 +34,8 @@ internal object LogArchive {
     private const val COPY_SHADERS = 60
     private const val COPY_ARCHIVES = 80
     private const val COPY_MISSING = 200
-    private const val COPY_MEASURED = 150
-    private val MEASURED = listOf("Speed test: ", "GPU profile", "CPU profile: ", "Wait profile: ", "2K23 picture: ", "2K23 time: ", "Clock users: ", "TIME CODE64 ",
+    private const val COPY_MEASURED = 80
+    private val MEASURED = listOf("Speed test: ", "GPU profile", "CPU profile: ", "Wait profile: ", "2K23 picture: ", "2K23 time: ", "Clock users: ",
         "Picture: ", "Two drawing threads", "The game stopped with two")
     /** Lines that are long or many and only useful in the complete log. */
     private val SKIPPED = listOf(
@@ -44,7 +44,7 @@ internal object LogArchive {
         "Game check: EMPTY FILE", "Game check: starts with zeros", "Runtime: reserved virtual range ", "MISSING: ",
         "GPU [Render.Vulkan] <Warning> vk_instance.cpp:", "Runtime: open(/app0/sound/",
         "Stall: ", "       ", "Texture helper: ", "Compiler stats: ", "2K23 owner ", "Scene pass: reduced 1",
-        "2K23 model: ", "Runtime: semaphore id=", "Clock user: ", "Clock number: ",
+        "2K23 model: ", "Runtime: semaphore id=", "Clock user: ", "Clock number: ", "Clock place: ",
     )
 
     /**
@@ -72,11 +72,10 @@ internal object LogArchive {
         // The measurements of a match come once, early in it: a long match must not push them out either.
         val (measured, remaining) = measurements(running)
         val first = shaders.take(COPY_SHADERS) + check.take(40) + archives.take(COPY_ARCHIVES) + missing.take(COPY_MISSING) +
-            // The game's code last: it is long.
-            measured.partition { !it.startsWith("TIME CODE64 ") }.let { (lines, code) -> lines + code }.take(COPY_MEASURED)
+            measured.take(COPY_MEASURED)
         val text = (first + remaining).joinToString("\n")
         if (text.length <= limit) return text
-        val head = text.take(minOf(COPY_HEAD + first.sumOf { it.length + 1 }, limit / 2)).substringBeforeLast('\n')
+        val head = text.take(minOf(COPY_HEAD + first.sumOf { it.length + 1 }, limit / 3)).substringBeforeLast('\n')
         val note = "\n\n[... middle left out, share the logs for the full file ...]\n\n"
         val tail = text.takeLast(limit - head.length - note.length).substringAfter('\n')
         return head + note + tail
