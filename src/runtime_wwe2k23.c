@@ -38,6 +38,7 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "guest_cpu.h"
+#include "../gpu/gow3gpu.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -672,15 +673,20 @@ static void set_picture_size(const char *wanted) {
            (unsigned long long)(code-image));
 }
 /* The clock of a match. The main loop at 0xab2932 runs once for every picture and measures how long the last one took (at most
- * 1/6 s). But the physics (0x2d3d6d0), the ropes (0x14011b3), cloth and hair (0x2b8a3c4) and the particles (0x2bedec3) do
- * not get that time: they use the frame rate the game has chosen, 60 in a match and 30 in some scenes, as a number
- * (0x511b3d8), as a step in seconds (0x511b3e0) and as a float (0x511b3e4). At 30 pictures per second all of them ran at half
- * speed in a match. Here the three follow the clock: 30 when the pictures take that long, and the step is the time that has
- * really passed, in whole 1/60 s: 1 at 60 pictures per second, 2 at 30, in turns in between. Not more than MOST_STEPS, below
- * 20 pictures per second they get slower as before: longer steps are not safe for the physics. GOW3_REAL_TIME=0 leaves the
- * game alone. */
+ * 1/6 s). But the physics (0x2d3d6d0), the ropes (0x14011b3) and cloth and hair (0x2b8a3c4) do not get that time: they use the
+ * frame rate the game has chosen, 60 in a match and 30 in some scenes, as a number (0x511b3d8), as a step in seconds (0x511b3e0)
+ * and as a float (0x511b3e4). At 30 pictures per second all of them ran at half speed in a match.
+ *
+ * Only the step is written in place: the time that has really passed, in whole 1/60 s: 1 at 60 pictures per second, 2 at 30, in
+ * turns in between. Not more than MOST_STEPS, below 20 pictures per second it gets slower as before: longer steps are not safe
+ * for the physics. The number and the float stay as they are: the number also chooses between ways of working (0x2bedece: is it
+ * 60?), and with 30 written there the loading of a match never ended (build of 2026-12-25, 16:05). Ropes and cloth read
+ * copies of ours instead (OUR_NUMBER, OUR_RATE), in the unused end of the last page of the game's data.
+ *
+ * All of this only while a match is drawn (MATCH_DRAWS for each picture; menus and loading stay below 210, matches above 440):
+ * everything else sees the numbers of the game. GOW3_REAL_TIME=0 leaves the game alone. */
 enum { LOOP=0xab295c, LOOP_NEXT=0xab2963, LOOP_VALUE=0x42f8040, RATE_NUMBER=0x511b3d8, STEP_VALUE=0x511b3e0, RATE_FLOAT=0x511b3e4,
-    MOST_STEPS=3 };
+    DATA_END=0x511ef30, OUR_NUMBER=0x511ef80, OUR_RATE=0x511ef84, CODE_END=0x31d6000, MOST_STEPS=3, MATCH_DRAWS=320 };
 static const unsigned char loop_bytes[]={0x48,0x8b,0x05,0xdd,0x56,0x84,0x03, 0xff,0x05,0x1f,0xe2,0x45,0x03}; /* mov rax,[..]; inc [..] */
 /* How many steps of the game this picture stands for. `behind` is what is left over, for the next one. */
 unsigned runtime_wwe2k23_steps(double passed, double step, double *behind) {
@@ -695,6 +701,7 @@ unsigned runtime_wwe2k23_steps(double passed, double step, double *behind) {
     return (unsigned)steps;
 }
 static atomic_uint loops, loop_steps;
+static atomic_int in_match;
 typedef struct { int number; float step, rate; } FrameRate; /* the three numbers of the game */
 static FrameRate read_rate(void) {
     FrameRate r;
@@ -702,9 +709,21 @@ static FrameRate read_rate(void) {
     return r;
 }
 static int near_to(double a, double b) { return a-b<b*0.02 && b-a<b*0.02; }
+/* Is a match drawn? Looked at twice a second; on after two looks, off after one. */
+static int match_drawn(double now) {
+    static double since; static uint64_t draws_before; static unsigned pictures, heavy; static int is_match;
+    ++pictures;
+    if (now-since<0.5) return is_match;
+    const uint64_t draws=gow3gpu_draw_count();
+    heavy=draws-draws_before>=(uint64_t)MATCH_DRAWS*pictures ? heavy+1 : 0;
+    since=now; draws_before=draws; pictures=0;
+    is_match=heavy>=2;
+    atomic_store(&in_match,is_match);
+    return is_match;
+}
 static void loop_hook(GuestRegs *regs) {
     static double last, behind, average=1/60.0;
-    static FrameRate own, written; /* what the game has chosen, and what stands there now */
+    static float own_step, written; /* what the game has chosen, and what stands there now */
     static int slow;
     uint64_t value;
     memcpy(&value,image+LOOP_VALUE,8);
@@ -714,29 +733,48 @@ static void loop_hook(GuestRegs *regs) {
     clock_gettime(CLOCK_MONOTONIC,&time);
     const double now=(double)time.tv_sec+(double)time.tv_nsec/1e9, passed=now-last;
     last=now;
-    FrameRate rate=read_rate();
-    if (memcmp(&rate,&written,sizeof(rate))) own=rate; /* the game has set it */
+    if (passed>0 && passed<0.25) average+=(passed-average)*0.05;
+    slow=average>(slow ? 1/52.0 : 1/43.0);
+    const FrameRate rate=read_rate();
+    if (memcmp(&rate.step,&written,4)) own_step=rate.step; /* the game has set it */
+    float step=own_step, our_rate=rate.rate;
+    int our_number=rate.number;
     unsigned steps=1;
-    if (own.number>=24 && own.number<=60 && near_to((double)own.step*own.number,1)) {
+    if (match_drawn(now) && rate.number>=24 && rate.number<=60 && near_to((double)own_step*rate.number,1)) {
         steps=runtime_wwe2k23_steps(passed,1/60.0,&behind);
-        if (passed>0 && passed<0.25) average+=(passed-average)*0.05;
-        slow=average>(slow ? 1/52.0 : 1/43.0);
-        const int with_float=near_to((double)own.rate,own.number);
-        rate=own;
-        if (slow && own.number>30) rate.number=30;
-        if (steps>1 || own.number<60) {
-            rate.step=(float)steps/60;
-            uint32_t bits; memcpy(&bits,&rate.step,4); ++bits; memcpy(&rate.step,&bits,4); /* a hair more: the game's own 1/30 stays recognizable */
+        if (steps>1 || rate.number<60) {
+            step=(float)steps/60;
+            uint32_t bits; memcpy(&bits,&step,4); ++bits; memcpy(&step,&bits,4); /* a hair more: the game's own 1/30 stays recognizable */
         }
-        if (with_float) rate.rate=60.0f/(float)steps;
-        memcpy(image+RATE_NUMBER,&rate.number,4); memcpy(image+STEP_VALUE,&rate.step,4);
-        if (with_float) memcpy(image+RATE_FLOAT,&rate.rate,4);
-    }
-    written=rate;
+        if (slow && our_number>30) our_number=30;
+        if (near_to((double)rate.rate,rate.number)) our_rate=steps>1 ? 30 : 60; /* cloth: never a longer step than the game's own */
+    } else behind=0;
+    if (memcmp(&rate.step,&step,4)) memcpy(image+STEP_VALUE,&step,4);
+    written=step;
+    memcpy(image+OUR_NUMBER,&our_number,4); memcpy(image+OUR_RATE,&our_rate,4);
     atomic_fetch_add(&loops,1); atomic_fetch_add(&loop_steps,steps);
 }
+/* The places that get our copies: instructions with an address relative to their end. */
+static const struct { uint32_t at; unsigned char size, op[4], op_size; uint32_t from, to; const char *what; } readers[]={
+    {0x14011b3,6,{0x8b,0x05},2,RATE_NUMBER,OUR_NUMBER,"ropes"},
+    {0x2b8a3c4,8,{0xc5,0xfa,0x10,0x05},4,RATE_FLOAT,OUR_RATE,"cloth"},
+};
+static void redirect_readers(void) {
+    const FrameRate rate=read_rate();
+    static const unsigned char nothing[16];
+    if (memcmp(image+DATA_END,nothing,16) || memcmp(image+OUR_NUMBER,nothing,16)) { printf("2K23 time: no place for our numbers, ropes and cloth keep those of the game\n"); return; }
+    memcpy(image+OUR_NUMBER,&rate.number,4); memcpy(image+OUR_RATE,&rate.rate,4);
+    for (unsigned i=0;i<sizeof(readers)/sizeof(*readers);++i) {
+        unsigned char wanted[8], bytes[8];
+        const int32_t old=(int32_t)(readers[i].from-readers[i].at-readers[i].size), distance=(int32_t)(readers[i].to-readers[i].at-readers[i].size);
+        memcpy(wanted,readers[i].op,4); memcpy(wanted+readers[i].op_size,&old,4);
+        memcpy(bytes,wanted,8); memcpy(bytes+readers[i].op_size,&distance,4);
+        printf("2K23 time: %s %s\n",readers[i].what,same(readers[i].at,wanted,readers[i].size) &&
+               guest_cpu_patch((uintptr_t)image+readers[i].at,bytes,readers[i].size) ? "follow the clock" : "keep the clock of the game");
+    }
+}
 static int step_known;
-static void print_code(uint64_t from, uint64_t to) {
+static void print_code(const char *name, uint64_t from, uint64_t to) {
     static const char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     for (uint64_t row=from;row<to && row+192<=code_size;row+=192) {
         char text[257];
@@ -745,56 +783,67 @@ static void print_code(uint64_t from, uint64_t to) {
             for (int k=0;k<4;++k) text[i*4+k]=digits[v>>(18-6*k) & 63];
         }
         text[256]=0;
-        printf("CODE64 %llx:%s\n",(unsigned long long)row,text);
+        printf("%s %llx:%s\n",name,(unsigned long long)row,text);
     }
 }
-/* Where else the game counts time: every place that reads the frame rate or the time of the last picture, and those that
- * compute with 1/60, 1/30, 60 or 30. With their code, for the full log. */
+/* Where else the game counts time: every place that uses the frame rate (these with their code also in the copied log) or the
+ * time of the last picture, and those that compute with 1/60, 1/30, 60 or 30. */
 static void list_clock_users(void) {
     static const float constants[]={1/60.0f, 1/30.0f, 60, 30};
     static const char *const names[]={"1/60","1/30","60","30"};
-    unsigned char *const printed=calloc(code_size/192/8+1,1);
+    enum { ROW=192, POOL_END=0x3980000 };
+    const uint64_t end=code_size<CODE_END ? code_size : CODE_END;
+    unsigned char *const printed=calloc(end/ROW/8+2,1);
     if (!printed) return;
-    unsigned clocks=0, users[4]={0}, rows=0;
-    for (uint64_t at=6;at+8<=code_size;++at) {
+    unsigned rates=0, times=0, users[4]={0}, rate_rows=0, rows=0;
+    for (int pass=0;pass<2;++pass) for (uint64_t at=6;at+8<=end;++at) { /* the frame rate first */
         if ((image[at-1] & 0xc7)!=0x05) continue; /* an address relative to the next instruction */
         int32_t distance; memcpy(&distance,image+at,4);
         const unsigned op=image[at-2];
-        int found=-1;
-        for (int more=0;more<=4 && found<0;more+=more<2 ? 1 : 2) { /* bytes behind the address: a constant */
+        int is_rate=0, is_time=0, found=-1;
+        for (int more=0;more<=4;more+=more<2 ? 1 : 2) { /* bytes behind the address: a constant */
             const int64_t place=(int64_t)at+4+more+distance;
-            if (place==0x4fa2e10 || place==0x3f9edb8 || (place>=0x511b3d0 && place<0x511b3f8 && !(place & 3))) {
-                printf("Clock user: 0x%llx op %02x reads or writes 0x%llx\n",(unsigned long long)(at-2),op,(unsigned long long)place);
-                found=4; ++clocks;
+            if (!is_rate && place>=0x511b3d0 && place<0x511b3f8 && !(place & 3)) is_rate=(int)place;
+            else if (!more && (place==0x4fa2e10 || place==0x3f9edb8)) is_time=(int)place;
+        }
+        if (!pass) {
+            if (!is_rate) continue;
+            ++rates;
+            printf("Clock users: 0x%llx op %02x %02x uses 0x%x\n",(unsigned long long)(at-2),op,image[at-1],(unsigned)is_rate);
+        } else {
+            if (is_rate) continue;
+            const int64_t place=(int64_t)at+4+distance;
+            const int sse=op==0x10 || op==0x2e || op==0x2f || op==0x58 || op==0x59 || (op>=0x5c && op<=0x5f);
+            if (is_time) { ++times; printf("Clock user: 0x%llx op %02x uses 0x%x\n",(unsigned long long)(at-2),op,(unsigned)is_time); }
+            else if (sse && (image[at-4]==0xc5 || image[at-5]==0xc4) && place>=CODE_END && place<POOL_END && !(place & 3)) {
+                float v; memcpy(&v,image+place,4);
+                for (int i=0;i<4;++i) if (v==constants[i]) found=i;
+                if (found>=0 && ++users[found]<=1500) printf("Clock number: 0x%llx op %02x %s\n",(unsigned long long)(at-2),op,names[found]);
             }
+            /* The code around: for the time, and for the numbers where they limit or compare. */
+            if (!is_time && (found<0 || !(op==0x2e || op==0x2f || op==0x5d || op==0x5f))) continue;
         }
-        const int64_t place=(int64_t)at+4+distance;
-        const int sse=op==0x10 || op==0x2e || op==0x2f || op==0x58 || op==0x59 || (op>=0x5c && op<=0x5f);
-        if (found<0 && sse && (image[at-4]==0xc5 || image[at-5]==0xc4) && place>=(int64_t)code_size && place<(int64_t)code_size+0x400000 && !(place & 3)) {
-            float v; memcpy(&v,image+place,4);
-            for (int i=0;i<4;++i) if (v==constants[i]) found=i;
-            if (found>=0 && ++users[found]<=1500) printf("Clock number: 0x%llx op %02x %s\n",(unsigned long long)(at-2),op,names[found]);
-        }
-        /* The code around: always for the clock, for the numbers where they limit or compare. */
-        if (found<0 || (found<4 && !(op==0x2e || op==0x2f || op==0x5d || op==0x5f)) || rows>1500) continue;
-        const uint64_t from=(at>192 ? at-192 : 0)/192, to=(at+320)/192;
-        for (uint64_t row=from;row<=to;++row) {
-            if (printed[row/8]>>(row%8) & 1) continue;
-            printed[row/8]|=(unsigned char)(1u<<(row%8)); ++rows;
-            print_code(row*192,row*192+1);
+        const uint64_t from=(at>ROW ? at-ROW : 0)/ROW, to=(at+(pass ? 320 : ROW))/ROW;
+        for (uint64_t row=from;row<=to && (row+1)*ROW<=end;++row) {
+            if (printed[row/8]>>(row%8) & 1 || (pass ? rows>=1500 : rate_rows>=150)) continue;
+            printed[row/8]|=(unsigned char)(1u<<(row%8));
+            if (pass) ++rows; else ++rate_rows;
+            print_code(!pass && rate_rows<=50 ? "TIME CODE64" : "CODE64",row*ROW,row*ROW+1);
         }
     }
     free(printed);
-    printf("Clock users: %u of the clock; numbers: %u times 1/60, %u times 1/30, %u times 60, %u times 30\n",clocks,users[0],users[1],users[2],users[3]);
+    printf("Clock users: %u of the frame rate, %u of the time; numbers: %u times 1/60, %u times 1/30, %u times 60, %u times 30\n",
+           rates,times,users[0],users[1],users[2],users[3]);
 }
 static void follow_the_clock(void) {
     const char *wanted=getenv("GOW3_REAL_TIME");
     step_known=same(LOOP,loop_bytes,sizeof(loop_bytes));
     if (!step_known) { printf("2K23 time: another version of the game, it keeps its own clock\n"); return; }
-    if (wanted && *wanted=='0') printf("2K23 time: off\n");
-    else printf("2K23 time: physics, ropes, cloth and particles follow the clock from 20 pictures per second on: %s\n",
-                guest_cpu_hook((uintptr_t)image+LOOP,LOOP_NEXT-LOOP,loop_hook) ? "installed" : "not installed");
-    list_clock_users();
+    list_clock_users(); /* before anything is changed */
+    if (wanted && *wanted=='0') { printf("2K23 time: off\n"); return; }
+    const int installed=guest_cpu_hook((uintptr_t)image+LOOP,LOOP_NEXT-LOOP,loop_hook);
+    printf("2K23 time: in a match the physics follow the clock from 20 pictures per second on: %s\n",installed ? "installed" : "not installed");
+    if (installed) redirect_readers();
 }
 void runtime_wwe2k23_status(void) {
     if (!step_known) return;
@@ -803,8 +852,10 @@ void runtime_wwe2k23_status(void) {
     memcpy(&measured,image+0x4fa2e10,4); memcpy(raw,image+0x511b3d0,sizeof(raw));
     const FrameRate rate=read_rate();
     const unsigned now=atomic_load(&loops), steps=atomic_load(&loop_steps);
-    printf("Status: the game measured %.1f ms for the last picture; its frame rate is %d, step %.1f ms, %.1f; %u steps for %u pictures; raw",
-           (double)measured*1000,rate.number,(double)rate.step*1000,(double)rate.rate,steps-steps_before,now-loops_before);
+    int number; float ours; memcpy(&number,image+OUR_NUMBER,4); memcpy(&ours,image+OUR_RATE,4);
+    printf("Status: %s; the game measured %.1f ms for the last picture; its frame rate is %d, step %.1f ms, %.1f; ropes %d, cloth %.1f; %u steps for %u pictures; raw",
+           atomic_load(&in_match) ? "a match" : "no match",(double)measured*1000,rate.number,(double)rate.step*1000,(double)rate.rate,
+           number,(double)ours,steps-steps_before,now-loops_before);
     for (int i=0;i<10;++i) printf(" %x",raw[i]);
     printf("\n");
     loops_before=now; steps_before=steps;

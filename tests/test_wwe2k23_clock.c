@@ -9,6 +9,8 @@
 static GuestHook hooked;
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { assert(address==(uintptr_t)image+LOOP && size==7); hooked=hook; return 1; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { memcpy((void *)address,bytes,size); return 1; }
+static uint64_t drawn; static int per_picture; /* what the graphics side counts */
+uint64_t gow3gpu_draw_count(void) { return drawn; }
 static const double Step=1/60.0;
 /* Seconds of the game after ten seconds at `rate` pictures per second, each up to `shake` earlier or later. */
 static double play(double rate, double shake, unsigned *most) {
@@ -22,6 +24,22 @@ static double play(double rate, double shake, unsigned *most) {
         game+=steps*Step; real+=passed;
     }
     return game/real*10;
+}
+static int ours_number(void) { int n; memcpy(&n,image+OUR_NUMBER,4); return n; }
+static float ours_rate(void) { float r; memcpy(&r,image+OUR_RATE,4); return r; }
+/* Pictures of `us` microseconds: the seconds the game counts, and the real ones. */
+static double frames(int count, unsigned us, GuestRegs *regs, double *real, int untouched) {
+    double counted=0; struct timespec from,to;
+    const FrameRate before=read_rate();
+    clock_gettime(CLOCK_MONOTONIC,&from);
+    for (int i=0;i<count;++i) {
+        usleep(us); drawn+=(uint64_t)per_picture; hooked(regs);
+        const FrameRate now=read_rate(); counted+=(double)now.step;
+        if (untouched) assert(!memcmp(&now,&before,sizeof(now)));
+    }
+    clock_gettime(CLOCK_MONOTONIC,&to);
+    *real=(double)(to.tv_sec-from.tv_sec)+(double)(to.tv_nsec-from.tv_nsec)/1e9;
+    return counted;
 }
 int main(void) {
     unsigned most;
@@ -51,50 +69,54 @@ int main(void) {
     memcpy(image+LOOP_VALUE,&object,8);
     const int sixty=60, thirty=30; const float step=1/60.0f, rate=60;
     memcpy(image+RATE_NUMBER,&sixty,4); memcpy(image+STEP_VALUE,&step,4); memcpy(image+RATE_FLOAT,&rate,4);
-    /* vminss xmm0,xmm0,[1/30] and mov eax,[0x511b3d8] for the list of places. */
-    const float limit=1/30.0f; const int32_t to_limit=0x5000100-(0x1000+8), to_rate=RATE_NUMBER-(0x2000+6);
-    memcpy(image+0x5000100,&limit,4);
+    /* vminss xmm0,xmm0,[1/30] for the list of places, and the two readers of the game. */
+    const float limit=1/30.0f; const int32_t to_limit=0x31d7000-(0x1000+8);
+    const int32_t to_number=RATE_NUMBER-(0x14011b3+6), to_rate=RATE_FLOAT-(0x2b8a3c4+8);
+    memcpy(image+0x31d7000,&limit,4);
     memcpy(image+0x1000,"\xc5\xfa\x5d\x05",4); memcpy(image+0x1004,&to_limit,4);
-    memcpy(image+0x2000,"\x8b\x05",2); memcpy(image+0x2002,&to_rate,4);
+    memcpy(image+0x14011b3,"\x8b\x05",2); memcpy(image+0x14011b5,&to_number,4);
+    memcpy(image+0x2b8a3c4,"\xc5\xfa\x10\x05",4); memcpy(image+0x2b8a3c8,&to_rate,4);
     follow_the_clock();
     assert(hooked);
-    double counted=0;
-    float value;
-    struct timespec from,to;
-    for (int i=0;i<60;++i) {
-        GuestRegs regs={0};
-        hooked(&regs);
-        assert(regs.gpr[GUEST_RAX]==object && regs.rip==(uintptr_t)image+LOOP_NEXT);
-        if (i==20) clock_gettime(CLOCK_MONOTONIC,&from);
-        const FrameRate now=read_rate();
-        if (i>20) {
-            counted+=(double)now.step;
-            assert(now.number==30 && fabs((double)(now.step*now.rate)-1)<1e-4);  /* all three say the same */
-        }
-        if (i<59) usleep(i<40 ? 33333 : 45000);
-    }
-    clock_gettime(CLOCK_MONOTONIC,&to);
-    const double real=(double)(to.tv_sec-from.tv_sec)+(double)(to.tv_nsec-from.tv_nsec)/1e9;
-    printf("hook: %.3f s, the game counted %.3f s\n",real,counted);
-    assert(fabs(real-counted)<0.04);
-    runtime_wwe2k23_status();
-    /* A scene for which the game chooses 30 itself, at 22 pictures per second. */
+    int32_t distance;
+    memcpy(&distance,image+0x14011b5,4); assert(0x14011b3+6+distance==OUR_NUMBER);
+    memcpy(&distance,image+0x2b8a3c8,4); assert(0x2b8a3c4+8+distance==OUR_RATE);
     GuestRegs regs={0};
+    /* Menus and loading at 30 pictures per second: the numbers of the game stay as they are. */
+    per_picture=200;
+    double real, counted=frames(60,33333,&regs,&real,1);
+    assert(regs.gpr[GUEST_RAX]==object && regs.rip==(uintptr_t)image+LOOP_NEXT);
+    assert(read_rate().number==60 && read_rate().step==step && read_rate().rate==60 && ours_number()==60 && ours_rate()==60);
+    /* A match: found within two seconds, then in real time, at 30 and at 22 pictures per second. */
+    per_picture=740;
+    frames(60,33333,&regs,&real,0);
+    counted=frames(40,33333,&regs,&real,0);
+    printf("match: %.3f s, the game counted %.3f s\n",real,counted);
+    assert(fabs(real-counted)<0.05);
+    assert(read_rate().number==60 && read_rate().rate==60);                /* never touched */
+    assert(ours_number()==30 && (ours_rate()==30 || ours_rate()==60));
+    counted=frames(30,45000,&regs,&real,0);
+    printf("slow match: %.3f s, the game counted %.3f s\n",real,counted);
+    assert(fabs(real-counted)<0.06);
+    /* A scene for which the game chooses 30 itself, at 22 pictures per second. */
     const float third=1/30.0f, thirty_f=30;
     memcpy(image+RATE_NUMBER,&thirty,4); memcpy(image+STEP_VALUE,&third,4); memcpy(image+RATE_FLOAT,&thirty_f,4);
-    counted=0; clock_gettime(CLOCK_MONOTONIC,&from);
-    for (int i=0;i<20;++i) { usleep(45000); hooked(&regs); counted+=(double)read_rate().step; assert(read_rate().number==30); }
-    clock_gettime(CLOCK_MONOTONIC,&to);
-    const double scene=(double)(to.tv_sec-from.tv_sec)+(double)(to.tv_nsec-from.tv_nsec)/1e9;
-    printf("scene: %.3f s, the game counted %.3f s\n",scene,counted);
-    assert(fabs(scene-counted)<0.05);
-    /* Back to 60, and the pictures come at 60 per second: as on a PS4. */
+    counted=frames(30,45000,&regs,&real,0);
+    printf("scene: %.3f s, the game counted %.3f s\n",real,counted);
+    assert(fabs(real-counted)<0.06 && read_rate().number==30 && ours_number()==30);
+    /* The next loading: its own step again. */
+    per_picture=70;
+    frames(40,33333,&regs,&real,0);
+    assert(read_rate().number==30 && read_rate().step==third && read_rate().rate==30);
+    /* Back to 60, and the pictures of a match come at 60 per second: as on a PS4. */
+    per_picture=740;
     memcpy(image+RATE_NUMBER,&sixty,4); memcpy(image+STEP_VALUE,&step,4); memcpy(image+RATE_FLOAT,&rate,4);
-    for (int i=0;i<150;++i) { usleep(10000); hooked(&regs); }
-    assert(read_rate().number==60 && read_rate().step==step && read_rate().rate==60);
+    frames(250,10000,&regs,&real,0);
+    assert(read_rate().number==60 && read_rate().step==step && ours_number()==60 && ours_rate()==60);
+    runtime_wwe2k23_status();
     /* Numbers that are no frame rate: left alone. */
-    value=0; memcpy(image+STEP_VALUE,&value,4);
-    usleep(40000); hooked(&regs);
+    float value=0; memcpy(image+STEP_VALUE,&value,4);
+    frames(3,40000,&regs,&real,0);
     memcpy(&value,image+STEP_VALUE,4); assert(value==0);
     puts("clock ok");
 }

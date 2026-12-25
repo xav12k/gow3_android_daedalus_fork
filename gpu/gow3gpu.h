@@ -45,6 +45,8 @@ int gow3gpu_overlay_captures_input(void);
 unsigned gow3gpu_symbol_count(void);
 /* Frames the game has shown so far. */
 uint64_t gow3gpu_flip_count(void);
+/* Things drawn so far. */
+uint64_t gow3gpu_draw_count(void);
 #ifdef __cplusplus
 }
 #endif

@@ -305,6 +305,10 @@ extern "C" uint64_t gow3gpu_flip_count(void) {
     return Gow3Stats::flips.load(std::memory_order_relaxed);
 }
 
+extern "C" uint64_t gow3gpu_draw_count(void) {
+    return Gow3Stats::draws.load(std::memory_order_relaxed);
+}
+
 extern "C" unsigned gow3gpu_symbol_count(void) {
     return unsigned(g_symbols.size());
 }

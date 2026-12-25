@@ -3,6 +3,7 @@
  * tests/test_bionic_unknown_game.py. */
 #include "runtime.h"
 #include "gpu/gow3gpu.h"
+uint64_t gow3gpu_draw_count(void) { return 0; }
 uintptr_t gow3gpu_resolve(const char *name) { (void)name; return 0; }
 int gow3gpu_text_input_begin(const char *text, const char *prompt) { (void)text; (void)prompt; return 0; }
 int gow3gpu_text_input_poll(char *text, uint64_t size) { (void)text; (void)size; return 2; }

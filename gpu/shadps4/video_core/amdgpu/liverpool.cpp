@@ -131,8 +131,14 @@ void Liverpool::ProcessCommands() {
 static u64 packets_decoded = 0;
 
 /// gow3: every queue waits for a value that the game or the recording thread has yet to write. Asking again and
-/// again kept a core of the phone at full clock (WWE 2K23: more than half of this thread's time).
+/// again keeps a core of the phone at full clock (WWE 2K23: more than half of this thread's time). But with the
+/// rest the phone lowers its clocks and the pictures come less evenly (2026-12-25: +-6 ms instead of +-0.3 ms in
+/// the menus), so this is only for GOW3_TUNE and the speed test.
 static void WaitForLabels() {
+#ifdef __linux__
+    static const int precise = prctl(PR_SET_TIMERSLACK, 2000ul); // 30 us, not 80
+    (void)precise;
+#endif
     const auto start = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::microseconds(30));
     Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -142,9 +148,6 @@ static void WaitForLabels() {
 
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
-#ifdef __linux__
-    prctl(PR_SET_TIMERSLACK, 2000ul); // WaitForLabels: 30 us, not 80
-#endif
 #ifndef _WIN32
     if (clockid_t clock; pthread_getcpuclockid(pthread_self(), &clock) == 0) {
         Gow3Stats::gpu_thread_clock.store(static_cast<int>(clock));
@@ -183,7 +186,7 @@ void Liverpool::Process(std::stop_token stoken) {
 
             curr_qid = (curr_qid + 1) % num_mapped_queues;
             if (curr_qid == 0) { // a round over all queues
-                if (packets_decoded != packets_seen) {
+                if (!Gow3Tune::On(Gow3Tune::RestingThread) || packets_decoded != packets_seen) {
                     packets_seen = packets_decoded;
                     rounds_waiting = 0;
                 } else if (++rounds_waiting > 64) {
