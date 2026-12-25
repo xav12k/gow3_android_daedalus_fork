@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_speed_test.h"
+#include "gow3_two_threads.h"
 #include "gow3_thread_profile.h"
 #include "gow3_threads.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
@@ -73,6 +74,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     if (DrawPipeWanted()) {
         constant_ring = std::make_unique<ConstantRing>(instance, scheduler);
         draw_pipe = std::make_unique<DrawPipe>(&RunDrawPacket, this);
+        draw_pipe->busy_ns = &Gow3Stats::draw_thread_ns;
     }
     // gow3: this thread joins the texture binding helper before it changes image state.
     runtime.SetImageAccessHook(&JoinBindHelper, this);
@@ -399,7 +401,7 @@ u32 VerifyInterval() {
 bool Rasterizer::DrawPipeWanted() {
     const char* env = std::getenv("GOW3_DRAW_PIPE");
     if (env && env[0]) {
-        return env[0] == '1';
+        return env[0] == '1' || Gow3TwoThreads::OnTrial();
     }
     // BACHATA 025's ordinary Vulkan draw path does not require the GoW3
     // speculative draw pipeline. The port's draw-pipe speedup was measured
@@ -411,7 +413,8 @@ bool Rasterizer::DrawPipeWanted() {
 }
 
 bool Rasterizer::UseDrawPipe() const {
-    return draw_pipe && !host_markers_enabled && !Gow3Toggle::Disabled(Gow3Toggle::DrawPipeline);
+    return draw_pipe && !host_markers_enabled && !Gow3Toggle::Disabled(Gow3Toggle::DrawPipeline) &&
+           (!Gow3TwoThreads::OnTrial() || Gow3Tune::On(Gow3Tune::TwoThreads));
 }
 
 bool Rasterizer::OnStageA() const {
@@ -464,8 +467,9 @@ void Rasterizer::NotePendingGpuWrite(VAddr address, u64 size) {
     if (!draw_pipe || !size) {
         return;
     }
-    // Draws write the same buffers over and over: an entry for the range only moves on.
-    const u64 position = draw_pipe->Head();
+    // Draws write the same buffers over and over: an entry for the range only moves on. The packet
+    // that writes is the next one: until it has run, constants are not read from here.
+    const u64 position = draw_pipe->NextPacket();
     const VAddr end = address + size;
     for (auto& write : pending_writes) {
         if (address <= write.end && write.begin <= end) {
@@ -489,7 +493,7 @@ bool Rasterizer::PendingWriteOverlaps(VAddr address, u64 size) {
     // Now and then drop entries whose writes the recording thread has done: the bounds shrink.
     if ((++pending_checks & 63) == 0) {
         std::erase_if(pending_writes, [&](const PendingWrite& write) {
-            return draw_pipe->Reached(write.position);
+            return draw_pipe->ReachedPacket(write.position);
         });
         pending_min = ~VAddr{0};
         pending_max = 0;
@@ -500,7 +504,7 @@ bool Rasterizer::PendingWriteOverlaps(VAddr address, u64 size) {
     }
     const VAddr end = address + size;
     for (const auto& write : pending_writes) {
-        if (address < write.end && write.begin < end && !draw_pipe->Reached(write.position)) {
+        if (address < write.end && write.begin < end && !draw_pipe->ReachedPacket(write.position)) {
             return true;
         }
     }
@@ -3745,13 +3749,17 @@ void Rasterizer::OnGameFrame() {
     }
     using namespace Gow3SpeedTest;
     static const std::uint32_t base = Gow3Tune::active.load();
-    // Nothing new to try at the moment: two measurements, then the threads and the passes.
-    static const std::array<Step, 2> steps{{{"as now", base}, {"as now", base}}};
+    // Two threads for the drawing, as Bloodborne-Android has it; it stays on when it is faster.
+    static const bool trial = draw_pipe && Gow3TwoThreads::OnTrial();
+    static const std::array<Step, 3> steps{{{"one drawing thread", base},
+                                            {trial ? "two drawing threads" : "one drawing thread",
+                                             trial ? base | Gow3Tune::TwoThreads : base},
+                                            {"one drawing thread", base}}};
     static const bool wanted = [] {
         const char* env = std::getenv("GOW3_SPEED_TEST");
         return env && env[0] == '1' && Gow3Stats::enabled;
     }();
-    static Test<2> test{steps, base};
+    static Test<3> test{steps, ~0u};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;
@@ -3766,12 +3774,22 @@ void Rasterizer::OnGameFrame() {
             .submits = Gow3Stats::gpu_submits.load(),
             .gpu_ns = Gow3Stats::gpu_busy_ns.load(),
             .cpu_us = Gow3Stats::gpu_user_us.load() + Gow3Stats::gpu_sys_us.load(),
+            .second_ns = Gow3Stats::draw_thread_ns.load(),
             .fences_ns = Gow3Stats::host_copies_wait_ns.load(),
             .ticks_ns = Gow3Stats::tick_wait_ns.load(),
             .submit_ns = Gow3Stats::submit_wait_ns.load(),
             .display_ns = Gow3Stats::display_wait_ns.load(),
             .readback_ns = Gow3Stats::t_readback_wait.load(),
         });
+        if (trial) {
+            const bool two = (test.Bits() & Gow3Tune::TwoThreads) != 0;
+            if (two != Gow3Tune::On(Gow3Tune::TwoThreads)) {
+                Gow3TwoThreads::Note(two ? "trying" : "off");
+            }
+            if (two && action == Action::Describe) { // the test is over and chose it
+                Gow3TwoThreads::Note("kept");
+            }
+        }
         Gow3Tune::active.store(test.Bits(), std::memory_order_relaxed);
         WaitDiagnostics::Enable(test.Diagnose());
         switch (action) {
@@ -3780,7 +3798,7 @@ void Rasterizer::OnGameFrame() {
             Gow3ThreadProfile::Start(); // the pause before the passes are measured is for this thread
             break;
         case Action::Profile:
-            Gow3ThreadProfile::Stop("graphics command thread");
+            Gow3ThreadProfile::Stop(DrawPipe::OnStageB() ? "second drawing thread" : "graphics command thread");
             GpuProfiler::Start(instance, scheduler);
             break;
         case Action::ProfileEnd:

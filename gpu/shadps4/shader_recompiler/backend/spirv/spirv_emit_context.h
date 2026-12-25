@@ -193,6 +193,8 @@ public:
     Info& info;
     const RuntimeInfo& runtime_info;
     const Profile& profile;
+    /// gow3: arithmetic is decorated NoContraction (Profile::fragment_contraction).
+    bool exact_fp = true;
     HwStage hw_stage;
     SwStage sw_stage{};
 

@@ -19,7 +19,7 @@ namespace Gow3SpeedTest {
 struct Counters {
     double seconds = 0;
     std::uint64_t shown = 0, draws = 0, reduced = 0, submits = 0;
-    std::uint64_t gpu_ns = 0, cpu_us = 0;
+    std::uint64_t gpu_ns = 0, cpu_us = 0, second_ns = 0; ///< second_ns: the second drawing thread
     std::uint64_t fences_ns = 0, ticks_ns = 0, submit_ns = 0, display_ns = 0, readback_ns = 0;
 };
 
@@ -128,11 +128,13 @@ private:
         const double seconds = now.seconds - from.seconds;
         const double frames = double(std::max<std::uint64_t>(now.shown - from.shown, 1));
         const auto ms = [&](std::uint64_t to, std::uint64_t since) { return double(to - since) / 1e6 / frames; };
-        std::printf("Speed test: %-22s %5.1f FPS; each frame: graphics chip %.1f ms, command thread %.1f ms; waits: "
+        std::printf("Speed test: %-22s %5.1f FPS; each frame: graphics chip %.1f ms, command thread %.1f ms, second "
+                    "thread %.1f ms; waits: "
                     "chip %.1f, copies %.1f, queue %.1f, display %.1f, read back %.1f ms; %.0f draws (%.0f small), "
                     "%.0f submissions\n",
                     name, frames / seconds, ms(now.gpu_ns, from.gpu_ns),
-                    double(now.cpu_us - from.cpu_us) / 1e3 / frames, ms(now.ticks_ns, from.ticks_ns),
+                    double(now.cpu_us - from.cpu_us) / 1e3 / frames, ms(now.second_ns, from.second_ns),
+                    ms(now.ticks_ns, from.ticks_ns),
                     ms(now.fences_ns, from.fences_ns), ms(now.submit_ns, from.submit_ns),
                     ms(now.display_ns, from.display_ns), ms(now.readback_ns, from.readback_ns),
                     double(now.draws - from.draws) / frames, double(now.reduced - from.reduced) / frames,

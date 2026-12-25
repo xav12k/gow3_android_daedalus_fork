@@ -64,7 +64,12 @@ void Semaphore::Wait(u64 tick) {
 
     while (instance.GetDevice().waitSemaphores(&wait_info, WAIT_TIMEOUT) != vk::Result::eSuccess) {
     }
-    Refresh();
+    // The GPU has passed this tick: no need to ask the driver again (from the God of War III port).
+    // Another thread may have noted a later one meanwhile.
+    u64 known = gpu_tick.load(std::memory_order_relaxed);
+    while (known < tick && !gpu_tick.compare_exchange_weak(known, tick, std::memory_order_release,
+                                                           std::memory_order_relaxed)) {
+    }
 }
 
 } // namespace Vulkan

@@ -22,6 +22,13 @@ if (GOW3_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT gow3_ipo_ok OUTPUT gow3_ipo_error)
     if (gow3_ipo_ok)
+        # ThinLTO with the NDK's clang, as Bloodborne-Android builds it: links in parallel.
+        if (ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            set(CMAKE_C_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_COMPILE_OPTIONS_IPO -flto=thin)
+            set(CMAKE_C_LINK_OPTIONS_IPO -flto=thin)
+            set(CMAKE_CXX_LINK_OPTIONS_IPO -flto=thin)
+        endif()
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
     else()
         message(WARNING "LTO unavailable: ${gow3_ipo_error}")
@@ -262,6 +269,12 @@ if(ANDROID)
     target_compile_definitions(gow3gpu PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     target_include_directories(gow3gpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tools/android/present)
     target_link_libraries(gow3gpu PRIVATE nativewindow dl)
+    # gow3-probe is linked against this library (never dlopen), so thread_local variables need no
+    # descriptor call (from the God of War III and Bloodborne ports).
+    target_compile_options(gow3gpu PRIVATE -ftls-model=initial-exec)
+    # Calls between functions of this library go straight there instead of through the import
+    # table (5 % of the drawing thread's time in WWE 2K23).
+    target_link_options(gow3gpu PRIVATE -Wl,-Bsymbolic-functions)
     # Runtime exports are resolved by gow3-probe; verify_bionic.py checks them before packaging.
     target_link_options(gow3gpu PRIVATE -Wl,-z,undefs
         -Wl,--exclude-libs,libavcodec.a:libavformat.a:libavutil.a:libswscale.a:libswresample.a)

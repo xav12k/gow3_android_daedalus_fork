@@ -54,6 +54,11 @@ struct Profile {
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
     bool supports_shader_stencil_export{};
+    /// gow3 (from Bloodborne-Android): pixel shaders that do not write depth leave their arithmetic
+    /// undecorated, so the driver may turn a multiply and an add into one instruction (NoContraction
+    /// forbids it). Vertex shaders and depth writes stay exact: positions and depth must match
+    /// between passes. GOW3_FS_CONTRACT=0 turns it off.
+    bool fragment_contraction{};
 
     bool operator==(const Profile&) const = default;
 };

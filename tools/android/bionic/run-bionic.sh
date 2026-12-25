@@ -128,7 +128,34 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
     --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}"
 
 
+# Two threads for the drawing (gow3_two_threads.h): tried in every match, as long as the game does not stop
+# with them. A new version of the app tries them again.
+two_threads="$out/two-threads"
+two_threads_for=$(stat -c %s-%Y "$runtime/lib/libgow3gpu.so" 2>/dev/null || echo unknown)
+[ "$(cat "$two_threads.version" 2>/dev/null || true)" = "$two_threads_for" ] || rm -f "$two_threads.state"
+echo "$two_threads_for" > "$two_threads.version"
+if [ -z "${GOW3_DRAW_PIPE:-}" ]; then
+ case "$(cat "$two_threads.state" 2>/dev/null || true)" in
+  trying|stopped)
+   echo "Two drawing threads: off, the game stopped with them last time"
+   echo stopped > "$two_threads.state"
+   GOW3_DRAW_PIPE=0 ;;
+  *) GOW3_DRAW_PIPE=try ;;
+ esac
+fi
+export GOW3_DRAW_PIPE GOW3_DRAW_PIPE_STATE="$two_threads.state"
+# Now and then the second thread's copy of the registers is compared with the first one's.
+export GOW3_PIPE_VERIFY=${GOW3_PIPE_VERIFY:-1009}
+
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting ${GOW3_GAME_TITLE:-the game} ${GOW3_GAME_VERSION:-}"
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
- --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}"
+ --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" && code=0 || code=$?
+# A crash (not a stop from outside: 130, 137, 143) while the second thread was in use.
+case "$code" in
+ 13[1-6]|139)
+  case "$(cat "$two_threads.state" 2>/dev/null || true)" in
+   trying|kept) echo stopped > "$two_threads.state"; echo "The game stopped with two drawing threads: off at the next start" ;;
+  esac ;;
+esac
+exit "$code"

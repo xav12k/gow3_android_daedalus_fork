@@ -13,6 +13,7 @@
 
 #include <cstdlib>
 #include "gow3_threads.h"
+#include "gow3_wait.h"
 
 #include <array>
 #include <atomic>
@@ -111,13 +112,10 @@ public:
         const u32 slot = reason < NumReasons ? reason : ReasonRasterizer;
         ++drains_by_reason[slot];
         const u64 start = Common::FencedRDTSC();
-        for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
-            if (spins < 4096) {
-                COMMON_CPU_RELAX();
-            } else {
-                std::this_thread::yield();
-            }
-        }
+        // A short spin, then sleep until stage B says it is done: endless yields heat a phone.
+        Gow3Wait::SpinThenWait(consumed_event, [this] {
+            return consumed.load(std::memory_order_acquire) == head;
+        });
         const u64 waited = Common::FencedRDTSC() - start;
         drain_cycles += waited;
         cycles_by_reason[slot] += waited;
@@ -131,6 +129,16 @@ public:
         return consumed.load(std::memory_order_acquire) >= position;
     }
 
+    /// Stage A: the number the next committed packet gets (from 1), and whether stage B has run the
+    /// packet with that number. A position says less: the start of a packet counts as reached once
+    /// the packet before it has run (found by Bloodborne-Android).
+    [[nodiscard]] u64 NextPacket() const noexcept {
+        return packets + 1;
+    }
+    [[nodiscard]] bool ReachedPacket(u64 number) const noexcept {
+        return consumed_packets.load(std::memory_order_acquire) >= number;
+    }
+
     [[nodiscard]] bool Idle() const noexcept {
         return consumed.load(std::memory_order_acquire) == head;
     }
@@ -139,6 +147,7 @@ public:
     /// spent running packets.
     u64 packets = 0, drains = 0, drain_cycles = 0;
     std::atomic<u64> busy_cycles{0};
+    std::atomic<u64>* busy_ns = nullptr; ///< likewise in nanoseconds, when set before the first packet
 
 private:
     struct Header {
@@ -152,9 +161,15 @@ private:
     }
 
     void WaitForSpace(u64 at, u64 size) {
-        while (at + size - consumed.load(std::memory_order_acquire) > Capacity) {
-            COMMON_CPU_RELAX();
-        }
+        Gow3Wait::SpinThenWait(consumed_event, [this, at, size] {
+            return at + size - consumed.load(std::memory_order_acquire) <= Capacity;
+        });
+    }
+
+    /// Stage B: publishes its position and wakes stage A when that sleeps in a wait above.
+    void PublishConsumed(u64 at) {
+        consumed.store(at, std::memory_order_release);
+        consumed_event.Notify();
     }
 
     void Run(std::stop_token stop) {
@@ -173,7 +188,7 @@ private:
                     if (const char* env = std::getenv("GOW3_PIPE_SPIN_US")) {
                         return std::max(0, std::atoi(env));
                     }
-                    return Gow3Threads::Available() >= 12 ? 200 : 50;
+                    return Gow3Threads::Available() >= 12 ? 200 : 20;
                 }());
                 const auto spin_until = std::chrono::steady_clock::now() + spin_time;
                 for (u32 spins = 1; available == at; ++spins) {
@@ -196,14 +211,26 @@ private:
             const auto* header = reinterpret_cast<const Header*>(ring.get() + at % Capacity);
             if (header->size == 0) {
                 at += Capacity - at % Capacity;
-                consumed.store(at, std::memory_order_release);
+                PublishConsumed(at);
                 continue;
             }
             const u64 start = Common::FencedRDTSC();
             handler(context, reinterpret_cast<const u8*>(header + 1), header->payload);
-            busy_cycles.fetch_add(Common::FencedRDTSC() - start, std::memory_order_relaxed);
+            const u64 cycles = Common::FencedRDTSC() - start;
+            busy_cycles.fetch_add(cycles, std::memory_order_relaxed);
+#if defined(__aarch64__)
+            if (busy_ns) {
+                static const u64 frequency = [] {
+                    u64 hz;
+                    asm volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+                    return std::max<u64>(hz, 1);
+                }();
+                busy_ns->fetch_add(cycles * 1000000000 / frequency, std::memory_order_relaxed);
+            }
+#endif
             at += header->size;
-            consumed.store(at, std::memory_order_release);
+            consumed_packets.fetch_add(1, std::memory_order_release);
+            PublishConsumed(at);
         }
     }
 
@@ -215,6 +242,8 @@ private:
     u32 pending_size = 0;
     alignas(64) std::atomic<u64> published{0};
     alignas(64) std::atomic<u64> consumed{0};
+    std::atomic<u64> consumed_packets{0}; ///< packets stage B has run (NextPacket's numbers)
+    Gow3Wait::Event consumed_event;       ///< stage A sleeps on it (Drain, WaitForSpace)
     alignas(64) std::atomic<u32> wake{0};
     std::atomic<bool> sleeping{false};
     std::atomic<u32> stage_b_tid{0};

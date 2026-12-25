@@ -123,6 +123,7 @@ enum : std::uint32_t {
     FineFlips = 4,   ///< a late picture is shown within a quarter of a vblank (videoout driver)
     DeepQueue = 8,   ///< 32 submissions in flight instead of 8 (scheduler)
     LightFilter = 16, ///< anisotropic filtering of at most 2x (texture_cache.cpp): brought nothing
+    TwoThreads = 32, ///< with GOW3_DRAW_PIPE=try: draws are prepared on a second thread (gow3_two_threads.h)
 };
 inline std::atomic<std::uint32_t> active{[] {
     const char* env = std::getenv("GOW3_TUNE");
@@ -179,6 +180,8 @@ inline std::atomic<std::uint64_t> reduced_draws{0}, scene_draws{0};
 /// for host copies before a submission or fence, and for GPU ticks.
 inline std::atomic<std::uint64_t> sync_recording_ns{0}, host_copies_wait_ns{0}, tick_wait_ns{0},
     copy_threads_wait_ns{0}, host_copy_waits{0};
+/// Time the second drawing thread worked (vk_draw_pipe.h).
+inline std::atomic<std::uint64_t> draw_thread_ns{0};
 /// Likewise: for a free place among the submissions in flight, and for a display buffer to be free.
 inline std::atomic<std::uint64_t> submit_wait_ns{0}, display_wait_ns{0};
 /// Time the GPU worked on the game's submissions, and how many there were (vk_gpu_clock.h).

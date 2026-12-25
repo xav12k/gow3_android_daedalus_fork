@@ -491,6 +491,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .needs_unorm_fixup = instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
+        .fragment_contraction = [] {
+            const char* env = std::getenv("GOW3_FS_CONTRACT");
+            return !(env && env[0] == '0');
+        }(),
     };
 
     const auto driver_data = LoadDriverCache();

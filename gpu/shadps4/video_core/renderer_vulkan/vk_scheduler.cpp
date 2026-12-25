@@ -186,6 +186,11 @@ std::unique_ptr<RecordChunk> Scheduler::AcquireChunk() {
     return chunk;
 }
 
+namespace {
+/// WaitDeferredSignals sleeps on it; the signals may outlive the scheduler.
+Gow3Wait::Event deferred_signals_event;
+} // namespace
+
 void Scheduler::SignalAfterHostCopies(std::function<void()> signal) {
     if (!IsRecordingDeferred()) {
         WaitHostCopies();
@@ -198,6 +203,7 @@ void Scheduler::SignalAfterHostCopies(std::function<void()> signal) {
         Gow3Copy::AfterCopies([signal = std::move(signal), done = std::move(done)] {
             signal();
             done->fetch_add(1, std::memory_order_release);
+            deferred_signals_event.Notify();
         });
     });
     KickRecording(true);
@@ -211,11 +217,15 @@ void Scheduler::WaitDeferredSignals() {
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
     KickRecording(true);
-    Gow3Pause pause;
-    while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
-        // Helps the copy threads the signals wait for.
+    const auto signalled = [&] {
+        return deferred_signals_done->load(std::memory_order_acquire) >= issued;
+    };
+    while (!signalled()) {
+        // Helps the copy threads the signals wait for, again after every millisecond.
         Gow3Copy::WaitAsync();
-        pause();
+        if (!Gow3Wait::Spin(signalled)) {
+            deferred_signals_event.Wait(signalled, std::chrono::milliseconds(1));
+        }
     }
 }
 
@@ -224,10 +234,9 @@ void Scheduler::WaitHostCopies() {
         Gow3Stats::WaitTimer timer{Gow3Stats::host_copies_wait_ns};
         Gow3Stats::host_copy_waits.fetch_add(1, std::memory_order_relaxed);
         KickRecording(true);
-        Gow3Pause pause;
-        while (host_copies_done.load(std::memory_order_acquire) < host_copies_issued) {
-            pause();
-        }
+        Gow3Wait::SpinThenWait(host_copies_event, [this] {
+            return host_copies_done.load(std::memory_order_acquire) >= host_copies_issued;
+        });
     }
     Gow3Stats::WaitTimer timer{Gow3Stats::copy_threads_wait_ns};
     Gow3Copy::WaitAsync();
