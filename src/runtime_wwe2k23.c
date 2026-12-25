@@ -1303,11 +1303,10 @@ static void report_tasks(const char *when, int all) {
     static GameTask tasks[TASKS]; static uint32_t shown[TASKS]; static int shown_count;
     const int count=game_tasks(tasks);
     qsort(tasks,(size_t)count,sizeof(*tasks),by_function);
-    char line[280]; int length=0, kinds=0;
+    char line[280]; int length=0;
     printf("2K23 tasks: %s, %d\n",when,count);
     for (int i=0,same_ones;i<count;i+=same_ones) {
         for (same_ones=1;i+same_ones<count && tasks[i+same_ones].function==tasks[i].function;) ++same_ones;
-        ++kinds;
         length+=snprintf(line+length,sizeof(line)-(size_t)length,same_ones>1 ? " %x*%d" : " %x",tasks[i].function,same_ones);
         if (length>250 || i+same_ones>=count) { printf("2K23 tasks:%s\n",line); length=0; }
     }
