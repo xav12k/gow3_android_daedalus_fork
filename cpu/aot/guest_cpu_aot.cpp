@@ -1199,7 +1199,7 @@ int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestN
     if (sig != SIGSEGV || address >= null_limit.load(std::memory_order_relaxed) || !E.on || !t || t->null_run >= GUEST_CPU_NULL_RUN) return 0;
     auto* uc = static_cast<ucontext_t*>(ucontext);
     auto& m = uc->uc_mcontext;
-    if (!(m.pc >= E.so_lo && m.pc < E.so_hi) && !(address && TakesNull(t->host_fn))) return 0;
+    if (!(m.pc >= E.so_lo && m.pc < E.so_hi) && !TakesNull(t->host_fn)) return 0;
     // Not at the end of the guest stack (rsp: as the unit stored it last) or of the host's: a stack overflow must stop the game.
     FpsimdRecord* fp = Fpsimd(uc);
     if (address - t->s->gregs[RSP] + 0x100000 < 0x200000 || address - m.sp + 0x100000 < 0x200000 || !fp) return 0;
