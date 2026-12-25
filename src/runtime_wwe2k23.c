@@ -711,6 +711,9 @@ static void loop_hook(GuestRegs *regs) {
         steps=runtime_wwe2k23_steps(passed,(double)own,&behind);
         while (steps>1 && (double)own*steps>0.0501) --steps; /* a step of 1/30 s: once, at most */
         step=own*(float)steps;
+        if (steps>1) { /* a hair more than two times 1/60: the game's own 1/30 stays recognizable */
+            uint32_t bits; memcpy(&bits,&step,4); ++bits; memcpy(&step,&bits,4);
+        }
         memcpy(image+STEP_VALUE,&step,4);
     }
     written=step;

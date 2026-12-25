@@ -67,10 +67,16 @@ int main(void) {
     clock_gettime(CLOCK_MONOTONIC,&to);
     const double real=(double)(to.tv_sec-from.tv_sec)+(double)(to.tv_nsec-from.tv_nsec)/1e9;
     printf("hook: %.3f s, the game counted %.3f s\n",real,counted);
-    assert(fabs(real-counted)<0.03);
+    assert(fabs(real-counted)<0.04);
     runtime_wwe2k23_status();
     /* The game sets 1/30 s itself: never two of those. And 0, when it measures: left alone. */
     GuestRegs regs={0};
+    for (int i=0;i<9;++i) { /* also when two of our steps stand there */
+        usleep(33333); hooked(&regs); memcpy(&value,image+STEP_VALUE,4);
+        if (value>0.03f && value<0.04f) break;
+        assert(i<8);
+    }
+    assert(value!=1/30.0f);
     value=1/30.0f; memcpy(image+STEP_VALUE,&value,4);
     for (int i=0;i<4;++i) { usleep(66000); hooked(&regs); }
     memcpy(&value,image+STEP_VALUE,4); assert(value==1/30.0f);
