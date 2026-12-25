@@ -165,16 +165,29 @@ static void unpacked_hook(GuestRegs *regs) {
     unpack_failed=!well && atomic_load_explicit(&unpacked_well,memory_order_relaxed)>=50 ? regs->gpr[GUEST_R12] : 0;
     regs->rip=(uintptr_t)image+UNPACKED_NEXT;
 }
+/* Whether data of this type has to start with the letters of the type. Three types are known; for the others it
+ * holds after four resources did and none did not. */
+static int lettered_type(uint32_t type, uint32_t start) {
+    static struct { atomic_uint type, with, without; } known[64];
+    if (type==FOURCC('M','D','L','!') || type==FOURCC('M','T','L','s') || type==FOURCC('T','E','X','!')) return 1;
+    for (int i=0;i<64;++i) {
+        unsigned expected=0;
+        if (atomic_load(&known[i].type)!=type && !atomic_compare_exchange_strong(&known[i].type,&expected,type) && expected!=type) continue;
+        if (start==type) { atomic_fetch_add(&known[i].with,1); return 1; }
+        const int lettered=atomic_load(&known[i].with)>=4 && !atomic_load(&known[i].without);
+        if (!lettered) atomic_fetch_add(&known[i].without,1);
+        return lettered;
+    }
+    return 0;
+}
 static void reader_hook(GuestRegs *regs) {
     const uint64_t request=regs->gpr[GUEST_R12];
     uint64_t data, type_info; uint32_t type, start=0;
     memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
     memcpy(&type_info,(const void *)(uintptr_t)(request+REQUEST_TYPE),8);
     memcpy(&type,(const void *)(uintptr_t)type_info,4);
-    /* These types are known to start with their own letters. */
-    const int lettered=type==FOURCC('M','D','L','!') || type==FOURCC('M','T','L','s') || type==FOURCC('T','E','X','!');
     if (data) memcpy(&start,(const void *)(uintptr_t)data,4);
-    const char *why=unpack_failed==request ? "unpacking failed" : lettered && start!=type ? "wrong start" : NULL;
+    const char *why=unpack_failed==request ? "unpacking failed" : lettered_type(type,start) && start!=type ? "wrong start" : NULL;
     unpack_failed=0;
     if (why) {
         note_skipped(type,why);

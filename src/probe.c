@@ -534,7 +534,7 @@ static void dump_frames(ucontext_t *uc) {
 /* Where the threads of the game are, for the status lines (the game goes on). The signal handler of every thread
  * fills one record, the status thread prints them. */
 enum { STACKS=256, STACK_FRAMES=20 };
-typedef struct { atomic_int ready; char name[17]; void *function; uint64_t args[4]; int depth; uint64_t frames[STACK_FRAMES]; } ThreadStack;
+typedef struct { atomic_int ready; char name[17]; void *function; uint64_t args[4]; int depth; uint64_t frames[STACK_FRAMES]; int tid; GuestRegs regs; } ThreadStack;
 static ThreadStack thread_stacks[STACKS];
 static atomic_uint thread_stack_count;
 static atomic_int short_stacks;
@@ -546,6 +546,7 @@ static void short_stack(ucontext_t *uc) {
     if (index>=STACKS) return;
     ThreadStack *s=&thread_stacks[index];
     prctl(PR_GET_NAME,(unsigned long)s->name,0,0,0);
+    s->tid=(int)syscall(SYS_gettid); s->regs=regs;
     s->function=guest_cpu_current_host_function();
     s->args[0]=regs.gpr[GUEST_RDI]; s->args[1]=regs.gpr[GUEST_RSI]; s->args[2]=regs.gpr[GUEST_RDX]; s->args[3]=regs.gpr[GUEST_R10];
     uintptr_t rip=(uintptr_t)regs.rip, rbp=(uintptr_t)regs.gpr[GUEST_RBP];
@@ -566,6 +567,48 @@ static const char *function_name(const void *function) {
 }
 static int same_place(const ThreadStack *a, const ThreadStack *b) {
     return a->function==b->function && a->depth==b->depth && !memcmp(a->frames,b->frames,sizeof(a->frames[0])*(size_t)a->depth);
+}
+/* A thread that stays in the same function of the game without calling anything runs in circles. Asks it 12 more
+ * times for the places it passes, then prints its registers, what they point at and the whole function. */
+static void report_spinning(const ThreadStack *first) {
+    enum { TIMES=12 };
+    uint64_t places[TIMES+1]; int count=1;
+    ThreadStack last=*first;
+    places[0]=first->frames[0];
+    for (int time=0;time<TIMES;++time) {
+        memset(&thread_stacks[0],0,sizeof(thread_stacks[0]));
+        atomic_store(&thread_stack_count,0);
+        atomic_store(&short_stacks,1);
+        syscall(SYS_tgkill,getpid(),first->tid,SIGUSR2);
+        struct timespec pause={0,30000000}; nanosleep(&pause,NULL);
+        atomic_store(&short_stacks,0);
+        const ThreadStack *s=&thread_stacks[0];
+        if (!atomic_load(&s->ready) || s->tid!=first->tid) continue;
+        if (s->function || s->depth!=first->depth || memcmp(s->frames+1,first->frames+1,sizeof(s->frames[0])*(size_t)(s->depth-1))) return; /* it moves on */
+        int k=0;
+        while (k<count && places[k]!=s->frames[0]) ++k;
+        if (k==count) places[count++]=s->frames[0];
+        last=*s;
+    }
+    static const char *const names_of[GUEST_GPRS]={"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"};
+    uint64_t low=places[0], high=places[0];
+    printf("Status: %s runs in circles at",first->name);
+    for (int k=0;k<count;++k) { printf(" %llx",(unsigned long long)places[k]); if (places[k]<low) low=places[k]; if (places[k]>high) high=places[k]; }
+    printf(", called from");
+    for (int d=1;d<first->depth && !(first->frames[d]>>32);++d) printf(" %llx",(unsigned long long)first->frames[d]);
+    printf("\n ");
+    for (int r=0;r<GUEST_GPRS;++r) printf(" %s=%llx",names_of[r],(unsigned long long)last.regs.gpr[r]);
+    printf("\n");
+    fflush(stdout);
+    if (high>=0x5120000 || low<0x1000) return; /* not in the game itself */
+    for (int r=0;r<GUEST_GPRS;++r) if (r!=4 && r!=5) crash_dump(names_of[r],last.regs.gpr[r],0x20,0x100);
+    crash_dump("frame",last.regs.gpr[GUEST_RBP],0x1c0,0x200);
+    static uint64_t shown_from, shown_to; /* two workers often hang at the same place */
+    if (low>=shown_from && high<shown_to) return;
+    shown_from=(low-0xa00) & ~UINT64_C(63); shown_to=high+0x500;
+    crash_code_rows("CODEW",shown_from,shown_to);
+    for (int d=1;d<first->depth && d<4;++d)
+        if (!(first->frames[d]>>32) && first->frames[d]>=0x500) crash_code_rows("CODEW",(first->frames[d]-0x400) & ~UINT64_C(63),first->frames[d]+0x140);
 }
 /* Asks the threads (all, or only the main and the render thread) and prints them, those at the same place together.
  * `code`: also the code around every new place. */
@@ -607,6 +650,9 @@ static void report_threads(int all, int code) {
     }
     fflush(stdout);
     if (!code) return;
+    static ThreadStack busy[6]; int busy_count=0;
+    for (unsigned i=0;i<count && busy_count<6;++i)
+        if (atomic_load(&thread_stacks[i].ready) && !thread_stacks[i].function && !(thread_stacks[i].frames[0]>>32)) busy[busy_count++]=thread_stacks[i];
     for (int important=1;important>=0;--important) for (unsigned i=0;i<count;++i) {
         const ThreadStack *s=&thread_stacks[i];
         if (!atomic_load(&s->ready) || important!=(!strcmp(s->name,"MainThread") || !strcmp(s->name,"CRenderThread"))) continue;
@@ -620,6 +666,7 @@ static void report_threads(int all, int code) {
             crash_code_rows(important ? "CODEW" : "CODE64",from,from+576);
         }
     }
+    for (int i=0;i<busy_count;++i) report_spinning(&busy[i]);
 }
 static void thread_dump(int sig, siginfo_t *info, void *context) {
     (void)sig; (void)info;
