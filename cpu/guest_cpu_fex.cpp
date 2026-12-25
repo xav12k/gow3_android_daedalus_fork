@@ -3,6 +3,7 @@
 // guest CPU state. Host functions are reached from the guest through stubs that end in `syscall`
 // (dispatched by HandleSyscall below); guest functions are called with Context::HandleCallback.
 #include "guest_cpu.h"
+#include "null_access.h"
 
 #include <Common/Config.h>
 #include <Common/HostFeatures.h>
@@ -107,6 +108,7 @@ struct GuestThread {
     uintptr_t callret_alloc;
     uintptr_t stack_top;
     unsigned depth;
+    unsigned null_run; // accesses to missing objects since the last call of a host function
 };
 thread_local GuestThread* self;
 std::mutex threads_lock;
@@ -195,6 +197,9 @@ public:
         auto& s = frame->State;
         const uint64_t rip = s.rip;
         const uint64_t offset = rip - reinterpret_cast<uintptr_t>(stubs);
+        if (self) {
+            self->null_run = 0;
+        }
         if (offset < StubBytes && offset % StubSize == SyscallOffset) {
             void* fn = stub_functions[offset / StubSize];
             if (!fn) {
@@ -278,6 +283,23 @@ FpsimdRecord* Fpsimd(ucontext_t* uc) {
         at += size;
     }
     return nullptr;
+}
+
+std::atomic<uintptr_t> null_limit;
+// Places (host code, or the return address of a call) where a missing object was used before.
+std::array<std::atomic<uintptr_t>, 4096> null_places;
+bool NewNullPlace(uintptr_t place) {
+    for (size_t i = 0; i < 64; ++i) {
+        auto& entry = null_places[(place / 4 + i) % null_places.size()];
+        uintptr_t known = entry.load(std::memory_order_relaxed);
+        if (known == place || (!known && !entry.compare_exchange_strong(known, place) && known == place)) {
+            return false;
+        }
+        if (!known) {
+            return true;
+        }
+    }
+    return false;
 }
 
 uint64_t ReadGuest(uintptr_t address) {
@@ -531,6 +553,91 @@ int guest_cpu_handle_fault(int sig, siginfo_t* info, void* ucontext) {
         }
     }
     return 0;
+}
+
+void guest_cpu_allow_null(uintptr_t limit) {
+    null_limit.store(limit, std::memory_order_relaxed);
+}
+
+int guest_cpu_handle_null(int sig, const siginfo_t* info, void* ucontext, GuestNullNote note) {
+    const uintptr_t limit = null_limit.load(std::memory_order_relaxed);
+    const auto address = reinterpret_cast<uintptr_t>(info->si_addr);
+    GuestThread* t = self;
+    if (sig != SIGSEGV || address >= limit || !t || t->null_run >= GUEST_CPU_NULL_RUN) {
+        return 0;
+    }
+    auto* uc = static_cast<ucontext_t*>(ucontext);
+    auto& m = uc->uc_mcontext;
+    auto* frame = t->thread->CurrentFrame;
+    if (!ctx->IsAddressInCodeBuffer(t->thread, m.pc)) {
+        // A call (or a jump at the end of a function) to an address without code. It goes on at the return address.
+        auto& fault = frame->SynchronousFaultData;
+        auto& s = frame->State;
+        const auto& config = delegator.GetConfig();
+        const uint64_t target = s.rip;
+        // The JIT stored all guest registers, then its dispatcher read address 0 (GuestSignal_SIGSEGV).
+        const bool stored = fault.FaultToTopAndGeneratedException && fault.Signal == SIGSEGV && target < limit;
+        // An empty entry of the JIT's block table matches address 0, so generated code itself went to host address 0
+        // (TMP1: 0 for a jump, for a call where it returns to; TMP2: the host code of the entry; x28: the frame).
+        const bool live = !m.pc && !m.regs[1] && m.regs[28] == reinterpret_cast<uintptr_t>(frame) &&
+                          (!m.regs[0] || (m.regs[0] == m.regs[30] && ctx->IsAddressInCodeBuffer(t->thread, m.regs[0])));
+        if (address || (!stored && !live)) {
+            return 0;
+        }
+        using namespace FEXCore::X86State;
+        const auto reg = [&](unsigned i) -> decltype(auto) {
+            return live ? reinterpret_cast<uint64_t&>(m.regs[config.SRAGPRMapping[i]]) : s.gregs[i];
+        };
+        uint64_t& rsp = reg(REG_RSP);
+        const uint64_t back = ReadGuest(rsp);
+        if (!handler.QueryGuestExecutableRange(t->thread, back).Size) {
+            return 0;
+        }
+        uint64_t& predicted = live ? reinterpret_cast<uint64_t&>(m.regs[25]) : s.callret_sp;
+        if (ReadGuest(predicted) == back) {
+            predicted += 16;
+        }
+        rsp += 8;
+        reg(REG_RAX) = 0;
+        s.rip = back;
+        fault.FaultToTopAndGeneratedException = false;
+        m.regs[1] = 0; // no single step
+        m.pc = live ? config.AbsoluteLoopTopAddress : config.AbsoluteLoopTopAddressFillSRA;
+        ++t->null_run;
+        if (NewNullPlace(back)) {
+            GuestRegs regs;
+            for (unsigned i = 0; i < GUEST_GPRS; ++i) {
+                regs.gpr[i] = reg(i);
+            }
+            regs.rip = back;
+            note(&regs, live ? 0 : target, 1);
+        }
+        return 1;
+    }
+    FpsimdRecord* fp = Fpsimd(uc);
+    if (!fp) {
+        return 0;
+    }
+    uint32_t op;
+    std::memcpy(&op, reinterpret_cast<const void*>(m.pc), sizeof(op));
+    NullAccessRegs r;
+    std::memcpy(r.x, m.regs, sizeof(m.regs));
+    r.x[31] = m.sp;
+    std::memcpy(r.v, fp->v, sizeof(r.v));
+    if (!null_access(op, &r)) {
+        return 0;
+    }
+    ++t->null_run;
+    if (NewNullPlace(m.pc)) {
+        GuestRegs regs;
+        guest_cpu_signal_regs(ucontext, &regs);
+        note(&regs, address, 0);
+    }
+    std::memcpy(m.regs, r.x, sizeof(m.regs));
+    m.sp = r.x[31];
+    std::memcpy(fp->v, r.v, sizeof(r.v));
+    m.pc += 4;
+    return 1;
 }
 
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) {

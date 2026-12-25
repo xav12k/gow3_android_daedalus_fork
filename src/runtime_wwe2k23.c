@@ -19,7 +19,13 @@
  * Models with damaged materials: 0x2def330 (model, materials) looks for the closing chunk of the
  * materials without an end check, so it never returns when that resource failed. The next call,
  * 0x2defea0, gets a second resource. Both return at once without a resource (rsi 0): the hooks at
- * their starts take that way for resources that were left out. */
+ * their starts take that way for resources that were left out.
+ *
+ * Wrestlers without a skeleton: 0xf88430 copies 22 bone matrices through a table of pointers, which are
+ * null when the model was left out. The hook does the copy and gives missing bones the identity matrix.
+ *
+ * More code expects the resources that are left out. From the first one on, missing objects read as zeros
+ * (runtime_allow_null), and the log names each place. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "guest_cpu.h"
@@ -57,6 +63,12 @@
 #define CHUNK_LOW 0x2df07a0u
 #define CHUNK_HIGH 0x2df0612u
 #define MODEL_RETURN 0x2df23a7u /* add rsp,0xb8; pops; ret */
+/* Copy of a wrestler (rbx) to r14: the loop over the bones. */
+#define BONES 0xf88576u         /* mov rax,-0xb0: the start of the loop */
+#define BONES_NEXT 0xf885cdu    /* behind it; sets rcx anew */
+#define BONE_TABLE 0x398
+#define BONE_COPIES 0x190
+#define BONE_COUNT 22
 /* Functions that take a model (rdi) and a resource for it (rsi, may be 0). */
 #define SET_MATERIALS 0x2def330u
 #define SET_SECOND 0x2defea0u
@@ -89,6 +101,15 @@ static const unsigned char set_second_bytes[]={
 };
 static const unsigned char model_return_bytes[]={0x48,0x81,0xc4,0xb8,0x00,0x00,0x00, 0x5b, 0x41,0x5c, 0x41,0x5d, 0x41,0x5e, 0x41,0x5f, 0x5d, 0xc3};
 
+static const unsigned char bones_bytes[]={
+    0x48,0xc7,0xc0,0x50,0xff,0xff,0xff,0x48,0x8b,0x8b,0x98,0x03,0x00,0x00,0x48,0x8b,
+    0x8c,0x01,0xb0,0x00,0x00,0x00,0xc5,0xf8,0x10,0x01,0xc4,0xc1,0x78,0x11,0x84,0xc6,
+    0x10,0x07,0x00,0x00,0xc5,0xf8,0x10,0x41,0x10,0xc4,0xc1,0x78,0x11,0x84,0xc6,0x20,
+    0x07,0x00,0x00,0xc5,0xf8,0x10,0x41,0x20,0xc4,0xc1,0x78,0x11,0x84,0xc6,0x30,0x07,
+    0x00,0x00,0xc5,0xf8,0x10,0x41,0x30,0xc4,0xc1,0x78,0x11,0x84,0xc6,0x40,0x07,0x00,
+    0x00,0x48,0x83,0xc0,0x08,0x75,0xb0,0x8b,0x83,0x28,0x07,0x00,0x00,0xb9,0xa0,0x27,
+    0x00,0x00
+};
 static const unsigned char site_bytes[]={
     0x4d,0x85,0xf6, 0x74,0x5d,                      /* test r14,r14; je 0xce6f9e */
     0x41,0x8b,0x96,0xc4,0x00,0x00,0x00,             /* mov edx,[r14+0xc4] */
@@ -170,6 +191,7 @@ static _Thread_local uint64_t unpack_failed; /* the request, or 0 */
 static atomic_uint unpacked_well, skipped;
 /* Notes a resource that is left out: all of the first ones, then every hundredth. */
 static void note_skipped(uint32_t type, const char *why) {
+    runtime_allow_null();
     const unsigned count=atomic_fetch_add(&skipped,1)+1;
     if (count>40 && count%100) return;
     char letters[5]={0};
@@ -313,6 +335,24 @@ static void set_second_hook(GuestRegs *regs) {
     if (find_failed(regs->gpr[GUEST_RSI])) { note_without("second resource"); regs->gpr[GUEST_RSI]=0; }
     start_function(regs,SET_SECOND);
 }
+static void bones_hook(GuestRegs *regs) {
+    static const float identity[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    uint64_t table; int missing=0;
+    memcpy(&table,(const void *)(uintptr_t)(regs->gpr[GUEST_RBX]+BONE_TABLE),8);
+    for (int i=0;i<BONE_COUNT;++i) {
+        uint64_t bone=0;
+        if (table) memcpy(&bone,(const void *)(uintptr_t)(table+(uint64_t)i*8),8);
+        missing+=!bone;
+        memcpy((void *)(uintptr_t)(regs->gpr[GUEST_R14]+BONE_COPIES+(uint64_t)i*64),bone ? (const void *)(uintptr_t)bone : identity,64);
+    }
+    static atomic_uint times;
+    if (missing && atomic_fetch_add(&times,1)<10) {
+        printf("2K23 damaged data: wrestler without %d of %d bones\n",missing,BONE_COUNT);
+        fflush(stdout);
+    }
+    regs->gpr[GUEST_RAX]=0;
+    regs->rip=(uintptr_t)image+BONES_NEXT;
+}
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
@@ -327,4 +367,6 @@ void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
         same(SET_MATERIALS,set_materials_bytes,sizeof(set_materials_bytes)) && same(SET_SECOND,set_second_bytes,sizeof(set_second_bytes)) &&
         guest_cpu_hook((uintptr_t)base+SET_MATERIALS,4,set_materials_hook) && guest_cpu_hook((uintptr_t)base+SET_SECOND,4,set_second_hook);
     printf("2K23 fixes: damaged data check %s\n",data ? "installed" : "not installed");
+    printf("2K23 fixes: missing bones %s\n",same(BONES,bones_bytes,sizeof(bones_bytes)) &&
+           guest_cpu_hook((uintptr_t)base+BONES,7,bones_hook) ? "installed" : "not installed");
 }

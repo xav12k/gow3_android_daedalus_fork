@@ -30,6 +30,7 @@ void guest_cpu_thread_end(void) {}
 uintptr_t guest_cpu_return_address(uintptr_t native) { return native; }
 uintptr_t guest_cpu_stack_pointer(void) { return (uintptr_t)__builtin_frame_address(0); }
 int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { (void)address; (void)size; (void)hook; return 0; }
+void guest_cpu_allow_null(uintptr_t limit) { (void)limit; }
 uint64_t guest_cpu_tsc(void) { return __rdtsc(); }
 #ifndef _WIN32
 void guest_cpu_set_gs(void *base) {
@@ -46,6 +47,9 @@ int guest_cpu_signal_regs(const void *ucontext, GuestRegs *regs) {
 }
 uintptr_t guest_cpu_host_pc(const void *ucontext) { return (uintptr_t)((const ucontext_t *)ucontext)->uc_mcontext.gregs[REG_RIP]; }
 int guest_cpu_handle_fault(int sig, siginfo_t *info, void *ucontext) { (void)sig; (void)info; (void)ucontext; return 0; }
+int guest_cpu_handle_null(int sig, const siginfo_t *info, void *ucontext, GuestNullNote note) {
+    (void)sig; (void)info; (void)ucontext; (void)note; return 0;
+}
 uint64_t guest_cpu_tsc_frequency(void) {
     static uint64_t hz;
     if (!hz) {

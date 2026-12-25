@@ -115,6 +115,8 @@ uintptr_t runtime_audio3d_resolve(const char *name);
 uintptr_t runtime_images_resolve(const char *name);
 /* Fixes for WWE 2K23 in its loaded image (code: the executable part), before the game starts. */
 void runtime_wwe2k23_install(unsigned char *image, uint64_t code_size);
+/* From now on the game may use missing objects (null pointers): they read as zeros. For damaged game data. */
+void runtime_allow_null(void);
 void runtime_audio3d_report(void);
 void runtime_audio_report(void);
 uintptr_t runtime_pad_resolve(const char *name);

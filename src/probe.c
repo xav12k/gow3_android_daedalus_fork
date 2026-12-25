@@ -317,7 +317,37 @@ static int unaligned_ordered_access(int sig, const siginfo_t *info, void *contex
 #else
 static int unaligned_ordered_access(int sig, const siginfo_t *info, void *context) { (void)sig; (void)info; (void)context; return 0; }
 #endif
+/* The game used an object that is missing (guest_cpu_allow_null). Guest code was interrupted, so no lock of the
+ * port is held and snprintf is fine. Each place of the game's code is reported once, 200 at most. */
+static void missing_object(const GuestRegs *regs, uintptr_t address, int call) {
+    enum { PLACES=200 };
+    static _Atomic uint64_t places[PLACES];
+    const uint64_t place=regs->rip-(uint64_t)(uintptr_t)image;
+    int number=0;
+    for (;;++number) {
+        uint64_t known=0;
+        if (number==PLACES) return;
+        if (atomic_compare_exchange_strong(&places[number],&known,place)) break;
+        if (known==place) return;
+    }
+    uint64_t callers[4]={0}, frame=regs->gpr[GUEST_RBP];
+    for (int i=0;i<4;++i) {
+        uint64_t pair[2];
+        if (frame<0x100000 || crash_copy(pair,frame,16)) break;
+        callers[i]=pair[1]-(uint64_t)(uintptr_t)image;
+        if (callers[i]>=0x10000000) callers[i]=0;
+        if (pair[0]<=frame) break;
+        frame=pair[0];
+    }
+    char line[256];
+    const int n=snprintf(line,sizeof(line),"Missing object %d: %s 0x%lx at offset 0x%lx, called from %lx %lx %lx %lx\n",number+1,
+                         call ? "call of" : "access to",(unsigned long)address,(unsigned long)place,(unsigned long)callers[0],
+                         (unsigned long)callers[1],(unsigned long)callers[2],(unsigned long)callers[3]);
+    ssize_t written_=write(2,line,(size_t)n); (void)written_;
+}
 static void fault(int sig, siginfo_t *info, void *context) {
+    /* Objects that are missing because the game's data is damaged. */
+    if (guest_cpu_handle_null(sig,info,context,missing_object)) return;
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && gow3gpu_handle_fault(context, info->si_addr)) return;
     /* Faults the guest CPU itself raises (JIT bookkeeping) are handled and resumed. */
