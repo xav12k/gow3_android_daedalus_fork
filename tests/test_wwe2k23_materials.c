@@ -13,6 +13,8 @@ unsigned gow3gpu_frame_limit(void) { return 30; }
 void gow3gpu_cap_frame_rate(unsigned fps) { (void)fps; }
 int gow3gpu_renderer_at_30(void) { return 0; }
 void runtime_file_totals(uint64_t *count, uint64_t *bytes) { *count=*bytes=0; }
+unsigned runtime_cond_wake_all(void) { return 0; }
+void runtime_print_code(uint64_t from, uint64_t to) { (void)from; (void)to; }
 unsigned runtime_pad_press_count(void) { return 0; }
 void runtime_allow_null(void) {}
 const char *runtime_file_user_dir(void) { return folder; }

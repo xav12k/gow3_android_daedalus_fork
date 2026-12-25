@@ -23,6 +23,7 @@ class Android3NativeTests(unittest.TestCase):
             (cc, '-std=c11', ['tests/test_services.c']),
             (cc, '-std=c11', ['tests/test_wwe2k23_clock.c', '-lm']),
             (cc, '-std=c11', ['tests/test_wwe2k23_materials.c', '-lm']),
+            (cc, '-std=c11', ['tests/test_stuck_loading.c', '-lm']),
         ]
         with tempfile.TemporaryDirectory() as directory:
             for index, (compiler, standard, sources) in enumerate(cases):

@@ -17,6 +17,8 @@ unsigned gow3gpu_frame_limit(void) { return the_limit; }
 void gow3gpu_cap_frame_rate(unsigned fps) { the_cap=fps; }
 int gow3gpu_renderer_at_30(void) { return told_30; }
 void runtime_file_totals(uint64_t *count, uint64_t *bytes) { *count=bytes_read>>16; *bytes=bytes_read; }
+unsigned runtime_cond_wake_all(void) { return 0; }
+void runtime_print_code(uint64_t from, uint64_t to) { (void)from; (void)to; }
 unsigned runtime_pad_press_count(void) { return presses; }
 
 static const double Step=1/60.0;

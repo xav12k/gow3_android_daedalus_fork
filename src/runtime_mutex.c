@@ -7,6 +7,8 @@
 #include <pthread.h>
 #include <errno.h>
 #include <time.h>
+#include <stdatomic.h>
+#include <sched.h>
 typedef struct { int type, protocol, ceiling; } GuestAttr;
 typedef struct { pthread_mutex_t native; } GuestMutex;
 static size_t created, locks, unlocks;
@@ -199,19 +201,51 @@ static ABI int32_t cond_destroy(GuestCond **cond) {
     if (!e) { free(*cond); *cond = NULL; }
     return orbis_error(e);
 }
+/* Who waits on a condition now, for runtime_cond_wake_all(): a place per waiting thread. The lowest bit is set while that
+ * function uses the condition; the waiter does not go on (and nobody destroys the condition) before it is gone. */
+enum { WAITERS=512 };
+static _Atomic uintptr_t waiters[WAITERS];
+static _Atomic uintptr_t *waiter_place(void) {
+    static atomic_uint taken;
+    static _Thread_local _Atomic uintptr_t *place;
+    static _Thread_local int asked;
+    if (!asked) {
+        asked=1;
+        const unsigned number=atomic_fetch_add(&taken,1);
+        if (number<WAITERS) place=&waiters[number];
+    }
+    return place;
+}
+static int native_wait(GuestCond *cond, GuestMutex *mutex, const struct timespec *end) {
+    _Atomic uintptr_t *place=waiter_place();
+    if (place) atomic_store(place,(uintptr_t)cond);
+    const int e=end ? pthread_cond_timedwait(&cond->native,&mutex->native,end) : pthread_cond_wait(&cond->native,&mutex->native);
+    for (uintptr_t mine=(uintptr_t)cond; place && !atomic_compare_exchange_weak(place,&mine,0); mine=(uintptr_t)cond) sched_yield();
+    return e;
+}
+unsigned runtime_cond_wake_all(void) {
+    unsigned count=0;
+    for (unsigned i=0;i<WAITERS;++i) {
+        uintptr_t cond=atomic_load(&waiters[i]);
+        if (!cond || (cond & 1) || !atomic_compare_exchange_strong(&waiters[i],&cond,cond | 1)) continue;
+        if (!pthread_cond_broadcast(&((GuestCond *)cond)->native)) ++count;
+        atomic_store(&waiters[i],cond);
+    }
+    return count;
+}
 static ABI int32_t cond_wait(GuestCond **cond, GuestMutex **mutex) {
     int32_t e = ensure_cond(cond);
     if (e) return e;
     if (!mutex || (uintptr_t)*mutex < 3) return orbis_error(EINVAL);
     ++waits;
-    return orbis_error(pthread_cond_wait(&(*cond)->native, &(*mutex)->native));
+    return orbis_error(native_wait(*cond, *mutex, NULL));
 }
 static int32_t cond_wait_until(GuestCond **cond, GuestMutex **mutex, const struct timespec *end) {
     int32_t e = ensure_cond(cond);
     if (e) return e;
     if (!mutex || (uintptr_t)*mutex < 3 || !end) return orbis_error(EINVAL);
     ++waits;
-    return timed_error(pthread_cond_timedwait(&(*cond)->native, &(*mutex)->native, end));
+    return timed_error(native_wait(*cond, *mutex, end));
 }
 static ABI int32_t cond_timedwait(GuestCond **cond, GuestMutex **mutex, uint32_t usec) {
     struct timespec end;

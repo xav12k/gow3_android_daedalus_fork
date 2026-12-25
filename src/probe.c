@@ -284,6 +284,7 @@ static void crash_code_rows(const char *label, uint64_t from, uint64_t to) {
         ssize_t w_=write(2,line,(size_t)n); (void)w_;
     }
 }
+void runtime_print_code(uint64_t from, uint64_t to) { fflush(stdout); crash_code_rows("CODE64",from,to); }
 static void crash_code(uint64_t offset) {
     crash_code_rows("CODEW",offset>0x1000 ? (offset-0x1000) & ~UINT64_C(63) : 0,offset+0x2400);
 }

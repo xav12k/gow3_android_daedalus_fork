@@ -224,7 +224,7 @@ void Liverpool::Process(std::stop_token stoken) {
                 } else if (++rounds_waiting > 64 && Gow3Tune::On(Gow3Tune::RestingThread)) {
                     WaitForLabels();
                 } else if (rounds_waiting > 16 && waited_for.address &&
-                           Gow3Tune::On(Gow3Tune::CoolWaits) && CanRest()) {
+                           Gow3Tune::InMatch(Gow3Tune::CoolWaits) && CanRest()) {
                     RestForLabels();
                 }
                 waited_for = {}; // queues that still wait set it again
@@ -351,7 +351,7 @@ Gow3Labels::Deferred deferred_labels;
 
 /// Notes the label of an event that is about to be deferred; 0 when its value is only known at the end.
 u64 DeferLabel(DataSelect select, VAddr address, u64 value) {
-    if (Vulkan::DrawPipe::OnStageB() || !Gow3Tune::On(Gow3Tune::AsyncLabels) ||
+    if (Vulkan::DrawPipe::OnStageB() || !Gow3Tune::InMatch(Gow3Tune::AsyncLabels) ||
         (select != DataSelect::Data32Low && select != DataSelect::Data64)) {
         return 0;
     }
@@ -1831,7 +1831,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             // gow3: like the end-of-pipe events of the graphics queue (RunEventWriteEop): written by the
             // recording thread after the copies queued before it. (The pipe was drained before this packet.)
-            if (rasterizer && Gow3Tune::On(Gow3Tune::AsyncLabels) &&
+            if (rasterizer && Gow3Tune::InMatch(Gow3Tune::AsyncLabels) &&
                 !Gow3Toggle::Disabled(Gow3Toggle::RecorderFences)) {
                 const auto select = release_mem->data_sel.Value();
                 if (const u64 label = DeferLabel(select, release_mem->Address<VAddr>(), release_mem->DataQWord())) {

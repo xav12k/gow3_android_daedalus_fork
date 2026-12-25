@@ -39,6 +39,10 @@
 #include "runtime.h"
 #include "guest_cpu.h"
 #include "../gpu/gow3gpu.h"
+#ifdef __linux__
+#include <sys/uio.h>
+#include <unistd.h>
+#endif
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -1257,6 +1261,90 @@ static void follow_the_clock(void) {
     printf("2K23 time: in a match the physics follow the clock from 20 pictures per second on: %s\n",installed ? "installed" : "not installed");
     if (installed) redirect_readers();
 }
+/* The steps of the game: its main loop goes through a list and calls every object in it once per picture (0x2dbf910). When the
+ * loading of a match stops, one of them waits for something. The list tells which ones there are, their numbers what they are
+ * at. Read from the thread of the status lines while the game changes the list, so every read may fail. */
+enum { TASK_LIST=0x511e728, TASK_FIRST=0x18, TASK_END=0x38, NODE_NEXT=8, NODE_OBJECT=0x18, TASK_CALL=0x10, TASK_ON=0x1c,
+    TASKS=400, TASK_WORDS=40 };
+typedef struct { uint32_t function, words[TASK_WORDS]; uint64_t object; } GameTask;
+static int copy_from(uint64_t address, void *to, size_t size) {
+#ifdef __linux__
+    struct iovec here={to,size}, there={(void *)(uintptr_t)address,size};
+    return address>=0x1000 && process_vm_readv(getpid(),&here,1,&there,1,0)==(ssize_t)size;
+#else
+    (void)address; (void)to; (void)size;
+    return 0;
+#endif
+}
+static int game_tasks(GameTask *tasks) {
+    uint64_t list, node; int count=0;
+    memcpy(&list,image+TASK_LIST,8);
+    if (!list || !copy_from(list+TASK_FIRST,&node,8)) return 0;
+    for (int seen=0;seen<4096 && count<TASKS && node!=list+TASK_END;++seen) {
+        uint64_t words[(NODE_OBJECT+8)/8], table, function;
+        if (!copy_from(node,words,sizeof(words))) break;
+        node=words[NODE_NEXT/8];
+        GameTask *t=&tasks[count]; t->object=words[NODE_OBJECT/8];
+        if (!t->object || !copy_from(t->object,t->words,sizeof(t->words))) continue;
+        memcpy(&table,t->words,8);
+        if (table-(uintptr_t)image>=code_size || !copy_from(table+TASK_CALL,&function,8) || function-(uintptr_t)image>=code_size) continue;
+        if (!(t->words[TASK_ON/4] & 0xff)) continue;
+        t->function=(uint32_t)(function-(uintptr_t)image);
+        ++count;
+    }
+    return count;
+}
+static int by_function(const void *a, const void *b) {
+    const uint32_t x=((const GameTask *)a)->function, y=((const GameTask *)b)->function;
+    return (x>y)-(x<y);
+}
+/* A few short lines with the functions, for the copied log; with `all` every number and the code, for the full one. */
+static void report_tasks(const char *when, int all) {
+    static GameTask tasks[TASKS]; static uint32_t shown[TASKS]; static int shown_count;
+    const int count=game_tasks(tasks);
+    qsort(tasks,(size_t)count,sizeof(*tasks),by_function);
+    char line[280]; int length=0, kinds=0;
+    printf("2K23 tasks: %s, %d\n",when,count);
+    for (int i=0,same_ones;i<count;i+=same_ones) {
+        for (same_ones=1;i+same_ones<count && tasks[i+same_ones].function==tasks[i].function;) ++same_ones;
+        ++kinds;
+        length+=snprintf(line+length,sizeof(line)-(size_t)length,same_ones>1 ? " %x*%d" : " %x",tasks[i].function,same_ones);
+        if (length>250 || i+same_ones>=count) { printf("2K23 tasks:%s\n",line); length=0; }
+    }
+    for (int i=0;all && i<count;++i) {
+        printf("2K23 task: %x at %llx:",tasks[i].function,(unsigned long long)tasks[i].object);
+        for (int k=2;k<TASK_WORDS;++k) printf(" %x",tasks[i].words[k]);
+        printf("\n");
+        int k=0; while (k<shown_count && shown[k]!=tasks[i].function) ++k;
+        if (k<shown_count || shown_count==TASKS) continue;
+        shown[shown_count++]=tasks[i].function;
+        const uint64_t from=tasks[i].function & ~UINT64_C(63);
+        runtime_print_code(from,from+0x600<code_size ? from+0x600 : code_size-192);
+    }
+    fflush(stdout);
+}
+/* A match that is being loaded: scene kind 2 and nothing of a match drawn. Reading less than 1 MiB in 10 seconds (music goes
+ * on) it has stopped. On 2026-12-25 that happened in two of about fifteen starts, before the first model, with every worker
+ * asleep: maybe one that missed its wake-up. So all of them get to look again; that does no harm, a wait may end without a
+ * reason. The log tells whether it helped, and else which step of the game waits. */
+int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
+    static uint64_t before; static int quiet, woken, good_shown;
+    const uint64_t read=bytes-before;
+    before=bytes;
+    if (kind!=2 || match) { quiet=woken=0; return 0; }
+    if (read>=1u<<20) {
+        if (woken) printf("2K23 loading: it goes on after the threads of the game were woken\n");
+        else if (read>=50u<<20 && !good_shown) { good_shown=1; report_tasks("a loading that goes on",0); }
+        quiet=woken=0;
+        return 0;
+    }
+    if (++quiet>6) return 0;
+    if (quiet<=2) report_tasks("the loading stands still",quiet==1);
+    woken=1;
+    printf("2K23 loading: nothing read for %d s, %u waiting threads of the game woken\n",quiet*10,runtime_cond_wake_all());
+    fflush(stdout);
+    return 1;
+}
 void runtime_wwe2k23_status(void) {
     if (!step_known) return;
     static unsigned loops_before, steps_before;
@@ -1272,6 +1360,8 @@ void runtime_wwe2k23_status(void) {
     for (unsigned i=0;i<sizeof(raw)/sizeof(*raw);++i) printf(" %x",raw[i]);
     printf("\n");
     loops_before=now; steps_before=steps;
+    uint64_t count, bytes; runtime_file_totals(&count,&bytes);
+    runtime_wwe2k23_watch(kind,rate_state.is_match,bytes);
 }
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;

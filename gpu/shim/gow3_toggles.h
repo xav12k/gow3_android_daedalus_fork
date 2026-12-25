@@ -126,8 +126,8 @@ enum : std::uint32_t {
     SharpTextures = 64, ///< GOW3_MIP_BIAS for the scene (rasterizer)
     RestingThread = 128, ///< the command thread sleeps while all queues wait (liverpool.cpp): cooler, less even pictures
     RendererAt30 = 256, ///< WWE 2K23: in a match the game's renderer knows that the game runs at 30 (runtime_wwe2k23.c)
-    CoolWaits = 512,     ///< the command thread's core rests while all queues wait (gow3_labels.h)
-    AsyncLabels = 1024,  ///< with AsyncFences: also labels of the compute queues, and queues do not wait for them
+    CoolWaits = 512,     ///< the command thread's core rests while all queues wait (gow3_labels.h); InMatch() only
+    AsyncLabels = 1024,  ///< with AsyncFences: also labels of the compute queues, and queues do not wait for them; InMatch() only
     TwoThreads = 32, ///< with GOW3_DRAW_PIPE=try: draws are prepared on a second thread (gow3_two_threads.h)
 };
 inline std::atomic<std::uint32_t> active{[] {
@@ -144,6 +144,14 @@ inline bool On(std::uint32_t bit) {
 namespace Gow3Rate {
 inline std::atomic<unsigned> limit{0}, cap{0};
 } // namespace Gow3Rate
+
+namespace Gow3Tune {
+/// Speed-ups for the drawing of a match that are kept away from everything else: a loading that waits for the graphics
+/// must not depend on them. A match is when the game itself counts with less than 60 (runtime_wwe2k23.c).
+inline bool InMatch(std::uint32_t bit) {
+    return Gow3Rate::cap.load(std::memory_order_relaxed) != 0 && On(bit);
+}
+} // namespace Gow3Tune
 
 /// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1) or 2 (2x2).
 namespace Gow3Coarse {
