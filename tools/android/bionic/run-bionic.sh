@@ -58,7 +58,7 @@ export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-78}
 # WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
 if [ -z "${GOW3_GAME_RES:-}" ]; then
  case "$(setting render_resolution)" in
-  240p|360p|640x360) GOW3_GAME_RES=640x360 ;; 424p|752x424) GOW3_GAME_RES=752x424 ;; 480p|854x480) GOW3_GAME_RES=848x480 ;;
+  240p|360p|640x360) GOW3_GAME_RES=640x360 ;; 424p|752x424) GOW3_GAME_RES=704x396 ;; 480p|854x480) GOW3_GAME_RES=832x468 ;;
   540p|960x540) GOW3_GAME_RES=960x540 ;; ''|720p|1280x720) GOW3_GAME_RES=1280x720 ;;
   800p|900p|1600x900) GOW3_GAME_RES=1600x900 ;; *) GOW3_GAME_RES=1920x1080 ;;
  esac
@@ -91,6 +91,7 @@ out="$base/out"
 mkdir -p "$out"
 # WWE 2K23 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
 export GOW3_RATE_STATE=${GOW3_RATE_STATE-$out/match-rate-1.state}
+export GOW3_SIZE_STATE=${GOW3_SIZE_STATE-$out/picture-size.state}
 # GOW3_GAME_DIR: the game's folder (eboot.bin, sce_module, sce_sys). Default: gow3port/game.
 game=${GOW3_GAME_DIR:-$base/game}
 [ -f "$game/eboot.bin" ] || { echo "Game missing: $game (no eboot.bin)" >&2; exit 2; }

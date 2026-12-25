@@ -852,8 +852,64 @@ static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
 enum { SIZE_CODE=0x1b3077e };
 static const unsigned char size_bytes[]={0xb8,0x80,0x0c,0,0, 0xb9,0x80,0x07,0,0, 0xba,0x38,0x04,0,0,
     0x48,0x8d,0xb5,0x70,0xff,0xff,0xff, 0x0f,0x43,0xc8, 0xb8,0x08,0x07,0,0, 0x0f,0x43,0xd0, 0x89,0x0d};
+static uint32_t picture_width, picture_height;
+/* What stands in the state file: the size a start was tried with, until that start has run for a while. */
+static void note_size(const char *word) {
+    const char *path=getenv("GOW3_SIZE_STATE");
+    if (!path || !*path) return;
+    if (!word) { remove(path); return; }
+    FILE *f=fopen(path,"w");
+    if (f) { fprintf(f,"%s\n",word); fclose(f); }
+}
+static int size_failed(const char *wanted) {
+    const char *path=getenv("GOW3_SIZE_STATE");
+    char word[32]="";
+    FILE *f=path && *path ? fopen(path,"r") : NULL;
+    if (f) { if (!fgets(word,sizeof(word),f)) *word=0; fclose(f); }
+    word[strcspn(word,"\n")]=0;
+    return *word && !strcmp(word,wanted);
+}
+/* The game makes a list of the sizes it may draw at (SIZES, two numbers each, and how many: SIZE_COUNT) and takes one of them at
+ * the start of every picture. With 848x480 the list was empty and the game read its place -1 (crash of 2026-12-26). The sizes of
+ * the settings are now exactly 16:9 and 64 wide a step, as 960x540 is; should the list be empty still, our size goes in. */
+enum { SIZES=0x50292c8, SIZE_COUNT=0x50292dc, TAKE_SIZE=0x2c9c592, CHANGE_SIZE=0x2c9ccf4 };
+static const unsigned char take_size_bytes[]={0x41,0x8b,0x9e,0x94,0x22,0,0, 0x85,0xdb, 0x78,0x0e}; /* mov ebx,[r14+0x2294]; test; js */
+static const unsigned char change_size_bytes[]={0x8b,0x0d,0xe2,0xc5,0x38,0x02, 0x8d,0x41,0xff};     /* mov ecx,[count]; lea eax,[rcx-1] */
+static void check_sizes(void) {
+    static atomic_int seen;
+    if (atomic_load(&seen)) return;
+    int32_t count; uint64_t list;
+    memcpy(&count,image+SIZE_COUNT,4); memcpy(&list,image+SIZES,8);
+    if (!list || atomic_exchange(&seen,1)) return;
+    printf("2K23 picture: %d sizes in the list of the game:",count);
+    for (int i=0;i<count && i<12;++i) printf(" %ux%u",word((const unsigned char *)(uintptr_t)list+i*8),word((const unsigned char *)(uintptr_t)list+i*8+4));
+    if (count<=0 && picture_width) {
+        const uint32_t size[2]={picture_width,picture_height}; const int32_t one=1;
+        memcpy((void *)(uintptr_t)list,size,8);
+        memcpy(image+SIZE_COUNT,&one,4);
+        printf(" none, %ux%u goes in",size[0],size[1]);
+    }
+    printf("\n"); fflush(stdout);
+}
+static void take_size_hook(GuestRegs *regs) {
+    check_sizes();
+    regs->gpr[GUEST_RBX]=word((const unsigned char *)(uintptr_t)regs->gpr[GUEST_R14]+0x2294);
+    regs->rip=(uintptr_t)image+TAKE_SIZE+7;
+}
+static void change_size_hook(GuestRegs *regs) {
+    check_sizes();
+    regs->gpr[GUEST_RCX]=word(image+SIZE_COUNT);
+    regs->rip=(uintptr_t)image+CHANGE_SIZE+6;
+}
 static void set_picture_size(const char *wanted) {
     unsigned width=0, height=0;
+    if (wanted && *wanted && strcmp(wanted,"960x540")) {
+        if (size_failed(wanted)) {
+            printf("2K23 picture: the last start with %s ended at once, 960x540 this time\n",wanted);
+            note_size(NULL);
+            wanted="960x540";
+        } else note_size(wanted);
+    }
     if (!wanted || !*wanted) return;
     if (sscanf(wanted,"%ux%u",&width,&height)!=2 || width<640 || height<360 || width>3840 || height>2160 || width%2 || height%2) {
         printf("2K23 picture: \"%s\" is no size, the game keeps its own\n",wanted);
@@ -870,9 +926,12 @@ static void set_picture_size(const char *wanted) {
     unsigned char bytes[sizeof(size_bytes)];
     memcpy(bytes,size_bytes,sizeof(bytes));
     const uint32_t w=width, h=height;
+    picture_width=w; picture_height=h;
     memcpy(bytes+1,&w,4); memcpy(bytes+6,&w,4); memcpy(bytes+11,&h,4); memcpy(bytes+26,&h,4);
     printf("2K23 picture: %ux%u %s at 0x%llx\n",width,height,guest_cpu_patch((uintptr_t)code,bytes,sizeof(bytes)) ? "set" : "could not be set",
            (unsigned long long)(code-image));
+    printf("2K23 picture: list of sizes %s\n",same(TAKE_SIZE,take_size_bytes,sizeof(take_size_bytes)) && same(CHANGE_SIZE,change_size_bytes,sizeof(change_size_bytes)) &&
+           guest_cpu_hook((uintptr_t)image+TAKE_SIZE,7,take_size_hook) && guest_cpu_hook((uintptr_t)image+CHANGE_SIZE,6,change_size_hook) ? "watched" : "not watched");
 }
 /* The clock of the game. The main loop at 0xab2932 runs once for every picture and measures how long the last one took (at most
  * 1/6 s), but little of the game uses that time: 1025 places use the frame rate the game has chosen. Timers are "seconds times
@@ -1346,6 +1405,8 @@ int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
 }
 int runtime_wwe2k23_status(void) {
     if (!step_known) return 0;
+    static int alive;
+    if (alive<3 && ++alive==3) note_size(NULL); /* half a minute: this size of the picture works */
     static unsigned loops_before, steps_before;
     uint32_t raw[(0x511b418-0x511b3d0)/4];
     memcpy(raw,image+0x511b3d0,sizeof(raw));
