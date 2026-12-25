@@ -26,6 +26,11 @@ static int WithCallback(uintptr_t fn, int n) {
     const uint64_t args[2] = {uint64_t(n), 100};
     return int(guest_cpu_call(fn, 2, args)) + 3;
 }
+// Plain loads and stores: the memcpy of the test computer may use instructions that phones do not have.
+__attribute__((noinline)) static void* Copy(void* to, const void* from, size_t size) {
+    for (size_t i = 0; i < size; ++i) static_cast<volatile char*>(to)[i] = static_cast<const volatile char*>(from)[i];
+    return to;
+}
 static int missing;
 static void Note(const GuestRegs*, uintptr_t address, int call) { ++missing; std::printf("missing object: %#llx%s\n", (unsigned long long)address, call ? " called" : ""); }
 static void Signal(int sig, siginfo_t* info, void* context) {
@@ -89,7 +94,7 @@ int main(int argc, char** argv) {
     if (!image) return 2;
     std::memcpy(image, file.data() + at, size);
     guest_cpu_code(reinterpret_cast<uintptr_t>(image), (size + 0xffff) & ~size_t(0xffff));
-    void* const functions[] = {reinterpret_cast<void*>(Say), reinterpret_cast<void*>(WithCallback), reinterpret_cast<void*>(memcpy)};
+    void* const functions[] = {reinterpret_cast<void*>(Say), reinterpret_cast<void*>(WithCallback), reinterpret_cast<void*>(Copy)};
     for (const auto& r : list) {
         uint64_t value = reinterpret_cast<uintptr_t>(image) + r.value;
         if (r.kind == 1) {
