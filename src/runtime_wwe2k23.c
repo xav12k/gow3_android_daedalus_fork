@@ -14,7 +14,12 @@
  * With a damaged archive the readers run over garbage and crash. A reader that returns 0 makes the
  * loader mark the resource as failed, so the hooks take that way: after the unpacking the result is
  * kept, before the reader the data must start with the letters of its type, and the model reader
- * (0x2df0440) checks that every chunk stays inside the data. */
+ * (0x2df0440) checks that every chunk stays inside the data.
+ *
+ * Models with damaged materials: 0x2def330 (model, materials) looks for the closing chunk of the
+ * materials without an end check, so it never returns when that resource failed. The next call,
+ * 0x2defea0, gets a second resource. Both return at once without a resource (rsi 0): the hooks at
+ * their starts take that way for resources that were left out. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "guest_cpu.h"
@@ -52,6 +57,10 @@
 #define CHUNK_LOW 0x2df07a0u
 #define CHUNK_HIGH 0x2df0612u
 #define MODEL_RETURN 0x2df23a7u /* add rsp,0xb8; pops; ret */
+/* Functions that take a model (rdi) and a resource for it (rsi, may be 0). */
+#define SET_MATERIALS 0x2def330u
+#define SET_SECOND 0x2defea0u
+#define REQUEST_SIZE 0x4c
 #define FOURCC(a,b,c,d) ((uint32_t)(a) | (uint32_t)(b)<<8 | (uint32_t)(c)<<16 | (uint32_t)(d)<<24)
 
 static const unsigned char unpacked_bytes[]={0x49,0x89,0x5c,0x24,0x20, 0x45,0x89,0x7c,0x24,0x4c};
@@ -65,6 +74,18 @@ static const unsigned char chunk_bytes[]={
     0x48,0x89,0xfe, 0x48,0x89,0xbd,0x58,0xff,0xff,0xff, /* mov rsi,rdi; mov [rbp-0xa8],rdi */
     0xc7,0x45,0xa4,0x00,0x00,0x00,0x00,             /* mov dword [rbp-0x5c],0 */
     0x0f,0x8e,0x8e,0x01,0x00,0x00,                  /* jle CHUNK_LOW */
+};
+static const unsigned char set_materials_bytes[]={
+    0x55, 0x48,0x89,0xe5, 0x41,0x57, 0x41,0x56, 0x41,0x55, 0x41,0x54, 0x53, /* push rbp; mov rbp,rsp; pushes */
+    0x48,0x81,0xec,0xe8,0x00,0x00,0x00, 0x48,0x8b,0x0d,0x0d,0x53,0xfb,0x00, /* sub rsp,0xe8; mov rcx,[...] */
+    0x48,0x85,0xf6, 0x48,0x8b,0x01, 0x48,0x89,0x45,0xd0,                    /* test rsi,rsi; mov rax,[rcx]; mov [rbp-0x30],rax */
+    0x0f,0x84,0x22,0x0b,0x00,0x00,                                          /* je to the return */
+};
+static const unsigned char set_second_bytes[]={
+    0x55, 0x48,0x89,0xe5, 0x41,0x57, 0x41,0x56, 0x41,0x55, 0x41,0x54, 0x53,
+    0x48,0x83,0xec,0x48, 0x48,0x8b,0x0d,0xa0,0x47,0xfb,0x00,
+    0x48,0x85,0xf6, 0x48,0x8b,0x01, 0x48,0x89,0x45,0xd0,
+    0x0f,0x84,0xbd,0x01,0x00,0x00,
 };
 static const unsigned char model_return_bytes[]={0x48,0x81,0xc4,0xb8,0x00,0x00,0x00, 0x5b, 0x41,0x5c, 0x41,0x5d, 0x41,0x5e, 0x41,0x5f, 0x5d, 0xc3};
 
@@ -156,6 +177,28 @@ static void note_skipped(uint32_t type, const char *why) {
     printf("2K23 damaged data: %s left out (%s), %u so far\n",letters,why,count);
     fflush(stdout);
 }
+/* The resources that were left out, by the address of the request. */
+enum { FAILED=4096 };
+static _Atomic uint64_t failed[FAILED];
+static atomic_uint failed_count;
+static void remember_failed(uint64_t request) {
+    for (unsigned i=0;i<FAILED;++i) {
+        _Atomic uint64_t *place=&failed[(request/16+i)%FAILED];
+        uint64_t empty=0;
+        if (atomic_load(place)==request) return;
+        if (atomic_compare_exchange_strong(place,&empty,request)) { atomic_fetch_add(&failed_count,1); return; }
+    }
+}
+static _Atomic uint64_t *find_failed(uint64_t request) {
+    if (!request || !atomic_load(&failed_count)) return NULL;
+    for (unsigned i=0;i<FAILED;++i) {
+        _Atomic uint64_t *place=&failed[(request/16+i)%FAILED];
+        const uint64_t value=atomic_load(place);
+        if (value==request) return place;
+        if (!value) return NULL;
+    }
+    return NULL;
+}
 static void unpacked_hook(GuestRegs *regs) {
     const uint64_t data=regs->gpr[GUEST_RBX];
     memcpy((void *)(uintptr_t)(regs->gpr[GUEST_R12]+REQUEST_DATA),&data,8);
@@ -191,10 +234,14 @@ static void reader_hook(GuestRegs *regs) {
     unpack_failed=0;
     if (why) {
         note_skipped(type,why);
+        remember_failed(request);
         regs->gpr[GUEST_RAX]=0;
         regs->rip=(uintptr_t)image+READER_RETURN;
         return;
     }
+    /* The memory of a failed request serves another one now (1: a used place, for the search). */
+    _Atomic uint64_t *old=find_failed(request);
+    if (old) atomic_store(old,1);
     const uint64_t back=(uintptr_t)image+READER_RETURN;
     regs->gpr[GUEST_RDI]=request;
     regs->gpr[GUEST_RSP]-=8;
@@ -233,6 +280,39 @@ static void chunk_hook(GuestRegs *regs) {
     regs->gpr[GUEST_RDI]=regs->gpr[GUEST_RSI]=length;
     regs->rip=(uintptr_t)image+((int32_t)letters<=0x454e4f41 ? CHUNK_LOW : CHUNK_HIGH);
 }
+/* Start of a function (push rbp; mov rbp,rsp) that takes a resource in rsi. */
+static void start_function(GuestRegs *regs, uint64_t function) {
+    regs->gpr[GUEST_RSP]-=8;
+    memcpy((void *)(uintptr_t)regs->gpr[GUEST_RSP],&regs->gpr[GUEST_RBP],8);
+    regs->gpr[GUEST_RBP]=regs->gpr[GUEST_RSP];
+    regs->rip=(uintptr_t)image+function+4;
+}
+static void note_without(const char *what) {
+    static atomic_uint times;
+    const unsigned count=atomic_fetch_add(&times,1)+1;
+    if (count<=20 || count%100==0) { printf("2K23 damaged data: model without its %s, %u so far\n",what,count); fflush(stdout); }
+}
+/* The closing letters are looked for at every fourth byte from 8 on, as the game does. */
+static int has_end(uint64_t request) {
+    uint64_t data; int32_t size;
+    memcpy(&data,(const void *)(uintptr_t)(request+REQUEST_DATA),8);
+    memcpy(&size,(const void *)(uintptr_t)(request+REQUEST_SIZE),4);
+    if (!data) return 0;
+    for (int32_t at=(size-4) & ~3;at>=8;at-=4) {
+        uint32_t letters; memcpy(&letters,(const void *)(uintptr_t)(data+(uint32_t)at),4);
+        if (letters==FOURCC('E','N','D','!')) return 1;
+    }
+    return 0;
+}
+static void set_materials_hook(GuestRegs *regs) {
+    const uint64_t request=regs->gpr[GUEST_RSI];
+    if (request && (find_failed(request) || !has_end(request))) { note_without("materials"); regs->gpr[GUEST_RSI]=0; }
+    start_function(regs,SET_MATERIALS);
+}
+static void set_second_hook(GuestRegs *regs) {
+    if (find_failed(regs->gpr[GUEST_RSI])) { note_without("second resource"); regs->gpr[GUEST_RSI]=0; }
+    start_function(regs,SET_SECOND);
+}
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
@@ -243,6 +323,8 @@ void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
     const int data=same(UNPACKED,unpacked_bytes,sizeof(unpacked_bytes)) && same(READER_CALL,reader_bytes,sizeof(reader_bytes)) &&
         same(CHUNK,chunk_bytes,sizeof(chunk_bytes)) && same(MODEL_RETURN,model_return_bytes,sizeof(model_return_bytes)) &&
         guest_cpu_hook((uintptr_t)base+UNPACKED,5,unpacked_hook) && guest_cpu_hook((uintptr_t)base+READER_CALL,5,reader_hook) &&
-        guest_cpu_hook((uintptr_t)base+CHUNK,6,chunk_hook);
+        guest_cpu_hook((uintptr_t)base+CHUNK,6,chunk_hook) &&
+        same(SET_MATERIALS,set_materials_bytes,sizeof(set_materials_bytes)) && same(SET_SECOND,set_second_bytes,sizeof(set_second_bytes)) &&
+        guest_cpu_hook((uintptr_t)base+SET_MATERIALS,4,set_materials_hook) && guest_cpu_hook((uintptr_t)base+SET_SECOND,4,set_second_hook);
     printf("2K23 fixes: damaged data check %s\n",data ? "installed" : "not installed");
 }
