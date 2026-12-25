@@ -422,7 +422,7 @@ internal fun GraphicsSettings(
     val preset = if (customPicked) "custom" else detectPreset(ini)
     val resolutionParam = LaunchParams.all.first { it.key == "render_resolution" }
     val resolutions = listOf(
-        "360p" to "640x360", "540p" to "960x540", "720p" to "1280x720",
+        "360p" to "640x360", "480p" to "854x480", "540p" to "960x540", "720p" to "1280x720",
         "900p" to "1600x900", "native" to "1920x1080",
     )
     val saveKey: (String, String) -> Unit = { k, v -> customPicked = false; save(k, v) }
