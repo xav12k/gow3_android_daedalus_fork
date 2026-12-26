@@ -24,6 +24,8 @@ FLAGS = ('--target', 'aarch64', '--no-callee-saved', '-O1', '--no-nice', '--prog
 # Many small parts take as long as few big ones, but a worker holds only one (about 0.25 GB instead of 0.85 with 64), and less is lost
 # when the phone ends the app in between.
 PARTS = 256
+# After a translation that took longer (seconds) the game does not start by itself: nobody may be there, and it would run all night.
+LONG = float(os.environ.get('GOW3_AOT_LONG', 180))
 STAGES = {'scan': (0, 1), 'discover': (1, 2), 'lift': (3, 2), 'compile': (5, 92), 'variants': (97, 1), 'link': (98, 1), 'json': (99, 0.5)}
 NEEDED = {'fp', 'asimd', 'crc32', 'atomics', 'fphp', 'asimdhp', 'asimdrdm'}  # armv8.2, what the translated code uses without asking
 NEWER = {'flagm', 'lrcpc', 'ilrcpc', 'uscat'}  # armv8.4
@@ -211,8 +213,10 @@ def build(args, parent):
     running = out / 'running'
     if running.exists():
         say('the last translation was ended in between, its finished parts are used')
-        jobs = min(jobs, 2)
+        if free_memory(args.meminfo.read_text()) < 3000:
+            jobs = min(jobs, 2)
     running.touch()
+    began = time.monotonic()
     say(f'translating the game once for this phone ({host}, {jobs} at a time)')
     image = out / 'compiler-input.bin'
     try:
@@ -235,6 +239,8 @@ def build(args, parent):
     unsupported = summary(stats, out / 'compiler.log')
     write_json(report, {'key': key, 'library': meta['so_sha256'], 'units': meta['unit_count'], 'unsupported': unsupported})
     args.misses.unlink(missing_ok=True)
+    if time.monotonic() - began >= LONG:
+        (out / 'fresh').touch()
     say(f'ready, {meta["unit_count"]} functions and entries, {library.stat().st_size // MB} MB')
     print(library)
     return 0

@@ -1,6 +1,7 @@
 """Ahead-of-time code: the list of changed places agrees with the source, and the on-phone script builds, reuses, repairs and gives up."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -94,7 +95,6 @@ class OnThePhone(unittest.TestCase):
         (self.out / 'running').touch()
         text = self.run_script().stderr
         self.assertIn('ended in between', text)
-        self.assertNotIn('3 at a time', text)
         self.assertFalse((self.out / 'running').exists())
 
     def test_workers(self):
@@ -168,6 +168,14 @@ probe={self.folder}/probe; two_threads=$out/two; LD_LIBRARY_PATH=; turnip=x; chi
         for _ in range(2):
             self.start('1', shows % 139).communicate()
         self.assertIn('library=none', self.start('1', shows % 0).communicate()[0])
+
+    def test_after_a_long_translation_the_game_waits_for_the_player(self):
+        os.environ['GOW3_AOT_LONG'] = '0'
+        self.addCleanup(os.environ.pop, 'GOW3_AOT_LONG')
+        first = self.start('1', 'echo "the game runs"; exit 0')
+        self.assertNotIn('the game runs', first.communicate()[0])
+        self.assertEqual(first.returncode, 30)
+        self.assertIn('the game runs', self.start('1', 'echo "the game runs"; exit 0').communicate()[0])
 
     def test_the_compiler_ends_with_the_app(self):
         slow = '#!%s\nimport os, time\nopen("%s/pid", "w").write(str(os.getpid()))\ntime.sleep(60)\n' % (sys.executable, self.folder)

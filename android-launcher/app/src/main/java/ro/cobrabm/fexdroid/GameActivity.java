@@ -60,6 +60,7 @@ public final class GameActivity extends Activity {
     private View resume;
     private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem;
     private TouchControllerOverlay controllerOverlay;
+    private boolean translating; // main thread: the text needs the place of the buttons
     private PadBridge pad;
     private AudioBridge audio;
     private volatile Process xvfb, game;
@@ -205,7 +206,7 @@ public final class GameActivity extends Activity {
         status.setClickable(false);
 
         controllerOverlay=new TouchControllerOverlay(this,pad,!bionicRuntime() && "1".equals(setting("overlay_mouse")));
-        controllerOverlay.setVisibility(controllerEnabled() ? View.VISIBLE : View.GONE);
+        controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
         screen.addView(controllerOverlay,frame(-1,-1,Gravity.CENTER));
 
         handle=new View(this);
@@ -414,7 +415,7 @@ public final class GameActivity extends Activity {
     private void closeDrawer() {
         if (!drawerOpen) return;
         drawerOpen=false; pad.reset();
-        controllerOverlay.setVisibility(controllerEnabled() ? View.VISIBLE : View.GONE);
+        controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();
         scrim.animate().alpha(0).setDuration(180).withEndAction(() -> scrim.setVisibility(View.GONE)).start();
         drawer.animate().translationX(-dp(320)).setDuration(200)
@@ -791,6 +792,8 @@ public final class GameActivity extends Activity {
                         // run-gow3.sh exits 4 when Vulkan/Turnip cannot initialize: the driver
                         // failure must not be reported as validated texture integrity.
                         if (code==4) error("Graphics initialization failed (Vulkan/Turnip). See logs/android-game.log.");
+                        // run-bionic.sh: the long translation is done, and nobody may be looking at the phone.
+                        else if (code==30) error("The translation is finished.\nClose this screen and start the game again.");
                         else error("Game stopped ("+code+"). Open the menu to restart.");
                     }
                 } catch (Exception ex) {
@@ -807,12 +810,18 @@ public final class GameActivity extends Activity {
         String left=parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This takes 20 minutes or more";
         String shown=parts[0].equals("100") ? "Starting WWE 2K23…"
             : "Translating the game for your phone: "+parts[0]+" %\n"
-                +left+"\n\nOnly needed once. You can use another app, but do not close this one.\nKeep the charger connected. The phone gets warm.";
+                +left+"\n\nOnly needed once. You can use another app or turn the screen off.\nNo time now? Close the app: the finished parts stay, and the next start goes on from here.\n"
+                +"To play now, turn Ahead-of-time code off in the settings.";
         main.post(() -> {
             if (destroyed || game!=from || parts[0].equals("100")) TranslationService.end(this);
             else try { TranslationService.show(this,Integer.parseInt(parts[0]),left); } catch (NumberFormatException e) { /* no number, nothing to show */ }
         });
-        main.post(() -> { if (!destroyed && !hadError && game==from) { status.setText(shown); status.setVisibility(View.VISIBLE); } });
+        main.post(() -> {
+            if (destroyed || hadError || game!=from) return;
+            translating=!parts[0].equals("100");
+            if (!drawerOpen) controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
+            status.setText(shown); status.setVisibility(View.VISIBLE);
+        });
     }
     private void translationFailed(String reason) {
         main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Ahead-of-time code is not used this time: "+reason,

@@ -187,6 +187,11 @@ case "${GOW3_NATIVE_CODE:-$(setting native_code)}" in
       --compiler "$runtime/aot/libbbrecomp.so" --bundle "$runtime/aot/bundle" --catalog "$runtime/aot/catalog.txt" --misses "$native/misses.log")
   then
    export BB_AOT="$native_library" BB_AOT_MISS_LOG="$native/misses.log" LD_LIBRARY_PATH="$runtime/aot/lib:$LD_LIBRARY_PATH"
+   if [ -f "$native/fresh" ]; then
+    rm -f "$native/fresh"
+    echo "AOT: finished, the game waits for the player"
+    exit 30
+   fi
    echo "AOT: on"
   else native_library=; echo "AOT: not used this time, the game starts the usual way"; fi ;;
  *) echo "AOT: off in the settings" ;;
