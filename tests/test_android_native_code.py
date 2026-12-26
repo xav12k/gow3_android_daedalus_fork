@@ -83,7 +83,7 @@ class OnThePhone(unittest.TestCase):
         first = self.run_script()
         self.assertEqual((first.returncode, first.stdout.strip()), (0, str(self.out / 'game.so')), first.stderr)
         self.assertIn('AOT progress: 51', first.stderr)
-        self.assertIn('armv8.2, 3 at a time', first.stderr) if native_code.fast_cores() >= 3 else None
+        self.assertRegex(first.stderr, r'armv8\.2, [1-4] at a time')
         self.assertFalse((self.out / 'compiler-input.bin').exists())
         self.assertNotIn('translating', self.run_script().stderr)
         self.write('catalog.txt', b'group y\n')
@@ -99,7 +99,75 @@ class OnThePhone(unittest.TestCase):
         self.assertFalse((self.out / 'running').exists())
 
     def test_workers(self):
-        self.assertEqual([native_code.workers(f'MemAvailable: {mb * 1024} kB\n', 4) for mb in (1300, 2000, 2300, 3500, 9000)], [1, 1, 2, 3, 3])
+        self.assertEqual([native_code.workers(f'MemAvailable: {mb * 1024} kB\n', 4) for mb in (1300, 2000, 2300, 3500, 9000)], [1, 1, 2, 4, 4])
+        self.assertEqual(native_code.workers('MemAvailable: 9000000 kB\n', 3), 3)
+
+    def phone(self, clocks, sensors=()):
+        cpus, zones = self.folder / 'cpu', self.folder / 'thermal'
+        zones.mkdir(exist_ok=True)
+        for i, clock in enumerate(clocks):
+            path = cpus / f'cpu{i}/cpufreq'
+            path.mkdir(parents=True, exist_ok=True)
+            for name in ('cpuinfo_max_freq', 'scaling_max_freq'):
+                (path / name).write_text(f'{clock}\n')
+        for i, (kind, degrees) in enumerate(sensors):
+            (zones / f'thermal_zone{i}').mkdir(exist_ok=True)
+            (zones / f'thermal_zone{i}/type').write_text(kind)
+            (zones / f'thermal_zone{i}/temp').write_text(f'{degrees * 1000}\n')
+        return native_code.Cooling(cpus, zones)
+
+    def test_the_cores_for_the_translation(self):
+        little = [1804000] * 4
+        self.assertEqual(sorted(self.phone(little + [2496000] * 3 + [2918000]).cores), [4, 5, 6])  # Snapdragon 7+ Gen 2
+        self.assertEqual(sorted(self.phone([2016000] * 3 + [2803000] * 4 + [3187000]).cores), [3, 4, 5, 6])  # 8 Gen 2
+        self.assertEqual(sorted(self.phone([2000000] * 6 + [2400000] * 2).cores), list(range(8)))  # Dimensity 6300: too few fast ones
+        self.assertEqual(native_code.Cooling(self.folder / 'none', self.folder / 'none').cores, [])
+
+    def test_fewer_cores_while_the_phone_is_hot(self):
+        clocks = [1804000] * 4 + [2496000] * 3 + [2918000]
+        def heat(cooling, degrees):
+            for sensor in cooling.sensors:
+                sensor.write_text(f'{degrees * 1000}\n')
+        phone = self.phone(clocks, [('cpu-0-0', 60), ('cpu-1-0', 60), ('battery', 99)])
+        self.assertEqual((len(phone.sensors), phone.target, phone.step(100)), (2, 3, False))
+        heat(phone, 90)
+        self.assertEqual([phone.step(t) for t in (101, 105, 112, 200)], [True, False, False, False])  # two stay
+        heat(phone, 83)
+        self.assertFalse(phone.step(300))
+        heat(phone, 75)
+        self.assertEqual((phone.step(301), phone.target), (True, 3))
+        for zone in (self.folder / 'thermal').iterdir():
+            (zone / 'type').write_text('hidden')
+        phone = self.phone(clocks)
+        limit = self.folder / 'cpu/cpu5/cpufreq/scaling_max_freq'
+        limit.write_text('1113000')
+        self.assertEqual((phone.temperature(), phone.step(100), phone.target), (None, True, 2))
+        limit.write_text('2496000')
+        self.assertEqual((phone.step(110), phone.step(121), phone.target), (False, True, 3))
+        self.assertIn('3 of 3 cores, clock 100 %', str(phone))
+
+    def test_the_cores_reach_the_whole_process_group(self):
+        have = sorted(os.sched_getaffinity(0))
+        if len(have) < 2:
+            self.skipTest('one core')
+        cooling = self.phone([1])
+        cooling.cores, cooling.target = have[:2], 1
+        group = subprocess.Popen(['sh', '-c', 'sleep 20 & sleep 20; wait'], start_new_session=True)
+        self.addCleanup(group.wait)
+        self.addCleanup(os.killpg, group.pid, 9)
+        time.sleep(0.3)
+        cooling.apply(group.pid)
+        masks = [os.sched_getaffinity(int(p.name)) for p in Path('/proc').glob('[0-9]*') if self.group(p) == group.pid]
+        self.assertGreaterEqual(len(masks), 3)
+        self.assertTrue(all(mask == {have[0]} for mask in masks), masks)
+        self.assertEqual(sorted(os.sched_getaffinity(0)), have)
+
+    @staticmethod
+    def group(process):
+        try:
+            return os.getpgid(int(process.name))
+        except OSError:
+            return None
 
     def test_with_little_memory_it_goes_on_with_fewer_workers(self):
         slow = COMPILER.replace("print('BBR-PROGRESS", """f = a['--so'] + '.runs'

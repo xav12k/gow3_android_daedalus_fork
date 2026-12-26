@@ -32,6 +32,8 @@ Speed-ups taken from other GPL-2.0-or-later ports:
   https://github.com/erickmendes22/ShadowOfTheColossus-Android-Aot
 - quicker search for locks and semaphores: Jgamrot, by way of zFitness/gow3_android
   https://github.com/zFitness/gow3_android
+- the choice of cores and the watch on the temperature while the game is translated: FF7Recomp for Android, bhuiyah (GPL-3.0)
+  https://github.com/bhuiyah/ff7-recomp-android
 
 Frame generation: the search for movement follows Bloodframe (MIT License, the
 text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).

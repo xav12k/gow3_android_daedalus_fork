@@ -84,13 +84,94 @@ def fast_cores(root=Path('/sys/devices/system/cpu')):
     return sum(speed > 1.15 * min(speeds) for speed in speeds) or len(speeds) or 4 if speeds else 4
 
 
+def number(path):
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+class Cooling:
+    """Keeps the translation on the cores that do the most for their heat, and on fewer of them while the phone is hot: a hot phone slows
+    all of them down, for longer. After FF7Recomp for Android (GPL-3.0, GameBuild.java), measured there on a Snapdragon 8 Gen 2: as much
+    was translated on the four middle cores as on all of them, 7 degrees cooler; the small cores add little but heat, a single fastest
+    one does the least for its power. The temperature is the mean of the sensors of the processor. A phone that does not show them tells
+    by the clock it still allows."""
+    HOT, COOL = 86, 80          # degrees
+    SLOWED, FREE = 0.60, 0.85   # of the full clock
+    DOWN, UP = 10, 20           # seconds between two changes
+
+    def __init__(self, cpus=Path('/sys/devices/system/cpu'), zones=Path('/sys/class/thermal')):
+        self.cpus, self.changed = cpus, 0.0
+        speeds = {int(path.name[3:]): number(path / 'cpufreq/cpuinfo_max_freq') for path in cpus.glob('cpu[0-9]*')}
+        speeds = {cpu: speed for cpu, speed in speeds.items() if speed}
+        self.cores = []
+        if speeds:
+            top, low = max(speeds.values()), min(speeds.values())
+            alone = list(speeds.values()).count(top) == 1
+            rest = sorted((cpu for cpu in speeds if not (alone and speeds[cpu] == top)), key=lambda cpu: -speeds[cpu])
+            middle = [cpu for cpu in rest if speeds[cpu] > 1.15 * low]
+            self.cores = middle if len(middle) >= 3 else rest
+        self.full = speeds
+        self.target = len(self.cores)
+        self.sensors = []
+        try:
+            for zone in zones.glob('thermal_zone*'):
+                if (zone / 'type').read_text().startswith('cpu') and number(zone / 'temp'):
+                    self.sensors.append(zone / 'temp')
+        except OSError:
+            pass
+
+    def temperature(self):
+        values = [value / 1000 for value in map(number, self.sensors) if 0 < value < 150000]
+        return sum(values) / len(values) if values else None
+
+    def clock(self):
+        """The part of the full clock that the phone allows its middle cores."""
+        parts = [number(self.cpus / f'cpu{cpu}/cpufreq/scaling_max_freq') / self.full[cpu] for cpu in self.cores]
+        return min(parts) if parts and min(parts) > 0 else None
+
+    def step(self, now):
+        """Returns whether the number of cores changed."""
+        warm, clock = self.temperature(), self.clock()
+        hot = warm >= self.HOT if warm is not None else clock is not None and clock < self.SLOWED
+        cool = warm <= self.COOL if warm is not None else clock is None or clock >= self.FREE
+        if hot and self.target > 2 and now - self.changed >= self.DOWN:
+            self.target -= 1
+        elif cool and self.target < len(self.cores) and now - self.changed >= self.UP:
+            self.target += 1
+        else:
+            return False
+        self.changed = now
+        return True
+
+    def apply(self, group):
+        """All threads of a process group, those that began in between too."""
+        if len(self.cores) < 2:
+            return
+        allowed = set(self.cores[:self.target])
+        for process in Path('/proc').glob('[0-9]*'):
+            try:
+                if os.getpgid(int(process.name)) != group:
+                    continue
+                for thread in (process / 'task').iterdir():
+                    os.sched_setaffinity(int(thread.name), allowed)
+            except (OSError, ValueError):
+                pass
+
+    def __str__(self):
+        warm, clock = self.temperature(), self.clock()
+        return (f'{self.target} of {len(self.cores)} cores' + (f', {warm:.0f} C' if warm is not None else '')
+                + (f', clock {clock * 100:.0f} %' if clock is not None else ''))
+
+
 def workers(meminfo, cores):
     """0.5 GB and 0.25 GB for each worker, and more than 1 GB stays free: else the phone ends the app (2026-12-26, with two times 0.85)."""
     found = re.search(r'^MemAvailable:\s*(\d+)', meminfo, re.M)
     free = int(found[1]) / 1024 if found else 2048
     if free < 1200:
         raise NotHere(f'only {free:.0f} MB of memory are free, 1200 are needed: close other apps or restart the phone, then start again')
-    return max(1, min(3, cores, int((free - 1700) // 250)))
+    return max(1, min(4, cores, int((free - 1700) // 250)))
 
 
 def missed_places(log):
@@ -115,15 +196,20 @@ def free_memory(meminfo):
     return int(found[1]) // 1024 if found else -1
 
 
-def compile_library(command, log_path, parent, meminfo, least=0):
+def compile_library(command, log_path, parent, meminfo, least=0, cooling=None):
     """Runs the compiler, says how far it is, and stops it when the app is gone or the memory runs short (the finished parts stay).
     Returns its code, None when the memory ran short."""
     started, last_said, first, short = time.monotonic(), None, None, []
     with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
                                                       start_new_session=True) as compiler:
         def watch():
-            seen = 0
+            seen = checked = 0
             while compiler.poll() is None:
+                if cooling and time.monotonic() - checked >= 3:
+                    checked = time.monotonic()
+                    if cooling.step(checked):
+                        say(f'now on {cooling}')
+                    cooling.apply(compiler.pid)  # children take it over, but a new thread may have begun before
                 free = free_memory(meminfo.read_text())
                 seen = seen + 1 if 0 <= free < least else 0
                 if seen == 3:
@@ -151,7 +237,7 @@ def compile_library(command, log_path, parent, meminfo, least=0):
                     left = f' {max(1, round((now - first[0]) * (100 - done) / (done - first[1]) / 60))}'
                 print(f'AOT progress: {last_said}{left}', file=sys.stderr, flush=True)
                 if last_said % 5 == 0:
-                    say(f'{last_said} % after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free')
+                    say(f'{last_said} % after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free' + (f', {cooling}' if cooling else ''))
         code = compiler.wait()
     if short and code:
         say(f'only {short[0]} MB of memory are free after {(time.monotonic() - started) / 60:.1f} minutes, it goes on with less')
@@ -233,7 +319,8 @@ def build(args, parent):
     free = shutil.disk_usage(out).free
     if free + parts < 1300 * MB:
         raise NotHere(f'only {free // MB} MB of storage are free, 1300 are needed')
-    jobs = workers(args.meminfo.read_text(), fast_cores())
+    cooling = Cooling()
+    jobs = workers(args.meminfo.read_text(), min(fast_cores(), len(cooling.cores) or 4))
     running = out / 'running'
     if running.exists():
         say('the last translation was ended in between, its finished parts are used')
@@ -241,7 +328,7 @@ def build(args, parent):
             jobs = min(jobs, 2)
     running.touch()
     began = time.monotonic()
-    say(f'translating the game once for this phone ({host}, {jobs} at a time)')
+    say(f'translating the game once for this phone ({host}, {jobs} at a time, {cooling})')
     image = out / 'compiler-input.bin'
     try:
         shutil.copyfile(args.boot, image)
@@ -252,7 +339,8 @@ def build(args, parent):
         if entries.is_file():
             base += ['--extra-entries', str(entries)]
         while True:
-            code = compile_library([*base, '--jobs', str(jobs)], out / 'compiler.log', parent, args.meminfo, SHORT if jobs > 1 else SHORT_ALONE)
+            code = compile_library([*base, '--jobs', str(jobs)], out / 'compiler.log', parent, args.meminfo, SHORT if jobs > 1 else SHORT_ALONE,
+                                   cooling)
             if code is not None:
                 break
             jobs = max(1, jobs - 1)
