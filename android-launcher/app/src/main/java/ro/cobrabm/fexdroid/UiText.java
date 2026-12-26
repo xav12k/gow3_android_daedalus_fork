@@ -26,7 +26,16 @@ final class UiText {
         PT.put("Swap Square/Triangle", "Trocar Quadrado/Triângulo");
         PT.put("On-screen controller", "Controle na tela");
         PT.put("Edit controller layout", "Editar layout dos controles");
-        PT.put("Drag and resize the buttons", "Arraste e redimensione os botões");
+        PT.put("Left stick", "Analógico esquerdo");
+        PT.put("Starts where your thumb lands", "Começa onde o polegar toca");
+        PT.put("Stays in its place", "Fica no lugar");
+        PT.put("Vibration", "Vibração");
+        PT.put("Soft", "Fraca");
+        PT.put("Strong", "Forte");
+        PT.put("Move, resize or hide the buttons", "Mova, redimensione ou oculte os botões");
+        PT.put("HIDE", "OCULTAR");
+        PT.put("SHOW", "MOSTRAR");
+        PT.put("GRID", "GRADE");
         PT.put("Reset controller layout", "Restaurar layout dos controles");
         PT.put("Control style", "Estilo dos controles");
         PT.put("Tap or drag a button", "Toque ou arraste um botão");

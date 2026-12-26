@@ -34,6 +34,11 @@ Speed-ups taken from other GPL-2.0-or-later ports:
   https://github.com/zFitness/gow3_android
 - the choice of cores and the watch on the temperature while the game is translated: FF7Recomp for Android, bhuiyah (GPL-3.0)
   https://github.com/bhuiyah/ff7-recomp-android
+- the ideas for the floating stick, the grid and hidden buttons of the touch controls, which leave the screen while a controller
+  is used: Grand Theft Auto 2 Recompiled for Android, almost-drowned-rat (MIT, GPL-3.0)
+  https://github.com/almost-drowned-rat/Grand-Theft-Auto-2-Recompiled-Android
+- telling Android the work for a picture, and what not to tell it: Outlast for Android, VinTeRuS (the idea; no code of it is used)
+  https://github.com/VinTeRuS/outlast-re
 
 Frame generation: the search for movement follows Bloodframe (MIT License, the
 text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).

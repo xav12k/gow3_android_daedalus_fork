@@ -47,6 +47,12 @@ final class TouchControllerOverlay extends View {
     private final boolean mouseEnabled;
     private int editPointer=-1;
     private String dragged,chosen;
+    private final Set<String> hidden=new LinkedHashSet<>(); // buttons the player does not want to see
+    private boolean floating,grid;  // the left stick starts where the thumb lands; buttons snap to a grid while they are moved
+    private boolean away;           // a controller is used: nothing on the screen until it is touched
+    private final PointF landed=new PointF(); // the middle of the floating stick while it is held
+    private float drawnX,drawnY;    // the thumbs as they were last drawn
+    private static final int GRID=20;
     private String note; // what SAVE or LOAD did, in the style panel
     private Typeface titleFont=Typeface.DEFAULT_BOLD;
 
@@ -73,7 +79,10 @@ final class TouchControllerOverlay extends View {
             }
             centers.get(name).set(preferences.getFloat(prefix+"x_"+name,x),preferences.getFloat(prefix+"y_"+name,y));
             sizes.put(name,within(preferences.getInt(prefix+"size_"+name,100),OWN_LEAST,OWN_MOST));
+            if (preferences.getBoolean(prefix+"hidden_"+name,false)) hidden.add(name); else hidden.remove(name);
         }
+        floating=preferences.getBoolean("stick_floating",false);
+        grid=preferences.getBoolean("overlay_grid",false);
         size=within(preferences.getInt(prefix+"size",100),SIZE_LEAST,SIZE_MOST);
         strength=within(preferences.getInt(prefix+"strength",100),STRENGTH_LEAST,100);
         String id=preferences.getString(prefix+"style",styles[0].id);
@@ -84,14 +93,24 @@ final class TouchControllerOverlay extends View {
         SharedPreferences.Editor editor=preferences.edit();
         for (String name:NAMES) {
             PointF p=centers.get(name);
-            editor.putFloat(prefix+"x_"+name,p.x).putFloat(prefix+"y_"+name,p.y).putInt(prefix+"size_"+name,sizes.get(name));
+            editor.putFloat(prefix+"x_"+name,p.x).putFloat(prefix+"y_"+name,p.y).putInt(prefix+"size_"+name,sizes.get(name))
+                .putBoolean(prefix+"hidden_"+name,hidden.contains(name));
         }
         editor.putInt(prefix+"size",size).putInt(prefix+"strength",strength).putString(prefix+"style",style.id).apply();
     }
     private static int within(int value,int least,int most) { return Math.max(least,Math.min(most,value)); }
 
     String styleName() { return style.name; }
+    boolean floatingStick() { return floating; }
+    void setFloatingStick(boolean on) { release(); floating=on; preferences.edit().putBoolean("stick_floating",on).apply(); }
+    /** Input of a controller: the controls on the screen are in the way now. */
+    void controllerUsed() { if (!away && mode==Mode.PLAY) { away=true; release(); } }
     private PointF center(String name) { return centers.get(name); }
+    /** Where a stick rests: the floating one under the thumb that holds it. */
+    private PointF home(String name) {
+        if (floating && name.equals("leftstick")) for (int i=0;i<controls.size();i++) if (name.equals(controls.valueAt(i))) return landed;
+        return center(name);
+    }
     /** How large a button is drawn and felt, 1: as designed. */
     private float factor(String name) { return size/100f*sizes.get(name)/100f; }
     // The 1280x720 layout drawn at one scale in the centred 16:9 area, as the game (MainActivity):
@@ -109,6 +128,7 @@ final class TouchControllerOverlay extends View {
     private String hit(float x,float y) {
         String winner=null; float best=Float.MAX_VALUE;
         for (String name:NAMES) {
+            if (mode==Mode.PLAY && hidden.contains(name)) continue;
             PointF p=center(name); float k=factor(name);
             float dx=Math.abs(x-p.x)/k,dy=Math.abs(y-p.y)/k,far=distance(x,y,p)/k;
             boolean inside=rectangle(name) ? dx<62 && dy<38
@@ -118,6 +138,8 @@ final class TouchControllerOverlay extends View {
             float rank=name.equals("dpad") ? far+1000 : far;
             if (inside && rank<best) { best=rank; winner=name; }
         }
+        // The floating stick: anywhere on the left where no button is, below the upper ones.
+        if (winner==null && floating && mode==Mode.PLAY && x<520 && y>190 && !hidden.contains("leftstick")) winner="leftstick";
         return winner;
     }
     private static int axis(float v) { return Math.max(0,Math.min(255,Math.round((v+1f)*127.5f))); }
@@ -137,7 +159,7 @@ final class TouchControllerOverlay extends View {
                 if (p.y<c.y-dead) pressed.add("up");
                 if (p.y>c.y+dead) pressed.add("down");
             } else if (control.equals("leftstick")) {
-                left=true; PointF c=center(control); float reach=56*factor(control);
+                left=true; PointF c=home(control); float reach=56*factor(control);
                 lx=axis(Math.max(-1f,Math.min(1f,(p.x-c.x)/reach)));
                 ly=axis(Math.max(-1f,Math.min(1f,(p.y-c.y)/reach)));
             } else if (control.equals("rightstick")) {
@@ -155,29 +177,38 @@ final class TouchControllerOverlay extends View {
         }
         if (mouse!=mouseDown) { XInput.button(1,mouse); mouseDown=mouse; }
         pad.virtual(pressed,lx,ly,rx,ry,left,right,l2,r2);
-        invalidate();
+        // A picture of all controls costs the phone time that the game needs: only when something looks different.
+        float x=(left ? lx : 128)+1000*(right ? rx : 128), y=(left ? ly : 128)+1000*(right ? ry : 128);
+        String shown=String.join(" ",pressed)+left+right;
+        if (x!=drawnX || y!=drawnY || !shown.equals(drawn)) { drawnX=x; drawnY=y; drawn=shown; invalidate(); }
     }
-    void release() { controls.clear(); positions.clear(); publish(); }
+    private String drawn="";
+    void release() { controls.clear(); positions.clear(); publish(); invalidate(); }
     /** Buttons can be moved and resized until DONE. */
-    void edit() { release(); mode=Mode.EDIT; chosen=null; invalidate(); }
+    void edit() { away=false; release(); mode=Mode.EDIT; chosen=null; invalidate(); }
     /** The panel with the looks; the controls around it change at once. */
-    void chooseStyle() { release(); mode=Mode.STYLE; note=null; invalidate(); }
+    void chooseStyle() { away=false; release(); mode=Mode.STYLE; note=null; invalidate(); }
     /** Whether the player is changing the controls, not playing. */
     boolean changing() { return mode!=Mode.PLAY; }
     void done() { if (mode!=Mode.PLAY) write("overlay_"); editPointer=-1; dragged=null; chosen=null; mode=Mode.PLAY; release(); }
     /** Places and sizes as they were; the look stays. */
     void resetLayout() {
         for (int i=0;i<NAMES.length;i++) { centers.get(NAMES[i]).set(DEFAULT[i][0],DEFAULT[i][1]); sizes.put(NAMES[i],100); }
-        size=100; write("overlay_"); release();
+        hidden.clear(); size=100; write("overlay_"); release();
     }
 
     private void editTouch(MotionEvent e,int action,int at,int id) {
         if (action==MotionEvent.ACTION_CANCEL) { editPointer=-1; dragged=null; }
         else if (action==MotionEvent.ACTION_DOWN) {
             float x=layoutX(e,at),y=layoutY(e,at);
-            if (y<72 && x>430 && x<850) { // the bar: smaller, size, larger, done
-                if (x>690) { UiSound.tap(getContext()); done(); return; }
-                int step=x<500 ? -10 : x>610 && x<680 ? 10 : 0;
+            if (y<72 && x>BAR && x<1280-BAR) { // the bar: smaller, size, larger, hide, grid, done
+                if (x>788) { UiSound.tap(getContext()); done(); return; }
+                if (x>668) { grid=!grid; preferences.edit().putBoolean("overlay_grid",grid).apply(); UiSound.tap(getContext()); }
+                if (x>546 && x<664 && chosen!=null) {
+                    if (!hidden.remove(chosen)) hidden.add(chosen);
+                    write("overlay_"); UiSound.tap(getContext());
+                }
+                int step=x<408 ? -10 : x>478 && x<542 ? 10 : 0;
                 if (step!=0 && chosen!=null) { sizes.put(chosen,within(sizes.get(chosen)+step,OWN_LEAST,OWN_MOST)); write("overlay_"); UiSound.tap(getContext()); }
                 invalidate(); return;
             }
@@ -187,13 +218,16 @@ final class TouchControllerOverlay extends View {
             int index=e.findPointerIndex(editPointer);
             float barX=offsetX()/scale(),barY=offsetY()/scale();
             if (index>=0) center(dragged).set(
-                Math.max(36-barX,Math.min(1244+barX,layoutX(e,index)+grip.x)),
-                Math.max(36-barY,Math.min(684+barY,layoutY(e,index)+grip.y)));
+                Math.max(36-barX,Math.min(1244+barX,snap(layoutX(e,index)+grip.x,640))),
+                Math.max(36-barY,Math.min(684+barY,snap(layoutY(e,index)+grip.y,360))));
         } else if ((action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) && id==editPointer) {
             editPointer=-1; dragged=null; write("overlay_");
         }
         invalidate();
     }
+    /** To the lines of the grid, which start in the middle: what is on the left can mirror what is on the right. */
+    private float snap(float v,float middle) { return grid ? middle+Math.round((v-middle)/GRID)*GRID : v; }
+    private static final float BAR=340;
     private final PointF grip=new PointF(); // from the finger to the middle of the button it moves
 
     // The style panel stands in the middle, where no control is: 5 looks in a row, size and strength, the player's own setup.
@@ -235,11 +269,13 @@ final class TouchControllerOverlay extends View {
         int action=e.getActionMasked(),at=e.getActionIndex(),id=e.getPointerId(at);
         if (mode==Mode.EDIT) { editTouch(e,action,at,id); return true; }
         if (mode==Mode.STYLE) { if (action==MotionEvent.ACTION_DOWN) styleTouch(layoutX(e,at),layoutY(e,at)); return true; }
+        if (away) { if (action==MotionEvent.ACTION_DOWN) { away=false; invalidate(); } return true; } // this touch only brings them back
         if (action==MotionEvent.ACTION_CANCEL) { release(); return true; }
         if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) {
             float x=layoutX(e,at),y=layoutY(e,at);
             String name=hit(x,y);
             if (name==null && !mouseEnabled) return true;
+            if ("leftstick".equals(name)) landed.set(x,y);
             controls.put(id,name==null ? "mouse" : name);
             positions.put(id,new PointF(x,y));
         } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) {
@@ -258,7 +294,7 @@ final class TouchControllerOverlay extends View {
         return name.equals(dragged) || pressed.contains(name) || (name.equals("touchpad") && pressed.contains("touchpad_right"));
     }
     private void control(Canvas c,String name) {
-        PointF p=center(name); boolean lit=lit(name);
+        PointF p=home(name); boolean lit=lit(name);
         c.save(); c.translate(p.x,p.y); c.scale(factor(name),factor(name));
         switch (name) {
             case "l1": case "r1": case "l2": case "r2": style.shoulder(c,name.toUpperCase(java.util.Locale.ROOT),name.endsWith("2"),lit); break;
@@ -304,6 +340,16 @@ final class TouchControllerOverlay extends View {
         words(c,text,x+width/2,y+22,text.length()==1 ? 32 : 19,strong ? 0xff0b1020 : 0xffffffff,Paint.Align.CENTER,true);
     }
     private void drawEditBar(Canvas c) {
+        if (grid) {
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1);
+            float left=-offsetX()/scale(),top=-offsetY()/scale();
+            for (int i=-60;i<=60;i++) {
+                paint.setColor(i==0 ? 0x90ffc233 : 0x28ffffff);
+                float x=640+i*GRID,y=360+i*GRID;
+                if (x>left && x<1280-left) c.drawLine(x,top,x,720-top,paint);
+                if (y>top && y<720-top) c.drawLine(left,y,1280-left,y,paint);
+            }
+        }
         if (chosen!=null) { // a gold frame around the button that the bar changes
             PointF p=center(chosen); float k=factor(chosen);
             float w=k*(rectangle(chosen) ? 66 : chosen.equals("dpad") ? 116 : stick(chosen) ? 66 : chosen.length()==2 ? 38 : chosen.equals("touchpad") || chosen.equals("options") ? 41 : 50);
@@ -311,13 +357,15 @@ final class TouchControllerOverlay extends View {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(GOLD);
             c.drawRoundRect(p.x-w,p.y-h,p.x+w,p.y+h,14,14,paint);
         }
-        box(c,430,6,850,66,14,NIGHT,GOLD,2);
-        if (chosen==null) words(c,say("Tap or drag a button"),562,36,18,0xffffffff,Paint.Align.CENTER,false);
+        box(c,BAR,6,1280-BAR,66,14,NIGHT,GOLD,2);
+        if (chosen==null) words(c,say("Tap or drag a button"),BAR+162,36,18,0xffffffff,Paint.Align.CENTER,false);
         else {
-            key(c,440,14,56,"\u2212",false); key(c,614,14,56,"+",false);
-            words(c,sizes.get(chosen)+" %",555,36,22,0xffffffff,Paint.Align.CENTER,true);
+            key(c,350,14,56,"\u2212",false); key(c,482,14,56,"+",false);
+            words(c,sizes.get(chosen)+" %",444,36,20,0xffffffff,Paint.Align.CENTER,true);
+            key(c,550,14,110,say(hidden.contains(chosen) ? "SHOW" : "HIDE"),false);
         }
-        key(c,700,14,140,say("DONE"),true);
+        key(c,672,14,110,say("GRID"),grid);
+        key(c,794,14,136,say("DONE"),true);
     }
     private void stepper(Canvas c,float x,String name,int value,float plus) {
         words(c,name,LEFT+x,ROW_Y+22,15,SOFT,Paint.Align.LEFT,true);
@@ -339,7 +387,14 @@ final class TouchControllerOverlay extends View {
     }
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c); c.save(); c.translate(offsetX(),offsetY()); c.scale(scale(),scale());
-        for (String name:NAMES) control(c,name);
+        if (away && mode==Mode.PLAY) { c.restore(); return; }
+        for (String name:NAMES) {
+            if (!hidden.contains(name)) control(c,name);
+            else if (mode==Mode.EDIT) { // to be found again
+                PointF p=center(name); int layer=c.saveLayerAlpha(p.x-180,p.y-180,p.x+180,p.y+180,70);
+                control(c,name); c.restoreToCount(layer);
+            }
+        }
         if (mode==Mode.EDIT) drawEditBar(c);
         else if (mode==Mode.STYLE) drawStylePanel(c);
         c.restore();

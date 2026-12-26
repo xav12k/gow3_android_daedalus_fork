@@ -21,6 +21,8 @@ static void inject(const char *path, const char *tokens) {
     usleep(25000);
 }
 
+static uint32_t look(PadData *data) { assert(pad_read_state(1,data)==0); return data->buttons; }
+
 int main(void) {
 
     char path[]="/tmp/gow3-pad-test-XXXXXX";
@@ -104,6 +106,49 @@ int main(void) {
     assert(pad_read_state(1,&data)==0 && data.buttons==0);
     inject(path,"cross");
     assert(pad_read_state(1,&data)==0 && (data.buttons & BTN_CROSS));
+
+    /* Taps the game did not see in time: the counts of PadBridge tell. The counts from before the start are no presses. */
+    #define LOOK look(&data)
+    inject(path,"+triangle=5 +l2=1 +touchpad=0");
+    assert(LOOK==0);
+    inject(path,"+triangle=6");                         /* down and up between two looks */
+    assert(LOOK==BTN_TRIANGLE && LOOK==BTN_TRIANGLE);   /* and for every look in the same picture */
+    usleep(45000);
+    assert(LOOK==0);
+    usleep(45000);
+    assert(LOOK==0);
+    inject(path,"triangle +triangle=7");                /* a normal press: held as long as the finger is there */
+    assert(LOOK==BTN_TRIANGLE); usleep(45000); assert(LOOK==BTN_TRIANGLE);
+    inject(path,"triangle +triangle=8");                /* up and down again between two looks: the game must see both */
+    assert(LOOK==0); usleep(45000); assert(LOOK==BTN_TRIANGLE); usleep(45000); assert(LOOK==BTN_TRIANGLE);
+    inject(path,"+triangle=9");                         /* up, down, up */
+    assert(LOOK==0); usleep(45000); assert(LOOK==BTN_TRIANGLE); usleep(45000); assert(LOOK==0);
+    inject(path,"l2=0 +l2=2");
+    assert(LOOK==BTN_L2 && data.l2==255); usleep(45000); assert(LOOK==0 && data.l2==0);
+    inject(path,"l2=255 +l2=3");
+    assert(LOOK==BTN_L2 && data.l2==255); usleep(45000);
+    inject(path,"l2=255 +l2=4");
+    assert(LOOK==0 && data.l2==0); usleep(45000); assert(LOOK==BTN_L2 && data.l2==255); usleep(45000);
+    inject(path,"touchpad_right +touchpad=1 l2=0"); assert(LOOK==BTN_TOUCHPAD); usleep(45000);
+    inject(path,"+touchpad=1"); assert(LOOK==0);
+    inject(path,"+touchpad=2"); assert(LOOK==BTN_TOUCHPAD && data.touches[0].x==1440); usleep(45000); assert(LOOK==0);
+    capture=1; inject(path,"+cross=1"); LOOK; inject(path,"+cross=2"); LOOK; capture=0; assert(LOOK==0 && LOOK==0);
+
+    /* The vibration: two bytes at every change, and again after half a second while it goes on; no reader, no stop. */
+    char pipe_path[]="/tmp/gow3-rumble-XXXXXX";
+    assert(mkdtemp(pipe_path)); char fifo[64]; snprintf(fifo,sizeof(fifo),"%s/f",pipe_path);
+    setenv("GOW3_RUMBLE_FIFO",fifo,1);
+    const uint8_t hard[2]={200,90}, none[2]={0,0}; uint8_t got[16];
+    assert(pad_vibration(1,hard)==0); /* the app has made none yet */
+    assert(mkfifo(fifo,0600)==0);
+    usleep(2100000);
+    const int in=open(fifo,O_RDWR|O_NONBLOCK); assert(in>=0);
+    assert(pad_vibration(1,none)==0 && read(in,got,16)==-1);
+    assert(pad_vibration(1,hard)==0 && pad_vibration(1,hard)==0 && read(in,got,16)==2 && got[0]==200 && got[1]==90);
+    usleep(510000);
+    assert(pad_vibration(1,hard)==0 && read(in,got,16)==2);
+    assert(pad_vibration(1,none)==0 && pad_vibration(1,none)==0 && read(in,got,16)==2 && !got[0] && !got[1]);
+    close(in); unlink(fifo); rmdir(pipe_path);
 
     unlink(path);
     puts("PASS: Bionic PadBridge ABI, triggers, touchpad and overlay capture");

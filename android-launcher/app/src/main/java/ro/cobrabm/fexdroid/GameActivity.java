@@ -58,7 +58,8 @@ public final class GameActivity extends Activity {
     private LinearLayout drawerItems;
     private TextView status;
     private View resume;
-    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem, styleItem;
+    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem, styleItem, stickItem, vibrationItem;
+    private Rumble rumble;
     private TouchControllerOverlay controllerOverlay;
     private boolean translating; // main thread: the text needs the place of the buttons
     private PadBridge pad;
@@ -95,6 +96,7 @@ public final class GameActivity extends Activity {
         pad=new PadBridge(new File(BASE,"android-pad.state"));
         pad.setSwapFaceButtons(getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false));
         audio=new AudioBridge(new File(BASE,"audio.fifo"));
+        rumble=new Rumble(this,new File(BASE,"rumble.fifo")); rumble.start();
         buildScreen();
         immersive();
     }
@@ -294,7 +296,14 @@ public final class GameActivity extends Activity {
             closeDrawer();
             controllerOverlay.chooseStyle();
         });
-        menuItem("ic_edit","Edit controller layout","Drag and resize the buttons",() -> {
+        stickItem=menuItem("ic_gamepad","Left stick","",() -> {
+            controllerOverlay.setFloatingStick(!controllerOverlay.floatingStick());
+            setDetail(stickItem,stickText());
+        });
+        vibrationItem=menuItem("ic_pad","Vibration","",() -> {
+            rumble.next(); setDetail(vibrationItem,Rumble.LEVELS[Rumble.level(this)]);
+        });
+        menuItem("ic_edit","Edit controller layout","Move, resize or hide the buttons",() -> {
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("controller_overlay",true).apply();
             closeDrawer();
             controllerOverlay.edit();
@@ -339,6 +348,7 @@ public final class GameActivity extends Activity {
     }
 
     /** A small gold heading above a group of menu rows. */
+    private String stickText() { return controllerOverlay.floatingStick() ? "Starts where your thumb lands" : "Stays in its place"; }
     private void section(String name) {
         TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffffc233);
         t.setLetterSpacing(0.15f); t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -415,6 +425,8 @@ public final class GameActivity extends Activity {
             : (limit==null || !limit.matches("20|30|60|120|240") ? "30" : limit)+" FPS limit"));
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
         setDetail(styleItem,controllerOverlay.styleName());
+        setDetail(stickItem,stickText());
+        setDetail(vibrationItem,Rumble.LEVELS[Rumble.level(this)]);
         setDetail(swapFaceItem,getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false) ? "On" : "Off");
     }
 
@@ -434,7 +446,7 @@ public final class GameActivity extends Activity {
 
     private void openDrawer() {
         if (drawerOpen) return;
-        drawerOpen=true; controllerOverlay.done(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
+        drawerOpen=true; rumble.quiet(true); controllerOverlay.done(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
         refreshDrawer();
         controllerOverlay.setVisibility(View.GONE);
         handle.setVisibility(View.GONE);
@@ -445,7 +457,7 @@ public final class GameActivity extends Activity {
     }
     private void closeDrawer() {
         if (!drawerOpen) return;
-        drawerOpen=false; pad.reset();
+        drawerOpen=false; rumble.quiet(false); pad.reset();
         controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();
         scrim.animate().alpha(0).setDuration(180).withEndAction(() -> scrim.setVisibility(View.GONE)).start();
@@ -479,6 +491,7 @@ public final class GameActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        rumble.controller(-1);
         if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
             swipeConsumed=false;
             touchX=e.getX(); touchY=e.getY();
@@ -519,7 +532,7 @@ public final class GameActivity extends Activity {
             return super.dispatchKeyEvent(e);
         }
         if (imeGamepad(e)) return true;
-        if (pad.key(e)) return true;
+        if (pad.key(e)) { controllerUsed(e.getDeviceId()); return true; }
         if (shmid>=0 && e.getScanCode()>0 && e.getScanCode()+8<=255) {
             XInput.key(e.getScanCode()+8,e.getAction()==KeyEvent.ACTION_DOWN); return true;
         }
@@ -527,8 +540,11 @@ public final class GameActivity extends Activity {
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
         if (drawerOpen && e.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)) return true;
-        return pad.motion(e) || super.dispatchGenericMotionEvent(e);
+        if (!pad.motion(e)) return super.dispatchGenericMotionEvent(e);
+        if (pad.moved()) controllerUsed(e.getDeviceId()); // not for a stick that only trembles in its middle
+        return true;
     }
+    private void controllerUsed(int device) { rumble.controller(device); controllerOverlay.controllerUsed(); }
     private boolean controllerEnabled() {
         return getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("controller_overlay",false);
     }
@@ -536,9 +552,10 @@ public final class GameActivity extends Activity {
         if (controllerOverlay!=null) controllerOverlay.release();
         if (pad!=null) pad.reset();
         if (audio!=null) audio.pause();
+        if (rumble!=null) rumble.quiet(true);
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (audio!=null) audio.resume(); }
+    @Override protected void onResume() { super.onResume(); if (audio!=null) audio.resume(); if (rumble!=null && !drawerOpen) rumble.quiet(false); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Deterministic UI checks over ADB, using the same handlers as the actual controls.
@@ -902,7 +919,7 @@ public final class GameActivity extends Activity {
         if (p!=null) { p.destroyForcibly(); try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
     }
     @Override protected void onDestroy() {
-        destroyed=true; pad.reset(); audio.stop(); main.removeCallbacksAndMessages(null);
+        destroyed=true; pad.reset(); audio.stop(); rumble.stop(); main.removeCallbacksAndMessages(null);
         TranslationService.end(this);
         if (bionicRuntime()) Gow3Present.stop(); else DisplayBridge.stop(); stopGame(); if (xvfb!=null) xvfb.destroyForcibly();
         worker.shutdownNow(); super.onDestroy();

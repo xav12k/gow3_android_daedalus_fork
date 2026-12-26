@@ -420,6 +420,12 @@ internal fun GraphicsSettings(
             iniOr(ini, "native_code", "0"),
             "Translates the whole game once (20 minutes or more, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
         ) { save("native_code", it) }
+        SegmentRow(
+            "power_hint", focus, "Smart power",
+            listOf("1" to "On", "0" to "Off"),
+            iniOr(ini, "power_hint", "1"),
+            "Tells the phone how much speed each picture needs, so that it does not get hot for nothing. Needs Android 13.",
+        ) { save("power_hint", it) }
         SettingsHeading("More")
         SegmentRow(
             "steady_fps", focus, "Steady FPS",

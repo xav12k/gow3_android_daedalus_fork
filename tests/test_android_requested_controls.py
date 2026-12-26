@@ -57,6 +57,13 @@ class Harness { public static void main(String[] args) throws Exception {
  assert name.invoke(pad,new KeyEvent(305,0)).equals("circle");
  pad.virtual(Set.of("square"),128,128,128,128,false,false,0,0);
  assert Files.readString(state.toPath()).startsWith("square ");
+ // Every press is counted, for a game that looks too late to see the button down.
+ assert Files.readString(state.toPath()).contains(" +square=1");
+ pad.virtual(Set.of("square","cross"),128,128,128,128,false,false,0,0);
+ pad.virtual(Set.of(),128,128,128,128,false,false,0,0);
+ pad.virtual(Set.of("square","touchpad_right"),128,128,128,128,false,false,0,0);
+ String counted=Files.readString(state.toPath());
+ assert counted.contains(" +square=2") && counted.contains(" +cross=1") && counted.contains(" +touchpad=1") : counted;
  pad.setSwapFaceButtons(false);
  assert !Files.readString(state.toPath()).contains("square ");
  assert name.invoke(pad,new KeyEvent(307,0)).equals("square");

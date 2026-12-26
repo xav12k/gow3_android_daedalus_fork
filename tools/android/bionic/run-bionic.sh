@@ -36,6 +36,7 @@ elif [ "$turnip" = custom ]; then
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
+export GOW3_RUMBLE_FIFO="$base/rumble.fifo" # the vibration (Rumble.java)
 export GOW3_BATTERY_FILE="$base/battery.state" # for the performance meter (GameActivity.java, gow3_perf_stats.cpp)
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
@@ -83,6 +84,9 @@ export GOW3_FORMAT_LISTS
 # "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
 case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
 export GOW3_STEADY_FPS
+# The phone is told how much work a picture is, for clocks that fit it (gow3_power_hint.h).
+case "$(setting power_hint)" in 0) GOW3_POWER_HINT=${GOW3_POWER_HINT:-0} ;; *) GOW3_POWER_HINT=${GOW3_POWER_HINT:-1} ;; esac
+export GOW3_POWER_HINT
 # "Frame generation": a made picture between two pictures of a match (motion_pass.h).
 case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
 export GOW3_FRAME_GEN

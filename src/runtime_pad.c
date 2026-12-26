@@ -17,12 +17,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdatomic.h>
 #include <time.h>
 #ifndef __ANDROID__
 #include <SDL3/SDL.h>
 #endif
 #include <sys/stat.h>
+#ifdef __ANDROID__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #define ERR_INVALID_ARG ((int32_t)0x80920001)
 #define ERR_INVALID_HANDLE ((int32_t)0x80920003)
@@ -264,6 +269,39 @@ static void sample_host(PadData *d) {
 static struct { uint32_t buttons; int stick[4]; int trigger[2]; int touch_side; } injected={0,{-1,-1,-1,-1},{-1,-1},-1};
 static int replay_armed;      /* 1 while a GOW3_PAD_REPLAY recording plays, 2 once it ended */
 static uint64_t replay_start; /* 0: (re)start at the next sample */
+/* A quick tap can be over before the game looks again: at 30 pictures per second it looks every 33 ms, and the file only says what
+ * is held now. So PadBridge also counts how often each button went down ("+triangle=7"). A press the game has not seen is shown to it
+ * for TAP_US, and between two presses the button is up for as long. */
+#define TAP_US 40000
+#define BUTTONS (sizeof(ps_names)/sizeof(*ps_names))
+static struct { unsigned count, seen; uint64_t until; bool known, down; } taps[BUTTONS];
+static uint32_t with_taps(uint32_t held, uint64_t now) {
+    uint32_t shown=0;
+    for (size_t i=0;i<BUTTONS;++i) {
+        bool down=held & ps_names[i].ps;
+        if (now<taps[i].until) down=taps[i].down;
+        else if (taps[i].count!=taps[i].seen) {
+            down=!taps[i].down;                       /* still down from the press before: up first, the new one follows */
+            if (down) taps[i].seen=taps[i].count;
+            taps[i].until=now+TAP_US;
+        }
+        taps[i].down=down;
+        if (down) shown|=ps_names[i].ps;
+    }
+    return shown;
+}
+static void forget_taps(void) { /* what was pressed for the overlay is not for the game */
+    for (size_t i=0;i<BUTTONS;++i) { taps[i].seen=taps[i].count; taps[i].until=0; taps[i].down=false; }
+}
+static void count_tap(const char *token) { /* "+triangle=7" */
+    const char *value=strchr(token,'=');
+    if (!value) return;
+    const size_t length=(size_t)(value-token-1);
+    for (size_t i=0;i<BUTTONS;++i) if (strlen(ps_names[i].name)==length && !strncmp(token+1,ps_names[i].name,length)) {
+        taps[i].count=(unsigned)strtoul(value+1,NULL,10);
+        if (!taps[i].known) { taps[i].known=true; taps[i].seen=taps[i].count; } /* from before the game started */
+    }
+}
 static void read_inject(void) {
     static const char *path; static int checked; static uint64_t last_check; static struct timespec mtime;
     if (!checked) { path=getenv("GOW3_PAD_FILE"); checked=1; }
@@ -278,8 +316,10 @@ static void read_inject(void) {
     if (st.st_mtime==mtime.tv_sec && st.st_size==mtime.tv_nsec) return;
     mtime=(struct timespec){st.st_mtime,(long)st.st_size};
 #else
-    if (st.st_mtim.tv_sec==mtime.tv_sec && st.st_mtim.tv_nsec==mtime.tv_nsec) return;
-    mtime=st.st_mtim;
+    /* The app replaces the file: another one with the same time (the clock of the files ticks every few ms) is a change too. */
+    static ino_t file; static off_t length;
+    if (st.st_mtim.tv_sec==mtime.tv_sec && st.st_mtim.tv_nsec==mtime.tv_nsec && st.st_ino==file && st.st_size==length) return;
+    mtime=st.st_mtim; file=st.st_ino; length=st.st_size;
 #endif
     FILE *f=fopen(path,"r");
     if (!f) return;
@@ -292,6 +332,7 @@ static void read_inject(void) {
     for (int i=0;i<2;++i) injected.trigger[i]=-1;
     char token[64];
     while (fscanf(f,"%63s",token)==1) {
+        if (*token=='+') { count_tap(token); continue; }
         if (!strcmp(token,"replay") && replay_armed!=1) { replay_armed=1; replay_start=0; } /* GOW3_PAD_REPLAY */
         if (!strcmp(token,"touchpad_left") || !strcmp(token,"touchpad_right")) {
             injected.buttons|=BTN_TOUCHPAD;
@@ -425,17 +466,25 @@ static void sample(PadData *d) {
      * pad file directly instead. */
     read_inject();
     gow3gpu_pad_publish(injected.buttons);
-    if (capture) { hold_after_capture=1; return; }
+    if (capture) { hold_after_capture=1; forget_taps(); return; }
     record_sample(d);
     replay_sample(d);
-    d->buttons|=injected.buttons;
-    if (injected.touch_side>=0) touch_click(d,injected.touch_side);
+    uint32_t held=injected.buttons;
+    if (injected.trigger[0]>30) held|=BTN_L2;
+    if (injected.trigger[1]>30) held|=BTN_R2;
+    const uint32_t shown=with_taps(held,now_us());
+    static int side=0; /* of the touchpad's last click */
+    if (injected.buttons & BTN_TOUCHPAD) side=injected.touch_side>0;
+    d->buttons|=shown;
+    if (shown & BTN_TOUCHPAD) touch_click(d,side);
     else if ((d->buttons & BTN_TOUCHPAD) && !d->touch_count) touch_click(d,0);
-    if (injected.buttons & BTN_L2) d->l2=255;
-    if (injected.buttons & BTN_R2) d->r2=255;
+    const uint32_t full=shown & (injected.buttons | ~held); /* a button, or a tap that is over: no value for how far */
+    if (full & BTN_L2) d->l2=255;
+    if (full & BTN_R2) d->r2=255;
     /* 二值 token 已被上面的 255 覆盖,数值解析填其余的模拟量。 */
-    if (injected.trigger[0]>0 && d->l2<injected.trigger[0]) d->l2=(uint8_t)injected.trigger[0];
-    if (injected.trigger[1]>0 && d->r2<injected.trigger[1]) d->r2=(uint8_t)injected.trigger[1];
+    const bool l2_up=held & ~shown & BTN_L2, r2_up=held & ~shown & BTN_R2;
+    if (!l2_up && injected.trigger[0]>0 && d->l2<injected.trigger[0]) d->l2=(uint8_t)injected.trigger[0];
+    if (!r2_up && injected.trigger[1]>0 && d->r2<injected.trigger[1]) d->r2=(uint8_t)injected.trigger[1];
     /* 与 sample_host() 的物理手柄路径一致:模拟扳机越过阈值时同时置位数字按键位,
      * 否则 GOW3_PAD_FILE 注入(Android 触屏手柄只写 l2=/r2= 数值、省略 token)的游戏
      * 侧 PadData.buttons 里永远没有 BTN_L2/BTN_R2,游戏按数字位响应的动作无响应。 */
@@ -508,6 +557,27 @@ static ABI int32_t pad_info(int32_t handle, ControllerInfo *info) {
     pthread_mutex_unlock(&lock);
     return 0;
 }
+#ifdef __ANDROID__
+/* The motors of the controller, heavy and light, 0 to 255: two bytes for the app (Rumble.java) when they change, and again twice a
+ * second while they run. Opened for both directions: so a pipe that nobody reads
+ * neither stops nor ends the game. */
+static void send_rumble(uint8_t heavy, uint8_t light) {
+    static int out=-1; static uint8_t last[2]; static uint64_t sent, tried; static bool told;
+    const uint64_t now=now_us();
+    if (heavy==last[0] && light==last[1] && (!(heavy|light) || now-sent<500000)) return;
+    if (out<0) {
+        const char *path=getenv("GOW3_RUMBLE_FIFO");
+        if (!path || !*path || (tried && now-tried<2000000)) return;
+        tried=now;
+        out=open(path,O_RDWR|O_NONBLOCK|O_CLOEXEC);
+        if (out<0) return;
+    }
+    const uint8_t motors[2]={heavy,light};
+    if (write(out,motors,sizeof(motors))!=(ssize_t)sizeof(motors)) return;
+    last[0]=heavy; last[1]=light; sent=now;
+    if (!told && (heavy|light)) { told=true; puts("Runtime: the game uses the vibration"); }
+}
+#endif
 static ABI int32_t pad_vibration(int32_t handle, const uint8_t *param) {
     if (handle!=PAD_HANDLE || !opened) return ERR_INVALID_HANDLE;
     if (!param) return ERR_INVALID_ARG;
@@ -515,6 +585,8 @@ static ABI int32_t pad_vibration(int32_t handle, const uint8_t *param) {
 #ifndef __ANDROID__
     SDL_Gamepad *g=current_gamepad();
     if (g) SDL_RumbleGamepad(g,(uint16_t)(param[0]*257),(uint16_t)(param[1]*257),1000);
+#else
+    send_rumble(param[0],param[1]);
 #endif
     pthread_mutex_unlock(&lock);
     return 0;

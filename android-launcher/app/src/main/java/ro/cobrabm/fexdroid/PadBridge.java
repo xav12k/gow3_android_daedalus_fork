@@ -22,6 +22,10 @@ final class PadBridge {
     private int virtualLx=128, virtualLy=128, virtualRx=128, virtualRy=128, virtualL2, virtualR2;
     private boolean virtualLeftActive, virtualRightActive;
     private boolean queued;
+    // How often each button went down: the game sees a tap that is over before it looks (src/runtime_pad.c).
+    private final java.util.Map<String,Integer> presses=new java.util.TreeMap<>();
+    private Set<String> down=new LinkedHashSet<>();
+    private String written="";
 
     PadBridge(File state) { this.state=state; reset(); }
 
@@ -88,6 +92,11 @@ final class PadBridge {
         return true;
     }
 
+    /** Whether a stick, a trigger or the direction pad of the controller is really in use. */
+    boolean moved() {
+        return Math.max(Math.max(Math.abs(lx-128),Math.abs(ly-128)),Math.max(Math.abs(rx-128),Math.abs(ry-128)))>30 || l2>30 || r2>30 || hatX!=0 || hatY!=0;
+    }
+
     private static int stick(float v) { return Math.abs(v)<0.06f ? 128 : Math.max(0,Math.min(255,Math.round((v+1)*127.5f))); }
     private static int trigger(float v) { return Math.max(0,Math.min(255,Math.round(v*255))); }
 
@@ -115,13 +124,18 @@ final class PadBridge {
             if ((key.equals("l2") && leftTrigger>0) || (key.equals("r2") && rightTrigger>0)) continue;
             text.append(key).append(' ');
         }
-        if (hatX<0) text.append("left "); if (hatX>0) text.append("right ");
-        if (hatY<0) text.append("up "); if (hatY>0) text.append("down ");
+        if (hatX<0) { text.append("left "); all.add("left"); } if (hatX>0) { text.append("right "); all.add("right"); }
+        if (hatY<0) { text.append("up "); all.add("up"); } if (hatY>0) { text.append("down "); all.add("down"); }
+        for (String key:all) if (!down.contains(key)) presses.merge(key.startsWith("touchpad") ? "touchpad" : key,1,Integer::sum);
+        down=all;
         text.append("lx=").append(virtualLeftActive ? virtualLx : lx)
             .append(" ly=").append(virtualLeftActive ? virtualLy : ly)
             .append(" rx=").append(virtualRightActive ? virtualRx : rx)
             .append(" ry=").append(virtualRightActive ? virtualRy : ry)
-            .append(" l2=").append(leftTrigger).append(" r2=").append(rightTrigger).append('\n');
+            .append(" l2=").append(leftTrigger).append(" r2=").append(rightTrigger);
+        presses.forEach((key,count) -> text.append(" +").append(key).append('=').append(count));
+        text.append('\n');
+        if (text.toString().equals(written)) return; // a finger that trembles on a button changes nothing
         File temp=new File(state.getPath()+".tmp");
         try {
             state.getParentFile().mkdirs();
@@ -129,6 +143,7 @@ final class PadBridge {
                 out.write(text.toString().getBytes(StandardCharsets.US_ASCII));
             }
             if (!temp.renameTo(state)) throw new java.io.IOException("Cannot publish controller state");
+            written=text.toString();
         } catch (java.io.IOException ex) { android.util.Log.e("WWE 2K23", "Controller bridge",ex); }
     }
 }
