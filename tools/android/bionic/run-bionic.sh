@@ -87,8 +87,6 @@ export GOW3_STEADY_FPS
 # The phone is told how much work a picture is, for clocks that fit it (gow3_power_hint.h).
 case "$(setting power_hint)" in 0) GOW3_POWER_HINT=${GOW3_POWER_HINT:-0} ;; *) GOW3_POWER_HINT=${GOW3_POWER_HINT:-1} ;; esac
 export GOW3_POWER_HINT
-# A test: the game keeps its own clock (src/runtime_wwe2k23.c), to tell its own mistakes from ours. Slow below 60 pictures per second.
-case "$(setting game_clock)" in 1) export GOW3_REAL_TIME=${GOW3_REAL_TIME:-0} ;; esac
 # "Frame generation": a made picture between two pictures of a match (motion_pass.h).
 case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
 export GOW3_FRAME_GEN
