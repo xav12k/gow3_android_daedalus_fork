@@ -439,6 +439,12 @@ internal fun GraphicsSettings(
             iniOr(ini, "picture_storage", "1"),
             "Less work for the graphics chip. Turn it off only if the picture is broken.",
         ) { save("picture_storage", it) }
+        SegmentRow(
+            "game_clock", focus, "Match timing",
+            listOf("0" to "Normal", "1" to "Test"),
+            iniOr(ini, "game_clock", "0"),
+            "Test: only to look for a bug. The match runs in slow motion then.",
+        ) { save("game_clock", it) }
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)
         ParamSegmentRow("anisotropy", "Texture filtering", ini, focus, save = saveKey)
