@@ -28,14 +28,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object LauncherColors {
-    val backgroundTop = Color(0xFF07050F)
-    val backgroundBottom = Color(0xFF120A26)
-    val surface = Color(0xFF171030)
-    val navSurface = Color(0xFF221646)
-    val textPrimary = Color(0xFFF3F0FF)
-    val textMuted = Color(0xFFA79FC6)
-    val gold = Color(0xFF8A5BFF) // outlines and accent lines (violet in this design)
-    val crimson = Color(0xFF7A3CFF)
+    val backgroundTop = Color(0xFF0B0906)
+    val backgroundBottom = Color(0xFF17110A)
+    val surface = Color(0xFF1E1710)
+    val navSurface = Color(0xFF2C2216)
+    val textPrimary = Color(0xFFFFF8E8)
+    val textMuted = Color(0xFFBFB196)
+    val gold = Color(0xFFE0A92E) // outlines and accent lines
+    val crimson = Color(0xFFA06A00)
     val onAccent = Color(0xFFFFFFFF)
     val ready = Color(0xFF38D27A)
 }
