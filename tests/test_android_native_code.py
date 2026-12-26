@@ -83,6 +83,7 @@ class OnThePhone(unittest.TestCase):
         first = self.run_script()
         self.assertEqual((first.returncode, first.stdout.strip()), (0, str(self.out / 'game.so')), first.stderr)
         self.assertIn('AOT progress: 51', first.stderr)
+        self.assertRegex(first.stderr, r'AOT parts: \d+ \d+')
         self.assertRegex(first.stderr, r'armv8\.2, [1-4] at a time')
         self.assertFalse((self.out / 'compiler-input.bin').exists())
         self.assertNotIn('translating', self.run_script().stderr)

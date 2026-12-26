@@ -63,6 +63,14 @@ public final class GameActivity extends Activity {
     private volatile boolean inFront; // else the game cannot show pictures
     private TouchControllerOverlay controllerOverlay;
     private boolean translating; // main thread: the text needs the place of the buttons
+    // The translation of the game: how far it is and, every second, that it goes on.
+    private LinearLayout translation;
+    private TextView translationPercent, translationLeft, translationClock;
+    private android.widget.ProgressBar translationBar;
+    private String translationParts="";
+    private long translationBegan, translationMoved;
+    private volatile long framesBefore; // pictures of an earlier game: the counter goes on as long as the app lives
+    private final Runnable framePoll=this::pollFrames;
     private PadBridge pad;
     private AudioBridge audio;
     private volatile Process xvfb, game;
@@ -207,6 +215,7 @@ public final class GameActivity extends Activity {
         status=text("Starting WWE 2K23…",18,0xffffc233); status.setGravity(Gravity.CENTER);
         screen.addView(status,frame(-1,-1,Gravity.CENTER));
         status.setClickable(false);
+        screen.addView(translation=translationScreen(),frame(-1,-1,Gravity.CENTER));
 
         controllerOverlay=new TouchControllerOverlay(this,pad,!bionicRuntime() && "1".equals(setting("overlay_mouse")));
         controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
@@ -343,7 +352,7 @@ public final class GameActivity extends Activity {
     }
     private void restartGame() {
         closedFromOutside=false;
-        closeDrawer(); status.setText(UiText.get(this, "Restarting WWE 2K23…")); status.setVisibility(View.VISIBLE);
+        closeDrawer(); showTranslation(false); status.setText(UiText.get(this, "Restarting WWE 2K23…")); status.setVisibility(View.VISIBLE);
         if (!runtimeReady) { startPending(); return; }
         worker.execute(() -> { stopGame(); startGame(); });
     }
@@ -736,10 +745,13 @@ public final class GameActivity extends Activity {
         startRuntime(h);
     }
 
+    private long frames() { return bionicRuntime() ? Gow3Present.framesIfLoaded() : DisplayBridge.directFrames(); }
     private void pollFrames() {
         if (destroyed) return;
-        if (!hadError && (bionicRuntime() ? Gow3Present.framesIfLoaded() : DisplayBridge.directFrames())>0) status.setVisibility(View.GONE);
-        main.postDelayed(this::pollFrames,1000);
+        main.removeCallbacks(framePoll); // one round, however often the screen comes back
+        if (translating) translationClock();
+        else if (!hadError && frames()>framesBefore) status.setVisibility(View.GONE);
+        main.postDelayed(framePoll,1000);
     }
 
     /** The game's text dialog (the character name, GOW3_IME_FILE in run-gow3.sh): shown here with the
@@ -813,7 +825,7 @@ public final class GameActivity extends Activity {
     }
     private void startGame() {
         if (destroyed) return;
-        hadError=false;
+        hadError=false; framesBefore=frames();
         new File(BASE,"ime.request").delete(); new File(BASE,"ime.request.result").delete();
         try {
             Process launched=bionicRuntime() ? process("/system/bin/sh",BASE+"/run-bionic.sh","game")
@@ -829,6 +841,7 @@ public final class GameActivity extends Activity {
                     boolean damaged=false;
                     String translation="";
                     for (String line; (line=r.readLine())!=null;) {
+                        if (line.startsWith("AOT parts: ")) { translationPart(launched,line.substring(11)); continue; }
                         if (line.startsWith("AOT progress: ")) {
                             translationProgress(launched,line.substring(14));
                             if (!line.matches("AOT progress: \\d*0( .*)?")) continue;
@@ -868,21 +881,67 @@ public final class GameActivity extends Activity {
     /** The first start with ahead-of-time code: "<percent>" or "<percent> <minutes left>" from scripts/native_code.py. */
     private void translationProgress(Process from, String text) {
         String[] parts=text.trim().split(" ");
-        String left=parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This takes 20 minutes or more";
-        String shown=parts[0].equals("100") ? "Starting WWE 2K23…"
-            : "Translating the game for your phone: "+parts[0]+" %\n"
-                +left+"\n\nOnly needed once. You can use another app or turn the screen off.\nNo time now? Close the app: the finished parts stay, and the next start goes on from here.\n"
-                +"To play now, turn Ahead-of-time code off in the settings.";
+        String left=parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This can take 2 hours or more";
         main.post(() -> {
             if (destroyed || game!=from || parts[0].equals("100")) TranslationService.end(this);
             else try { TranslationService.show(this,Integer.parseInt(parts[0]),left); } catch (NumberFormatException e) { /* no number, nothing to show */ }
         });
         main.post(() -> {
             if (destroyed || hadError || game!=from) return;
-            translating=!parts[0].equals("100");
+            boolean ready=parts[0].equals("100");
+            if (!ready) {
+                translationMoved=android.os.SystemClock.elapsedRealtime();
+                if (!translating) { translationBegan=translationMoved; translationParts=""; }
+                translationPercent.setText(parts[0]+" %"); translationLeft.setText(UiText.get(this, left));
+                try { translationBar.setProgress(Integer.parseInt(parts[0])); } catch (NumberFormatException e) { /* the bar stays */ }
+            }
+            showTranslation(!ready);
             if (!drawerOpen) controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
-            status.setText(shown); status.setVisibility(View.VISIBLE);
+            if (ready) { status.setText(UiText.get(this, "Starting WWE 2K23…")); status.setVisibility(View.VISIBLE); }
         });
+    }
+    /** "<done> <all>": one percent is three parts and can take minutes. */
+    private void translationPart(Process from, String text) {
+        main.post(() -> {
+            if (destroyed || game!=from) return;
+            translationParts="Part "+text.trim().replace(" "," of "); translationMoved=android.os.SystemClock.elapsedRealtime();
+            if (translating) translationClock();
+        });
+    }
+    private void showTranslation(boolean on) {
+        translating=on; translation.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) { status.setVisibility(View.GONE); translationClock(); }
+    }
+    private void translationClock() {
+        long now=android.os.SystemClock.elapsedRealtime(), time=(now-translationBegan)/1000, quiet=(now-translationMoved)/60000;
+        String shown=String.format(java.util.Locale.ROOT,"Working for %d:%02d:%02d",time/3600,time/60%60,time%60);
+        if (!translationParts.isEmpty()) shown=translationParts+"   ·   "+shown;
+        if (quiet>=20) shown+="\nNo new part for "+quiet+" minutes. Close the app, start again, and share the logs if it stays like this.";
+        translationClock.setText(shown);
+    }
+    private LinearLayout translationScreen() {
+        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setGravity(Gravity.CENTER);
+        box.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff141a32,0xff070a14}));
+        box.setPadding(dp(32),dp(12),dp(32),dp(12)); box.setVisibility(View.GONE);
+        TextView title=text("Translating the game for your phone",18,0xffffffff);
+        translationPercent=text("0 %",56,0xffffc233);
+        try {
+            Typeface anton=getResources().getFont(com.gow3.android.R.font.anton);
+            title.setTypeface(anton); translationPercent.setTypeface(anton);
+        } catch (RuntimeException e) { /* the font of the phone */ }
+        translationBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        translationBar.setMax(100);
+        translationBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffffc233));
+        translationBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff8fa0d0));
+        translationLeft=text("",16,0xffffffff);
+        translationClock=text("",14,0xffa9b0cc);
+        TextView hint=text("Only needed once. You can use another app or turn the screen off.\nNo time now? Close the app: the finished parts stay, and the next start goes on from here.\nTo play now, turn Ahead-of-time code off in the settings.",13,0xffa9b0cc);
+        for (TextView t : new TextView[]{title,translationPercent,translationLeft,translationClock,hint}) t.setGravity(Gravity.CENTER);
+        hint.setPadding(0,dp(14),0,0);
+        box.addView(title); box.addView(translationPercent);
+        LinearLayout.LayoutParams bar=new LinearLayout.LayoutParams(dp(420),dp(14)); bar.setMargins(0,dp(4),0,dp(8));
+        box.addView(translationBar,bar); box.addView(translationLeft); box.addView(translationClock); box.addView(hint);
+        return box;
     }
     /** No picture for half a minute: the player would wait for nothing. */
     private void stuck(boolean damaged) {
@@ -928,7 +987,7 @@ public final class GameActivity extends Activity {
     private void error(String message) {
         hadError=true;
         android.util.Log.e("WWE 2K23",message);
-        main.post(() -> { if (!destroyed) { status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
+        main.post(() -> { if (!destroyed) { showTranslation(false); status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
     }
     private void stopGame() {
         Process p=game; game=null;

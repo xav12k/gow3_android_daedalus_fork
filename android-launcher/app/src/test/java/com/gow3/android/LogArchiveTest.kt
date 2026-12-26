@@ -122,6 +122,8 @@ class LogArchiveTest {
         assertTrue(copied.contains("Missing object 1"))
         start("next\nStatus: 60 s, 30.0 frames per second")
         assertTrue(LogArchive.shortTextOf(logs)!!.startsWith("next"))
+        start("AOT: translating the game once for this phone (armv8.2, 3 at a time)\nAOT: 5 % after 1.0 minutes")
+        assertTrue(LogArchive.shortTextOf(logs)!!.startsWith("AOT: translating"))
         for (i in 1..9) start("start $i")
         assertEquals("start 9", LogArchive.shortTextOf(logs))
         assertEquals((0..4).map { "start ${9 - it}" }, (0..4).map { GameLogs.file(logs, it).readText() })

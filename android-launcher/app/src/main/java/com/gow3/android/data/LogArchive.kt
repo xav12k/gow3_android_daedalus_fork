@@ -90,8 +90,9 @@ internal object LogArchive {
         }
     }
 
-    /** Signs that a start got far enough to tell something: a crash, an end, or a minute of play. */
-    private val TELLING = listOf("Guest fault", "Host fault", "Fault (signal", "Missing object ", "2K23 damaged data:", "Status: 60 s", "STOP:")
+    /** Signs that a start got far enough to tell something: a crash, an end, a minute of play, or the translation of the game. */
+    private val TELLING = listOf("Guest fault", "Host fault", "Fault (signal", "Missing object ", "2K23 damaged data:", "Status: 60 s", "STOP:",
+        "AOT: translating")
 
     /**
      * The newest log that tells something, or the newest one: after a crash the game is often started again before

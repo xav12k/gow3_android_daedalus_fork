@@ -191,14 +191,21 @@ def percent(line):
     return start + weight * min(1, int(match[2]) / max(1, int(match[3])))
 
 
+def finished_parts(line):
+    """(done, all) of the long stage. One percent is three parts and can take minutes: the screen counts the parts."""
+    match = re.match(r'BBR-PROGRESS compile (\d+) (\d+)', line)
+    return (int(match[1]), int(match[2])) if match else None
+
+
 def free_memory(meminfo):
     found = re.search(r'^MemAvailable:\s*(\d+)', meminfo, re.M)
     return int(found[1]) // 1024 if found else -1
 
 
-def compile_library(command, log_path, parent, meminfo, least=0, cooling=None):
+def compile_library(command, log_path, parent, meminfo, least=0, cooling=None, parts=None):
     """Runs the compiler, says how far it is, and stops it when the app is gone or the memory runs short (the finished parts stay).
-    Returns its code, None when the memory ran short."""
+    Returns its code, None when the memory ran short. parts['done']: how many parts were finished at most."""
+    parts = {} if parts is None else parts
     started, last_said, first, short = time.monotonic(), None, None, []
     with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
                                                       start_new_session=True) as compiler:
@@ -228,6 +235,12 @@ def compile_library(command, log_path, parent, meminfo, least=0, cooling=None):
                 log.flush()
                 continue
             now = time.monotonic()
+            if count := finished_parts(line):
+                parts['done'] = max(count[0], parts.get('done', 0))
+                print(f'AOT parts: {count[0]} {count[1]}', file=sys.stderr, flush=True)
+                if count[0] in (1, 2, 4) or count[0] and count[0] % 8 == 0:
+                    say(f'part {count[0]} of {count[1]} after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free'
+                        + (f', {cooling}' if cooling else ''))
             if first is None and done >= STAGES['compile'][0]:
                 first = now, done
             if int(done) != last_said:
@@ -338,11 +351,18 @@ def build(args, parent):
                    '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--shards', str(PARTS), *FLAGS]
         if entries.is_file():
             base += ['--extra-entries', str(entries)]
+        parts, alone = {}, 0
         while True:
+            before = parts.get('done', 0)
             code = compile_library([*base, '--jobs', str(jobs)], out / 'compiler.log', parent, args.meminfo, SHORT if jobs > 1 else SHORT_ALONE,
-                                   cooling)
+                                   cooling, parts)
             if code is not None:
                 break
+            # One at a time and still no part got finished: this would go on for ever.
+            alone = alone + 1 if jobs == 1 and parts.get('done', 0) <= before else 0
+            if alone >= 3:
+                raise NotHere('the phone has too little free memory for the next part: close other apps or restart the phone. '
+                              'The finished parts stay, the next start goes on from there')
             jobs = max(1, jobs - 1)
             wait_for_memory(args.meminfo, parent)
             say(f'it goes on, {jobs} at a time')
