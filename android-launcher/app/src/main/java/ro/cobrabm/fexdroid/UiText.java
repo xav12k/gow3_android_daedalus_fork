@@ -28,6 +28,18 @@ final class UiText {
         PT.put("Edit controller layout", "Editar layout dos controles");
         PT.put("Drag and resize the buttons", "Arraste e redimensione os botões");
         PT.put("Reset controller layout", "Restaurar layout dos controles");
+        PT.put("Control style", "Estilo dos controles");
+        PT.put("Tap or drag a button", "Toque ou arraste um botão");
+        PT.put("DONE", "PRONTO");
+        PT.put("SIZE", "TAMANHO");
+        PT.put("VISIBILITY", "VISIBILIDADE");
+        PT.put("SAVE", "SALVAR");
+        PT.put("LOAD", "CARREGAR");
+        PT.put("RESET", "RESTAURAR");
+        PT.put("Your setup is saved", "Sua configuração foi salva");
+        PT.put("Your setup is back", "Sua configuração voltou");
+        PT.put("Nothing saved yet", "Nada salvo ainda");
+        PT.put("Style, sizes and places are back to normal", "Estilo, tamanhos e posições restaurados");
         PT.put("Quit game", "Sair do jogo");
         PT.put("Quit WWE 2K23?", "Sair de WWE 2K23?");
         PT.put("Quit", "Sair");

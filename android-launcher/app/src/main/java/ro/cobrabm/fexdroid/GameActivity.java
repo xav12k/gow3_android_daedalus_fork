@@ -58,7 +58,7 @@ public final class GameActivity extends Activity {
     private LinearLayout drawerItems;
     private TextView status;
     private View resume;
-    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem;
+    private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem, styleItem;
     private TouchControllerOverlay controllerOverlay;
     private boolean translating; // main thread: the text needs the place of the buttons
     private PadBridge pad;
@@ -289,10 +289,15 @@ public final class GameActivity extends Activity {
             pad.setSwapFaceButtons(enabled);
             setDetail(swapFaceItem,enabled ? "On" : "Off");
         });
+        styleItem=menuItem("ic_gamepad","Control style","",() -> {
+            getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("controller_overlay",true).apply();
+            closeDrawer();
+            controllerOverlay.chooseStyle();
+        });
         menuItem("ic_edit","Edit controller layout","Drag and resize the buttons",() -> {
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("controller_overlay",true).apply();
             closeDrawer();
-            controllerOverlay.edit(null);
+            controllerOverlay.edit();
         });
         menuItem("ic_restore","Reset controller layout",null,() -> {
             controllerOverlay.resetLayout();
@@ -409,6 +414,7 @@ public final class GameActivity extends Activity {
         setDetail(graphicsItem,size+" · "+("0".equals(limit) ? "no FPS limit"
             : (limit==null || !limit.matches("20|30|60|120|240") ? "30" : limit)+" FPS limit"));
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
+        setDetail(styleItem,controllerOverlay.styleName());
         setDetail(swapFaceItem,getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false) ? "On" : "Off");
     }
 
@@ -428,7 +434,7 @@ public final class GameActivity extends Activity {
 
     private void openDrawer() {
         if (drawerOpen) return;
-        drawerOpen=true; controllerOverlay.release(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
+        drawerOpen=true; controllerOverlay.done(); pad.reset(); if (!bionicRuntime()) XInput.button(1,false);
         refreshDrawer();
         controllerOverlay.setVisibility(View.GONE);
         handle.setVisibility(View.GONE);
@@ -466,7 +472,11 @@ public final class GameActivity extends Activity {
         super.onWindowFocusChanged(focus);
         if (focus) immersive(); else if (pad!=null) pad.reset();
     }
-    @Override public void onBackPressed() { if (drawerOpen) closeDrawer(); else openDrawer(); }
+    @Override public void onBackPressed() {
+        if (drawerOpen) closeDrawer();
+        else if (controllerOverlay.changing()) controllerOverlay.done();
+        else openDrawer();
+    }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
