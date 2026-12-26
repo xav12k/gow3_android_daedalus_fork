@@ -49,6 +49,10 @@ final class UiText {
         PT.put("Your setup is back", "Sua configuração voltou");
         PT.put("Nothing saved yet", "Nada salvo ainda");
         PT.put("Style, sizes and places are back to normal", "Estilo, tamanhos e posições restaurados");
+        PT.put("The game is stuck", "O jogo travou");
+        PT.put("Wait", "Esperar");
+        PT.put("Some game files on this phone are damaged, and the game needs them here.\n\nTo fix it: close the game, open FILES, tap Check PKG, then Repair from PKG.", "Alguns arquivos do jogo neste celular estão danificados, e o jogo precisa deles aqui.\n\nPara corrigir: feche o jogo, abra FILES, toque em Check PKG e depois em Repair from PKG.");
+        PT.put("There was no new picture for 30 seconds. You can wait or restart. If it happens again, share the logs.", "Nenhuma imagem nova por 30 segundos. Você pode esperar ou reiniciar. Se acontecer de novo, compartilhe os logs.");
         PT.put("Quit game", "Sair do jogo");
         PT.put("Quit WWE 2K23?", "Sair de WWE 2K23?");
         PT.put("Quit", "Sair");

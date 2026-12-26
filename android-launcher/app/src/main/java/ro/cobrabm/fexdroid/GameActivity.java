@@ -60,6 +60,7 @@ public final class GameActivity extends Activity {
     private View resume;
     private LinearLayout gameSettingsItem, cheatsItem, graphicsItem, controllerItem, swapFaceItem, styleItem, stickItem, vibrationItem;
     private Rumble rumble;
+    private volatile boolean inFront; // else the game cannot show pictures
     private TouchControllerOverlay controllerOverlay;
     private boolean translating; // main thread: the text needs the place of the buttons
     private PadBridge pad;
@@ -553,9 +554,10 @@ public final class GameActivity extends Activity {
         if (pad!=null) pad.reset();
         if (audio!=null) audio.pause();
         if (rumble!=null) rumble.quiet(true);
+        inFront=false;
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (audio!=null) audio.resume(); if (rumble!=null && !drawerOpen) rumble.quiet(false); }
+    @Override protected void onResume() { super.onResume(); inFront=true; if (audio!=null) audio.resume(); if (rumble!=null && !drawerOpen) rumble.quiet(false); }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Deterministic UI checks over ADB, using the same handlers as the actual controls.
@@ -823,7 +825,8 @@ public final class GameActivity extends Activity {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(GameLogs.file(logs,0))) {
                     startNotes(out); out.flush();
-                    int states=0;
+                    int states=0,still=0; // status lines in a row without a picture, ten seconds apart
+                    boolean damaged=false;
                     String translation="";
                     for (String line; (line=r.readLine())!=null;) {
                         if (line.startsWith("AOT progress: ")) {
@@ -832,7 +835,10 @@ public final class GameActivity extends Activity {
                         } else if (line.startsWith("AOT: not used")) translationFailed(translation);
                         else if (line.startsWith("AOT: ")) translation=line.substring(5);
                         out.println(GameLogs.withMemory(line,meminfo));
+                        if (line.startsWith("2K23 damaged data: ")) damaged=true;
                         if (line.startsWith("Status: ") && line.contains(" frames per second")) {
+                            still=inFront && line.contains(", 0.0 frames per second") && !line.contains("(0 shown)") ? still+1 : 0;
+                            if (still==3) { boolean files=damaged; main.post(() -> stuck(files)); }
                             String heat=heat(); // also tells the game the battery's temperature, for its performance meter
                             if (states++%3==0) out.println(heat);
                         }
@@ -877,6 +883,16 @@ public final class GameActivity extends Activity {
             if (!drawerOpen) controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
             status.setText(shown); status.setVisibility(View.VISIBLE);
         });
+    }
+    /** No picture for half a minute: the player would wait for nothing. */
+    private void stuck(boolean damaged) {
+        if (destroyed || isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle(UiText.get(this, "The game is stuck"))
+            .setMessage(UiText.get(this, damaged
+                ? "Some game files on this phone are damaged, and the game needs them here.\n\nTo fix it: close the game, open FILES, tap Check PKG, then Repair from PKG."
+                : "There was no new picture for 30 seconds. You can wait or restart. If it happens again, share the logs."))
+            .setNegativeButton(UiText.get(this, "Wait"),null)
+            .setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show();
     }
     private void translationFailed(String reason) {
         main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Ahead-of-time code is not used this time: "+reason,

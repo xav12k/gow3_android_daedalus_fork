@@ -271,6 +271,33 @@ static void unpacked_hook(GuestRegs *regs) {
     unpack_failed=!well && atomic_load_explicit(&unpacked_well,memory_order_relaxed)>=50 ? regs->gpr[GUEST_R12] : 0;
     regs->rip=(uintptr_t)image+UNPACKED_NEXT;
 }
+/* Damaged places of the archives hold random bytes. What was packed fails to unpack, but some resources are stored as they are and
+ * most types have no letters: their readers took the noise for counts and offsets, wrote far behind their memory, and the game waited
+ * forever for its broken heap (loading a match of MyRISE, 2026-12-26). The start of a healthy resource has counts, flags and offsets,
+ * so zeros and repeated bytes: 256 random bytes have 1 zero and 162 different values, 64 have 0.25 and 57. */
+static int is_noise(const unsigned char *data, uint32_t size) {
+    const unsigned length=size>=256 ? 256 : 64;
+    unsigned zeros=0, high=0, different=0; unsigned char seen[256]={0};
+    if (!data || size<64) return 0;
+    for (unsigned i=0;i<length;++i) {
+        zeros+=!data[i]; high+=data[i]>>7;
+        different+=!seen[data[i]]; seen[data[i]]=1;
+    }
+    return length==256 ? zeros<=7 && different>=142 && high>=92 && high<=164 : zeros<=2 && different>=48 && high>=16 && high<=48;
+}
+/* Noise only counts as damage on a phone where other resources are damaged for certain, and not for a type that looks like that
+ * when nothing is wrong. */
+static int noise_type(uint32_t type, int noise) {
+    static struct { atomic_uint type, healthy_noise, clean; } known[256];
+    for (int i=0;i<256;++i) {
+        unsigned expected=0;
+        if (atomic_load(&known[i].type)!=type && !atomic_compare_exchange_strong(&known[i].type,&expected,type) && expected!=type) continue;
+        if (!noise) { atomic_fetch_add(&known[i].clean,1); return 0; }
+        if (!atomic_load(&skipped)) { atomic_fetch_add(&known[i].healthy_noise,1); return 0; }
+        return atomic_load(&known[i].healthy_noise)<=atomic_load(&known[i].clean);
+    }
+    return 0;
+}
 /* Whether data of this type has to start with the letters of the type. Three types are known; for the others it
  * holds after four resources did and none did not. */
 static int lettered_type(uint32_t type, uint32_t start) {
@@ -711,7 +738,9 @@ static void reader_hook(GuestRegs *regs) {
     memcpy(&type_info,(const void *)(uintptr_t)(request+REQUEST_TYPE),8);
     memcpy(&type,(const void *)(uintptr_t)type_info,4);
     if (data) memcpy(&start,(const void *)(uintptr_t)data,4);
-    const char *why=unpack_failed==request ? "unpacking failed" : lettered_type(type,start) && start!=type ? "wrong start" : NULL;
+    const int noise=unpack_failed!=request && start!=type && is_noise((const unsigned char *)(uintptr_t)data,request_size(request));
+    const char *why=unpack_failed==request ? "unpacking failed" : noise_type(type,noise) ? "only noise" :
+                    lettered_type(type,start) && start!=type ? "wrong start" : NULL;
     unpack_failed=0;
     if (why) {
         note_skipped(type,why);

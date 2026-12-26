@@ -3,6 +3,7 @@
 #include "../src/runtime_wwe2k23.c"
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <sys/mman.h>
 #include <unistd.h>
 static GuestHook unused; static char folder[]="/tmp/2k23-materials-XXXXXX";
@@ -67,6 +68,40 @@ static void make_object(Object *o, uint64_t key, const char *const *parts, int c
     void *p=o->parts; memcpy(o->object+MODEL_PARTS,&p,8);
     for (int i=0;i<count;++i) { o->names[i]=parts[i]; memcpy(o->parts[i]+PART_NAME,&parts[i],8); }
 }
+/* Resources of a type without letters, before and after others were damaged. */
+static void random_bytes(unsigned char *d, uint32_t size, uint32_t seed) {
+    for (uint32_t i=0;i<size;++i) { seed^=seed<<13; seed^=seed>>17; seed^=seed<<5; d[i]=(unsigned char)(seed>>11); }
+}
+static int taken(uint32_t letters, const unsigned char *data, uint32_t size) {
+    static struct { uint32_t type, one; uint64_t reader; } type; type.type=letters; type.one=1; type.reader=0x9abc;
+    static unsigned char copy[4096]; memcpy(copy,data,size);
+    Request r=request(0x31,copy,size,&type); GuestRegs regs={0}; uint64_t room[8]={0};
+    regs.gpr[GUEST_R12]=(uintptr_t)&r; regs.gpr[GUEST_RSP]=(uintptr_t)&room[8];
+    reader_hook(&regs);
+    return regs.rip==type.reader;
+}
+static void noise(void) {
+    unsigned char d[4096]; unsigned missed=0;
+    for (uint32_t seed=1;seed<=4000;++seed) { random_bytes(d,256,seed*2654435761u); missed+=!is_noise(d,256); missed+=!is_noise(d,64); }
+    assert(missed<=16);
+    /* Healthy starts: small numbers, floats, half floats, text, the header of a compressed stream. */
+    for (int i=0;i<256;++i) d[i]=(unsigned char)(i%4 ? 0 : i);
+    assert(!is_noise(d,256) && !is_noise(d,64));
+    for (int i=0;i<64;++i) { const float f=sinf((float)i*1.7f)*3; memcpy(d+4*i,&f,4); }
+    assert(!is_noise(d,256));
+    for (int i=0;i<256;++i) d[i]=(unsigned char)(32+i*37%90);
+    assert(!is_noise(d,256) && !is_noise(d,64) && !is_noise(d,40));
+    const uint32_t odd=FOURCC('O','D','D','1'), plain=FOURCC('P','L','N','1');
+    unsigned char noisy[1024], header[1024]={3,0,0,0,40}; random_bytes(noisy,sizeof(noisy),77);
+    assert(!atomic_load(&skipped));
+    for (int i=0;i<3;++i) assert(taken(odd,noisy,1024));   /* nothing is wrong: this type is like that */
+    for (int i=0;i<3;++i) assert(taken(plain,header,1024));
+    atomic_store(&skipped,1);
+    assert(taken(odd,noisy,1024) && taken(plain,header,1024) && !taken(plain,noisy,1024) && !taken(plain,noisy,64));
+    assert(!taken(FOURCC('N','E','W','1'),noisy,1024));    /* first seen on a phone with damaged files */
+    memcpy(noisy,&plain,4); assert(taken(plain,noisy,1024)); /* its letters are there: packed by the game */
+    atomic_store(&skipped,0); atomic_store(&failed_count,0); memset((void *)failed,0,sizeof(failed));
+}
 static uint64_t stack[64];
 static GuestRegs read_one(Request *r, int damaged) { /* reader_hook as after the unpacking */
     GuestRegs regs={0}; regs.gpr[GUEST_R12]=(uintptr_t)r; regs.gpr[GUEST_RSP]=(uintptr_t)&stack[60];
@@ -89,6 +124,7 @@ static int names_are(Object *o, const char *const *names, int count) {
 
 int main(int argc, char **argv) {
     static unsigned char image_bytes[16]; image=image_bytes;
+    if (argc==1) noise();
     static const char *const healthy[]={"mesh_Body","mesh_Head","mesh_Boots"}, *const others[]={"mesh_body","mesh_wings"}, *const chair[]={"chair"};
     static unsigned char model[70000], bad[70000], chair_materials[400], good_materials[400], broken[400];
     const uint32_t size=make_model(model,healthy,3,60000), chairs=make_materials(chair_materials,chair,1), goods=make_materials(good_materials,healthy,3);
