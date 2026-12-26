@@ -51,9 +51,9 @@ class Catalog(unittest.TestCase):
         self.assertIn('hook 2df05d9 6 regs resume=2df07a0,2df0612,2df23a7\n', text)
         self.assertIn('hook 1b3079f 6 regs\n', text)
         writes = re.findall(r'^w (\w+) (\w{8})$', text, re.M)
-        self.assertEqual(len(writes), 13)
+        self.assertEqual(len(writes), 12)
         targets = {int(at, 16) + 4 + struct.unpack('<i', bytes.fromhex(b))[0] for at, b in writes}
-        self.assertEqual(targets, {0x511ef80, 0x511ef84, 0x511ef88, 0x511ef8c})
+        self.assertEqual(targets, {0x511ef84, 0x511ef88, 0x511ef8c})
 
 
 class OnThePhone(unittest.TestCase):

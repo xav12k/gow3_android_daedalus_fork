@@ -3354,9 +3354,10 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     auto& dynamic_state = scheduler.GetDynamicState();
     if (instance.IsFragmentShadingRateSupported()) {
         const int level = Gow3Coarse::level.load(std::memory_order_relaxed);
-        dynamic_state.SetFragmentRate(level && MayBeCoarse(*pipeline)
-                                          ? vk::Extent2D{level > 2 ? 4u : 2u, level > 1 ? 2u : 1u}
-                                          : vk::Extent2D{1u, 1u});
+        const int kind = level ? MayBeCoarse(*pipeline) : 0;
+        dynamic_state.SetFragmentRate(kind == 1               ? vk::Extent2D{level > 2 ? 4u : 2u, level > 1 ? 2u : 1u}
+                                      : kind == 2 && level > 3 ? vk::Extent2D{2u, 2u}
+                                                               : vk::Extent2D{1u, 1u});
     }
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
                              instance.IsDynamicColorWriteMaskSupported(),
@@ -3364,18 +3365,23 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
                              [&](auto&& command) { scheduler.Record(std::move(command)); });
 }
 
-bool Rasterizer::MayBeCoarse(const GraphicsPipeline& pipeline) const {
+int Rasterizer::MayBeCoarse(const GraphicsPipeline& pipeline) const {
     if (pipeline.coarse < 0) {
         const auto& key = pipeline.GetGraphicsKey();
         const auto* ps = pipeline.GetStages()[u32(Shader::SwStage::Fragment)];
         // The arena, the crowd and the ring go into one target. The second one is for skin: the wrestlers.
-        const bool suits = ps && key.num_color_attachments == 1 && key.num_samples <= 1 && db_desc.first &&
-                           !ps->has_storage_images &&
+        const bool suits = ps && key.num_color_attachments >= 1 && key.num_samples <= 1 && !ps->has_storage_images &&
                            std::ranges::none_of(ps->buffers, [](const auto& b) { return b.is_written; });
-        pipeline.coarse =
-            suits && AmdGpu::GetParams(Regs().ps_program).code.size() >= Gow3Coarse::LongShader;
+        const size_t words = suits ? AmdGpu::GetParams(Regs().ps_program).code.size() : 0;
+        const bool arena = key.num_color_attachments == 1 && db_desc.first;
+        // The finished picture with its texts is in 8-bit targets: those passes keep every pixel, also at level 4.
+        const bool finished = key.num_color_attachments == 1 && !db_desc.first &&
+                              key.color_buffers[0].data_format == AmdGpu::DataFormat::Format8_8_8_8;
+        pipeline.coarse = arena && words >= Gow3Coarse::LongShader          ? 1
+                          : !finished && words >= Gow3Coarse::MiddleShader ? 2
+                                                                           : 0;
     }
-    return pipeline.coarse > 0;
+    return pipeline.coarse;
 }
 
 void Rasterizer::UpdateViewportScissorState() const {

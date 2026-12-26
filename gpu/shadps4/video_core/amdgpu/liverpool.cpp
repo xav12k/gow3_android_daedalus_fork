@@ -132,15 +132,18 @@ void Liverpool::ProcessCommands() {
 /// gow3: packets decoded so far (GPU command thread only): tells waiting from working.
 static u64 packets_decoded = 0;
 
-/// gow3: the value in memory a queue found unready last (GPU command thread only), for Gow3Labels::Rest.
+/// gow3: the value in memory a queue found unready last (GPU command thread only), for Gow3Labels::Rest, and whether
+/// other queues wait for others: a core can watch only one place.
 static struct {
     const u32* address;
     u32 value;
+    bool several;
 } waited_for{};
 
 static void NoteWait(const PM4CmdWaitRegMem& wait) {
     if (wait.mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
-        waited_for = {wait.Address(), *wait.Address()};
+        const u32* address = wait.Address();
+        waited_for = {address, *address, waited_for.several || (waited_for.address && waited_for.address != address)};
     }
 }
 
@@ -156,7 +159,12 @@ static bool CanRest() {
 
 static void RestForLabels() {
     const auto start = std::chrono::steady_clock::now();
-    Gow3Labels::Rest(waited_for.address, waited_for.value);
+    if (waited_for.several) {
+        Gow3Labels::Pause();
+    } else {
+        Gow3Labels::Rest(waited_for.address, waited_for.value);
+        Gow3Stats::rests.fetch_add(1, std::memory_order_relaxed);
+    }
     Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                          std::chrono::steady_clock::now() - start).count(),
                                      std::memory_order_relaxed);

@@ -973,8 +973,13 @@ static void set_picture_size(const char *wanted) {
  * steps per picture with the same few instructions (0xe8d7da): FREE_TICKS if it is above 0 and the byte at 0x511b414 is 0, else TICKS.
  * The game leaves FREE_TICKS at 0; in a match the real steps stand there, so that what counts with them keeps its speed too when the
  * phone does not reach 30.
- * Ropes, cloth and the renderer read copies of ours (OUR_...), in the unused end of the last page of the game's data: ropes and cloth
- * never take a longer step than 1/30 s, the renderer works as at 60 while a match is drawn, also in its scenes (when it knew of 30, a
+ * The pictures do not start as evenly as they are shown (17 and 50 ms in turns look like 33 and 33), so the steps follow the middle
+ * of the last pictures and not every single one: else everything moves now too fast and now too slow.
+ * The ropes have a thread of their own that gets a number of steps of 1/60 s, 1 at 60 pictures per second and 2 at 30 (0x14011d3). It
+ * gets as many as the match takes (rope_count_hook), in portions of 1 and 2 as the game knows them: with 2 of 3 they swung on slowly
+ * while the wrestlers had long moved away.
+ * Cloth and the renderer read copies of ours (OUR_...), in the unused end of the last page of the game's data: cloth
+ * never takes a longer step than 1/30 s, the renderer works as at 60 while a match is drawn, also in its scenes (when it knew of 30, a
  * picture took an Adreno 725 34 to 37 ms, in earlier matches 28 to 33), and the picture output never waits for a second refresh of
  * the screen itself: the port spaces the pictures (gow3gpu_cap_frame_rate).
  * GOW3_REAL_TIME=0 leaves the game alone. */
@@ -983,22 +988,31 @@ enum { LOOP=0xab295c, LOOP_NEXT=0xab2963, LOOP_VALUE=0x42f8040, LOCK_CHECK=0xdf3
     TICKS=0x511b400, PER_TICK=0x511b404, RATE_LIMIT=0x511b408, FREE_TICKS=0x511b40c,
     SCENE=0x503ca10, SCENE_KIND=0x878, /* 1: a scene of the game, 2: play */
     CONST_1=0x31d7404, CONST_HALF=0x31d7408, CONST_2=0x31d8374, CONST_60TH=0x31e2720, CONST_30TH=0x32269e0,
+    ROPE_NEXT=0x1401170, ROPE_OBJECT=0x140117a, ROPE_DONE=0x1401100, ROPE_COUNT=0x14011b3, ROPE_COUNT_NEXT=0x14011b9,
     DATA_END=0x511ef30, OUR_NUMBER=0x511ef80, OUR_RATE=0x511ef84, OUR_RENDER=0x511ef88, OUR_OUTPUT=0x511ef8c, CODE_END=0x31d6000, MOST_STEPS=3, MATCH_DRAWS=320 };
 static const unsigned char loop_bytes[]={0x48,0x8b,0x05,0xdd,0x56,0x84,0x03, 0xff,0x05,0x1f,0xe2,0x45,0x03}; /* mov rax,[..]; inc [..] */
 static const unsigned char lock_bytes[]={0x83,0x3d,0x60,0x80,0x32,0x04,0x00, 0x74,0x37};                    /* cmp [lock],0; je 60 */
-/* How many steps of the game this picture stands for. `behind` is what is left over, for the next one. */
-unsigned runtime_wwe2k23_steps(double passed, double step, double *behind) {
-    if (!(passed>=0) || passed>0.25) { *behind=0; return 1; } /* loading, or back from the menu of the phone */
+/* How many steps of the game this picture stands for. `behind` is what is left over, for the next one, `pace` the steps that the last
+ * pictures took on average: only the two whole numbers around it are used, while not much is left over. */
+unsigned runtime_wwe2k23_steps(double passed, double step, double *behind, double *pace) {
+    if (!(passed>=0) || passed>0.25) { *behind=0; *pace=0; return 1; } /* loading, or back from the menu of the phone */
     const double due=*behind+passed;
     double steps=(double)(long)(due/step+0.5);
+    if (*pace<=0) *pace=passed/step;
+    *pace+=(passed/step-*pace)*0.1;
+    if (*behind>=-1.25*step && *behind<=0.95*step) {
+        const double low=(double)(long)(*pace+0.1), high=(double)(long)(*pace+0.9); /* 1.9 to 2.1: always 2 */
+        if (steps<low) steps=low;
+        if (steps>high) steps=high;
+    }
     if (steps<1) steps=1;
     if (steps>MOST_STEPS) steps=MOST_STEPS;
     *behind=due-steps*step;
     if (*behind>step) *behind=step;
-    if (*behind<-step) *behind=-step;
+    if (*behind<-1.5*step) *behind=-1.5*step;
     return (unsigned)steps;
 }
-static atomic_uint loops, loop_steps;
+static atomic_uint loops, loop_steps, steps_seen[MOST_STEPS+1], rope_steps /* of this picture, 0: as the game says */;
 static float float_at(uint64_t offset) { float v; memcpy(&v,image+offset,4); return v; }
 static int int_at(uint64_t offset) { int v; memcpy(&v,image+offset,4); return v; }
 static void set_float(uint64_t offset, float v) { memcpy(image+offset,&v,4); }
@@ -1132,7 +1146,7 @@ static void follow_plan(double now, int slow) {
     if (cap!=rate_state.capped) { rate_state.capped=cap; gow3gpu_cap_frame_rate((unsigned)cap); }
 }
 static void next_picture(double now) {
-    static double last, behind, average=1/60.0;
+    static double last, behind, pace, average=1/60.0;
     static float written, written_ticks; /* the step that stands there */
     static int slow;
     const double passed=now-last;
@@ -1150,7 +1164,7 @@ static void next_picture(double now) {
     float our_rate=rate, ticks=0;
     unsigned steps=1;
     if (match && number>=24 && number<=60 && near_to((double)own_step*number,1)) {
-        steps=runtime_wwe2k23_steps(passed,1/60.0,&behind);
+        steps=runtime_wwe2k23_steps(passed,1/60.0,&behind,&pace);
         ticks=(float)steps;
         if (steps>1 || number<60) {
             step=(float)steps/60;
@@ -1159,7 +1173,9 @@ static void next_picture(double now) {
         if (slow && number>30) our_number=30;
         if (near_to((double)rate,number)) our_rate=steps>1 ? 30 : 60; /* cloth: never a longer step than the game's own */
         if (!gow3gpu_renderer_at_30()) our_render=60;
-    } else behind=0;
+        atomic_fetch_add(&steps_seen[steps],1);
+    } else behind=pace=0;
+    atomic_store(&rope_steps,(unsigned)ticks);
     set_float(STEP_VALUE,step);
     written=step;
     const float free_ticks=float_at(FREE_TICKS);
@@ -1177,9 +1193,40 @@ static void loop_hook(GuestRegs *regs) {
     clock_gettime(CLOCK_MONOTONIC,&time);
     next_picture((double)time.tv_sec+(double)time.tv_nsec/1e9);
 }
+/* The thread of the ropes: for every object with ropes it puts the steps, 1 or 2, into its frame, starts the three ropes with them and
+ * waits for them. Here it does that again until all steps of the picture are done. */
+static unsigned rope_left; /* only this thread */
+static uint64_t rope_portion(void) { /* what the game compares with 30 and 25 */
+    if (rope_left>=2) { rope_left-=2; return 30; }
+    rope_left=0;
+    return 60;
+}
+static void rope_count_hook(GuestRegs *regs) {
+    const int number=int_at(RATE_NUMBER);
+    const unsigned steps=atomic_load(&rope_steps);
+    rope_left=steps ? steps : number==30 || number==25 ? 2 : 1;
+    regs->gpr[GUEST_RAX]=rope_portion();
+    regs->rip=(uintptr_t)image+ROPE_COUNT_NEXT;
+}
+static void rope_next_hook(GuestRegs *regs) {
+    if (rope_left) {
+        regs->gpr[GUEST_RAX]=rope_portion();
+        regs->rip=(uintptr_t)image+ROPE_COUNT_NEXT;
+        return;
+    }
+    regs->gpr[GUEST_R14]+=8; regs->gpr[GUEST_R12]-=8;
+    if (regs->gpr[GUEST_R12]) regs->rip=(uintptr_t)image+ROPE_OBJECT; else regs->rip=(uintptr_t)image+ROPE_DONE;
+}
+static int install_ropes(void) {
+    static const unsigned char next[]={0x49,0x83,0xc6,0x08, 0x49,0x83,0xc4,0xf8, 0x74,0x86}; /* add r14,8; add r12,-8; je ROPE_DONE */
+    static const unsigned char count[]={0x8b,0x05,0x1f,0xa2,0xd1,0x03, 0x48,0x8d,0x5d,0xd4, 0x48,0x89,0xde, /* mov eax,[rate]; lea rbx,[rbp-0x2c]; mov rsi,rbx */
+        0x83,0xf8,0x1e,0x0f,0x94,0xc1,0x83,0xf8,0x19,0x0f,0x94,0xc0,0x08,0xc8};
+    return ROPE_COUNT+sizeof(count)<=code_size && !memcmp(image+ROPE_NEXT,next,sizeof(next)) && !memcmp(image+ROPE_COUNT,count,sizeof(count)) &&
+        guest_cpu_hook((uintptr_t)image+ROPE_NEXT,10,rope_next_hook) && guest_cpu_hook((uintptr_t)image+ROPE_COUNT,6,rope_count_hook);
+}
 /* The places that get our copies: instructions with an address relative to their end, `op` bytes in front of the address. */
 static const struct { uint32_t at; unsigned char op; uint32_t from, to; const char *what; } readers[]={
-    {0x14011b3,2,RATE_NUMBER,OUR_NUMBER,"ropes"}, {0x2b8a3c4,4,RATE_FLOAT,OUR_RATE,"cloth"},
+    {0x2b8a3c4,4,RATE_FLOAT,OUR_RATE,"cloth"},
     {0x2c06edd,2,RATE_NUMBER,OUR_OUTPUT,"picture output"},
     {0x2c37a4f,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c383b3,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c392a2,2,RATE_NUMBER,OUR_RENDER,"renderer"},
     {0x2c393dc,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c3956d,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c3a243,2,RATE_NUMBER,OUR_RENDER,"renderer"},
@@ -1189,7 +1236,7 @@ static const struct { uint32_t at; unsigned char op; uint32_t from, to; const ch
 static void redirect_readers(void) {
     static const unsigned char nothing[32];
     if (memcmp(image+DATA_END,nothing,16) || memcmp(image+OUR_NUMBER,nothing,16)) {
-        printf("2K23 time: no place for our numbers, ropes, cloth and renderer keep those of the game\n");
+        printf("2K23 time: no place for our numbers, cloth and renderer keep those of the game\n");
         return;
     }
     set_int(OUR_NUMBER,int_at(RATE_NUMBER)); set_int(OUR_RATE,int_at(RATE_FLOAT)); set_int(OUR_RENDER,int_at(RATE_NUMBER)); set_int(OUR_OUTPUT,int_at(RATE_NUMBER));
@@ -1203,7 +1250,7 @@ static void redirect_readers(void) {
         if (load && guest_cpu_patch((uintptr_t)image+address,&distance,4)) ++done;
         else printf("2K23 time: %s at 0x%llx keeps the numbers of the game\n",readers[i].what,(unsigned long long)at);
     }
-    printf("2K23 time: ropes, cloth and renderer: %u of %u places follow us\n",done,(unsigned)(sizeof(readers)/sizeof(*readers)));
+    printf("2K23 time: cloth and renderer: %u of %u places follow us\n",done,(unsigned)(sizeof(readers)/sizeof(*readers)));
 }
 static int step_known;
 static void print_code(uint64_t row) {
@@ -1333,7 +1380,10 @@ static void follow_the_clock(void) {
     if (!rate_code_known()) { rate_state.plan=GAME_RATE; printf("2K23 rate: the switch of the game was not found\n"); }
     const int installed=guest_cpu_hook((uintptr_t)image+LOOP,LOOP_NEXT-LOOP,loop_hook);
     printf("2K23 time: in a match the physics follow the clock from 20 pictures per second on: %s\n",installed ? "installed" : "not installed");
-    if (installed) redirect_readers();
+    if (installed) {
+        redirect_readers();
+        printf("2K23 time: the ropes take as many steps as the match: %s\n",install_ropes() ? "installed" : "not installed");
+    }
 }
 /* The steps of the game: its main loop goes through a list and calls every object in it once per picture (0x2dbf910). When the
  * loading of a match stops, one of them waits for something. The list tells which ones there are, their numbers what they are
@@ -1428,10 +1478,10 @@ int runtime_wwe2k23_status(void) {
     const unsigned now=atomic_load(&loops), steps=atomic_load(&loop_steps);
     uint64_t scene; memcpy(&scene,image+SCENE,8);
     int kind=0; if (scene) memcpy(&kind,(const void *)(uintptr_t)(scene+SCENE_KIND),4);
-    printf("Status: %s, plan \"%s\", scene kind %d; the game measured %.1f ms for the last picture; its frame rate is %d%s, step %.1f ms; ropes %d, cloth %.0f, renderer %d; "
-           "%u steps for %u pictures; raw",rate_state.is_match ? "a match" : "no match",plan_names[rate_state.plan],kind,(double)float_at(0x4fa2e10)*1000,
-           int_at(RATE_NUMBER),int_at(RATE_LOCK) ? " (switch on)" : "",(double)float_at(STEP_VALUE)*1000,int_at(OUR_NUMBER),(double)float_at(OUR_RATE),
-           int_at(OUR_RENDER),steps-steps_before,now-loops_before);
+    printf("Status: %s, plan \"%s\", scene kind %d; the game measured %.1f ms for the last picture; its frame rate is %d%s, step %.1f ms; ropes %u, cloth %.0f, renderer %d; "
+           "%u steps for %u pictures (1: %u, 2: %u, 3: %u); raw",rate_state.is_match ? "a match" : "no match",plan_names[rate_state.plan],kind,(double)float_at(0x4fa2e10)*1000,
+           int_at(RATE_NUMBER),int_at(RATE_LOCK) ? " (switch on)" : "",(double)float_at(STEP_VALUE)*1000,atomic_load(&rope_steps),(double)float_at(OUR_RATE),
+           int_at(OUR_RENDER),steps-steps_before,now-loops_before,atomic_exchange(&steps_seen[1],0),atomic_exchange(&steps_seen[2],0),atomic_exchange(&steps_seen[3],0));
     for (unsigned i=0;i<sizeof(raw)/sizeof(*raw);++i) printf(" %x",raw[i]);
     printf("\n");
     loops_before=now; steps_before=steps;

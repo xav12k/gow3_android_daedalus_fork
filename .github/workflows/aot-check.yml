@@ -57,3 +57,9 @@ jobs:
           name: aot-check
           path: out/aot-check
       - run: python3 tests/aot/check.py run out/aot-check
+  rest:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++20 -O2 -Wall -Wextra -Werror -Igpu/shim tests/rest_check.cpp -o rest -pthread && ./rest

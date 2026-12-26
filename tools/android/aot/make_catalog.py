@@ -19,6 +19,8 @@ HOOKS = [
     ('SITE', 'SITE_SIZE', ['COPY', 'DEFAULTS']),
     ('MUSCLE_ORIGIN', '7', ['MUSCLE_ORIGIN_NEXT']),
     ('MUSCLE_MOVE', '3', ['MUSCLE_MOVE+3']),
+    ('ROPE_NEXT', '10', ['ROPE_COUNT_NEXT', 'ROPE_OBJECT', 'ROPE_DONE']),
+    ('ROPE_COUNT', '6', ['ROPE_COUNT_NEXT']),
     ('BONES', '7', ['BONES_NEXT']),
     ('SIZE_STORE', '6', []),
     ('TAKE_SIZE', '7', ['TAKE_SIZE+7']),

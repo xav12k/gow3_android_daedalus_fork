@@ -9,8 +9,11 @@
 #undef NDEBUG
 /* Of the port: here only what the clock needs. */
 static GuestHook hooked;
-int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { assert(address==(uintptr_t)image+LOOP && size==7); hooked=hook; return 1; }
+int guest_cpu_hook(uintptr_t address, size_t size, GuestHook hook) { assert((address==(uintptr_t)image+LOOP && size==7) || (address==(uintptr_t)image+ROPE_NEXT && size==10) || (address==(uintptr_t)image+ROPE_COUNT && size==6)); hooked=hook; return 1; }
 int guest_cpu_ahead(void) { return 0; }
+void runtime_allow_null(void) {}
+void *runtime_low_map(size_t size, int prot) { (void)size; (void)prot; return NULL; }
+const char *runtime_file_user_dir(void) { return "/nowhere"; }
 int guest_cpu_patch(uintptr_t address, const void *bytes, size_t size) { memcpy((void *)address,bytes,size); return 1; }
 static uint64_t drawn, bytes_read; static unsigned the_limit=30, the_cap, presses; static int told_30; /* what the other parts say */
 uint64_t gow3gpu_draw_count(void) { return drawn; }
@@ -25,12 +28,12 @@ unsigned runtime_pad_press_count(void) { return presses; }
 static const double Step=1/60.0;
 /* Seconds of the game after ten seconds at `rate` pictures per second, each up to `shake` earlier or later. */
 static double play(double rate, double shake, unsigned *most) {
-    double behind=0, game=0, real=0;
+    double behind=0, pace=0, game=0, real=0;
     *most=0;
     for (int i=0; real<10; ++i) {
         const double passed=1/rate*(1+shake*sin(i*1.7));
-        const unsigned steps=runtime_wwe2k23_steps(passed,Step,&behind);
-        assert(steps>=1 && steps<=3 && fabs(behind)<=Step+1e-9);
+        const unsigned steps=runtime_wwe2k23_steps(passed,Step,&behind,&pace);
+        assert(steps>=1 && steps<=3 && behind<=Step+1e-9 && behind>=-1.5*Step-1e-9);
         if (steps>*most) *most=steps;
         game+=steps*Step; real+=passed;
     }
@@ -225,6 +228,41 @@ static void put_load(uint32_t at, const char *op, unsigned op_size, uint32_t pla
 }
 static uint32_t loaded(uint32_t at, unsigned op_size) { return (uint32_t)(int_at(at+op_size)+(int)(at+op_size+4)); }
 
+/* The thread of the ropes as the game has it: `objects` objects, every second one without ropes. Returns the steps all ropes took. */
+static unsigned rope_steps_taken(unsigned objects, unsigned *most) {
+    GuestRegs regs; memset(&regs,0,sizeof(regs));
+    unsigned taken=0;
+    regs.gpr[GUEST_R12]=objects*8; regs.gpr[GUEST_R14]=0x1000;
+    uint64_t at=ROPE_OBJECT;
+    for (unsigned guard=0;at!=ROPE_DONE;++guard) {
+        assert(guard<1000);
+        if (at==ROPE_OBJECT) at=(regs.gpr[GUEST_R14]-0x1000)/8%2 ? ROPE_NEXT : ROPE_COUNT;
+        else if (at==ROPE_COUNT) { rope_count_hook(&regs); at=regs.rip-(uintptr_t)image; }
+        else if (at==ROPE_COUNT_NEXT) {
+            const unsigned steps=regs.gpr[GUEST_RAX]==30 || regs.gpr[GUEST_RAX]==25 ? 2 : 1;
+            taken+=steps; if (steps>*most) *most=steps;
+            at=ROPE_NEXT;
+        } else { assert(at==ROPE_NEXT); rope_next_hook(&regs); at=regs.rip-(uintptr_t)image; }
+    }
+    assert(regs.gpr[GUEST_R14]==0x1000+objects*8);
+    return taken;
+}
+static void ropes(void) {
+    unsigned most=0;
+    the_limit=60; to_the_menu(); quiet_pictures(1,60,MENU);
+    assert(rope_steps_taken(5,&most)==3 && most==1);        /* the game's own number */
+    pictures(15,30,LOADING,60,NULL,NULL); pictures(12,30,MATCH,0.1,NULL,NULL);
+    assert(atomic_load(&rope_steps)==2 && rope_steps_taken(5,&most)==6 && most==2);
+    quiet_pictures(5,15,MATCH);
+    assert(atomic_load(&rope_steps)==3 && rope_steps_taken(5,&most)==9 && most==2);
+    assert(rope_steps_taken(1,&most)==3);
+    static const unsigned char next[]={0x49,0x83,0xc6,0x08,0x49,0x83,0xc4,0xf8,0x74,0x86};
+    static const unsigned char count[]={0x8b,0x05,0x1f,0xa2,0xd1,0x03,0x48,0x8d,0x5d,0xd4,0x48,0x89,0xde,0x83,0xf8,0x1e,0x0f,0x94,0xc1,0x83,0xf8,0x19,0x0f,0x94,0xc0,0x08,0xc8};
+    assert(!install_ropes());                               /* another program: left alone */
+    memcpy(image+ROPE_NEXT,next,sizeof(next)); memcpy(image+ROPE_COUNT,count,sizeof(count));
+    assert(install_ropes());
+}
+
 /* The names of costly things in the game, with the places that use them. */
 static void names_of_costly_things(void) {
     static const char *const words[]={"CrowdDensity","Wrestler_Name","g_ShadowMapSize","bloom"};
@@ -253,10 +291,22 @@ int main(void) {
     assert(play(60,0,&most)>9.9 && most==1);  /* as on a PS4 */
     assert(play(30,0,&most)>9.9 && most==2);
     assert(play(10,0,&most)<6 && most==3);    /* too slow: slow motion, not a jump */
-    double behind=0.01;
-    assert(runtime_wwe2k23_steps(3,Step,&behind)==1 && behind==0);     /* loading */
-    assert(runtime_wwe2k23_steps(-1,Step,&behind)==1);
-    assert(runtime_wwe2k23_steps(NAN,Step,&behind)==1 && behind==0);
+    { /* pictures that start unevenly but are shown evenly: the same number of steps each */
+        double behind=0, pace=0;
+        for (int i=0;i<600;++i) { const unsigned steps=runtime_wwe2k23_steps(i%2 ? 0.051 : 0.0157,Step,&behind,&pace); assert(i<30 || steps==2); }
+        unsigned long all=0;
+        for (int i=0;i<6000;++i) all+=runtime_wwe2k23_steps(0.0325,Step,&behind,&pace); /* a little less than 2: no slow drift */
+        assert(fabs((double)all*Step/(6000*0.0325)-1)<0.005);
+        unsigned most=0; /* one late picture: at most two pictures with more steps behind it */
+        for (int i=0;i<60;++i) runtime_wwe2k23_steps(1/30.0,Step,&behind,&pace);
+        runtime_wwe2k23_steps(0.12,Step,&behind,&pace);
+        for (int i=0;i<20;++i) most+=runtime_wwe2k23_steps(1/30.0,Step,&behind,&pace)>2;
+        assert(most<=2);
+    }
+    double behind=0.01, pace=2;
+    assert(runtime_wwe2k23_steps(3,Step,&behind,&pace)==1 && behind==0 && pace==0);     /* loading */
+    assert(runtime_wwe2k23_steps(-1,Step,&behind,&pace)==1);
+    assert(runtime_wwe2k23_steps(NAN,Step,&behind,&pace)==1 && behind==0);
 
     char path[64]="/tmp/match-rate-XXXXXX";
     const int file=mkstemp(path); assert(file>=0); close(file);
@@ -288,6 +338,7 @@ int main(void) {
     run("the limit is changed",limit_changed);
     run("unknown numbers",unknown_numbers);
     run("names",names_of_costly_things);
+    run("ropes",ropes);
 
     /* The hook itself, with the real time. */
     GuestRegs regs={0};

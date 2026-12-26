@@ -7,7 +7,9 @@
 // stay as they are.
 //
 // Control finds out how much of it is needed: level 0 nothing, 1 two pixels, 2 four pixels, 3 eight pixels and the
-// picture enlarged for the screen the plain way (vk_presenter.cpp). It looks at the time the chip works per picture, against the time a picture has. No clock and no counters in here (tests/test_coarse.cpp).
+// picture enlarged for the screen the plain way (vk_presenter.cpp), 4 also the wrestlers and the passes over the whole
+// picture with a quarter of the pixels: only when the phone has slowed the chip down so much that a match would run in slow
+// motion (2026-12-26: 33 ms became 65 to 85). It looks at the time the chip works per picture, against the time a picture has. No clock and no counters in here (tests/test_coarse.cpp).
 #pragma once
 
 #include <algorithm>
@@ -18,15 +20,19 @@ namespace Gow3Coarse {
 
 /// Pixel shaders with less code are not worth it.
 constexpr std::uint32_t LongShader = 2800;
+/// The same for level 4. Menus, names and the health display have less than 150 words.
+constexpr std::uint32_t MiddleShader = 300;
 
 class Control {
 public:
     static constexpr double Window = 1.0;   ///< seconds of one measurement
     static constexpr double TooMuch = 0.93; ///< of the time of a picture: more detail goes
     static constexpr double StillTooMuch = 0.96; ///< the same once some is gone: the second step is easier to see
+    static constexpr double FarTooMuch = 1.25;   ///< for the last step, which one sees
+    static constexpr double Slowed = 1.5;        ///< the phone has slowed the chip down: two steps at once
     static constexpr double Plenty = 0.70;  ///< there is room: detail comes back
     static constexpr double Settle = 0.5;   ///< after a change the pictures in flight still have the old level
-    static constexpr int Levels = 3;
+    static constexpr int Levels = 4;
 
     /// Once per picture. `gpu_ns`: a counter that only grows. `rate`: pictures per second that are wanted, 0: none.
     /// Returns whether the level changed.
@@ -65,14 +71,14 @@ public:
         since_drop += Window;
         if (ms > budget * (level ? StillTooMuch : TooMuch)) {
             quiet = 0;
-            if (level == Levels) {
+            if (level == Levels || (level == Levels - 1 && ms <= budget * FarTooMuch)) {
                 return false;
             }
             // It came back too early: wait longer the next time, so the picture does not change all the time.
             if (since_drop < 10.0) {
                 patience = std::min(patience * 2, 128.0);
             }
-            ++level;
+            level += ms > budget * Slowed && level < Levels - 1 ? 2 : 1;
             settling = true;
             return true;
         }

@@ -153,7 +153,8 @@ inline bool InMatch(std::uint32_t bit) {
 }
 } // namespace Gow3Tune
 
-/// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1), 2 (2x2) or 3 (4x2).
+/// How much detail the long pixel shaders leave out now (gow3_coarse.h): 0, 1 (2x1), 2 (2x2) or 3 (4x2);
+/// 4: more shaders too (2x2).
 namespace Gow3Coarse {
 inline std::atomic<int> level{0};
 /// Frame generation: wanted by the settings, and there is room for it (rasterizer), read by the presenter.
@@ -209,6 +210,7 @@ struct Timer {
 };
 /// Wall time the GPU command thread waited for guest submissions (ns).
 inline std::atomic<std::uint64_t> gpu_idle_ns{0};
+inline std::atomic<std::uint64_t> rests{0}; ///< of the command thread while it waits (gow3_labels.h)
 /// Draws recorded into the reduced scene targets, and draws after the scene started.
 inline std::atomic<std::uint64_t> reduced_draws{0}, scene_draws{0};
 /// Wall time spent blocked in the scheduler (ns): waiting for the recording thread to drain,

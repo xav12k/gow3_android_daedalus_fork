@@ -85,17 +85,27 @@ private:
 inline bool Rest(const std::uint32_t* address, std::uint32_t seen) {
 #if defined(__aarch64__)
     std::uint32_t now;
-    // The load arms the monitor: a write to these 64 bytes by any core ends the wait.
-    __asm__ volatile("ldaxr %w0, [%1]" : "=&r"(now) : "r"(address) : "memory");
+    // The first two clear what is left of an earlier event, or the wait would end at once (as the kernel's __cmpwait does it).
+    // The load arms the monitor: a write to these 64 bytes by any core ends the wait. No clrex behind it: on some cores that is
+    // an event itself, and the next wait would not rest at all (the logs of 2026-12-26: half of the thread's time for nothing).
+    __asm__ volatile("sevl\n\twfe\n\tldaxr %w0, [%1]" : "=&r"(now) : "r"(address) : "memory");
     if (now == seen) {
         __asm__ volatile("wfe" : : : "memory");
     }
-    __asm__ volatile("clrex" : : : "memory");
     return true;
 #else
     (void)address;
     (void)seen;
     return false;
+#endif
+}
+
+/// Half a microsecond of almost nothing: for a wait on more than one place.
+inline void Pause() {
+#if defined(__aarch64__)
+    for (int i = 0; i < 40; ++i) {
+        __asm__ volatile("isb" : : : "memory");
+    }
 #endif
 }
 

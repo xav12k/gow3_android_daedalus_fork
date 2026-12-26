@@ -14,7 +14,7 @@ struct Phone {
     int changes = 0;
     int most = 0;
     // `ms`: at full detail; pictures come at the rate, or as fast as the chip can.
-    void Play(double length, double ms, unsigned rate, std::array<double, 4> share = {1, 0.85, 0.75, 0.68}) {
+    void Play(double length, double ms, unsigned rate, std::array<double, 5> share = {1, 0.85, 0.75, 0.68, 0.58}) {
         for (const double end = seconds + length; seconds < end;) {
             const double needed = ms * share[control.Level()];
             seconds += std::max(needed, rate ? 1000.0 / rate : 1.0) / 1000;
@@ -51,7 +51,7 @@ int main() {
     }
     { // The picture must not change all the time, even when a step takes more away than expected.
         Phone p;
-        p.Play(300, 34, 30, {1, 0.6, 0.5, 0.4});
+        p.Play(300, 34, 30, {1, 0.6, 0.5, 0.4, 0.35});
         assert(p.changes <= 14);
     }
     { // Back in the menu (another rate): full detail at once.
@@ -75,6 +75,17 @@ int main() {
         Phone p;
         p.Play(120, 46, 30);
         assert(p.control.Level() == 3 && p.changes == 3);
+    }
+    { // The match of 2026-12-26: the phone slows the chip down to less than half. The last level, soon.
+        Phone p;
+        p.Play(60, 36, 30);
+        assert(p.control.Level() == 1);
+        p.Play(4.5, 90, 30);
+        assert(p.control.Level() == 4);
+        p.Play(60, 90, 30);
+        assert(p.control.Level() == 4 && p.changes == 3);
+        p.Play(60, 30, 30); // cooler again
+        assert(p.control.Level() <= 1);
     }
     { // Frame generation: only with room for it, and it ends when the chip gets late.
         Gow3Coarse::Extra extra;
