@@ -69,6 +69,20 @@ std::int64_t Used(int thread) {
     return Nanoseconds(clockid_t((~unsigned(thread) << 3) | 6u));
 }
 
+/// A file that is there only while the phone gets its first session. When the game ends in between, the next start finds it and
+/// leaves the hints out (run-bionic.sh), as VCFG does with a feature that did not survive its first try.
+void Trying(bool on) {
+    const char* path = std::getenv("GOW3_POWER_HINT_TRYING");
+    if (!path || !*path) {
+        return;
+    }
+    if (!on) {
+        std::remove(path);
+    } else if (FILE* file = std::fopen(path, "we")) {
+        std::fclose(file);
+    }
+}
+
 std::vector<int> Threads() {
     std::vector<int> threads;
     if (DIR* folder = opendir("/proc/self/task")) {
@@ -127,8 +141,13 @@ void Run() {
                     if (session) {
                         api.close(session);
                     }
+                    static bool tried = false;
+                    if (!std::exchange(tried, true)) {
+                        Trying(true);
+                    }
                     session = api.create(manager, picked.data(), picked.size(), asked ? asked : first);
                     if (!session) {
+                        Trying(false);
                         std::printf("Power hints: the phone does not take them\n");
                         return;
                     }
@@ -176,6 +195,9 @@ void Run() {
             }
             if (result != 0) {
                 result = api.report(session, work);
+            }
+            if (static bool first_report = true; std::exchange(first_report, false)) {
+                Trying(false);
             }
             refused += result != 0;
             ++reports;

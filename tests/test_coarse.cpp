@@ -114,6 +114,7 @@ int main() {
         };
         assert(pace(30, 1.0) == 1 && hot.Allowed());
         for (int i = 0; i < 20; ++i) assert(pace(1, 0.6) == 0 && pace(3, 1.0) == 0);
+        assert(pace(60, 0.86) == 0 && hot.Allowed()); // 26 pictures of the game: 52 with them
         assert(pace(5, 0.8) == 1 && !hot.Allowed());
         assert(pace(300, 0.93) == 0 && pace(10, 1.0) == 1 && hot.Allowed());
         assert(play(2, 34) == 1 && play(39, 5) == 0 && play(1, 5) == 1); // back too early: a longer rest

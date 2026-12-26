@@ -149,9 +149,10 @@ static_assert(Names.size() == Control::Levels + 1);
 class Extra {
 public:
     static constexpr int Late = 2, Ready = 5; ///< measurements in a row
-    static constexpr double Slow = 0.90, Even = 0.97; ///< of the wanted pictures of the game: below the one it is late
+    static constexpr double Slow = 0.83, Even = 0.97; ///< of the wanted pictures of the game: below the one it is late.
+                                              ///< 25 of 30, as VCFG 2.38 (vcfg-labs, MIT) has it: 50 shown are smoother than 28
     static constexpr int Slowly = 4;          ///< measurements: a single hitch does not end them
-    static constexpr double Room = 0.90;      ///< of the time of a picture, with the pictures in between
+    static constexpr double Room = 0.93;      ///< of the time of a picture, with the pictures in between (Control::TooMuch)
     static constexpr double Cost = 5.0, MostCost = 15.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
 
     /// Once per measurement of Control. `pace`: the game's own pictures, as part of the wanted ones. A hot phone slows
@@ -169,7 +170,7 @@ public:
             late = slow = 0;
             return true;
         }
-        late = ms > budget * 0.97 ? late + 1 : 0;
+        late = ms > budget ? late + 1 : 0;
         slow = pace < Slow ? std::min(slow + 2, Slowly * 2) : std::max(slow - 1, 0);
         if (late < Late && slow < Slowly * 2) {
             return false;

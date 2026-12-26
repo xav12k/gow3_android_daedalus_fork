@@ -94,6 +94,10 @@ probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
 mkdir -p "$out"
+# There only while the phone takes its first hint: the game ended in that moment the last time. Off and on in the settings tries again.
+export GOW3_POWER_HINT_TRYING="$out/power-hint.trying"
+if [ "$(setting power_hint)" = 0 ]; then rm -f "$GOW3_POWER_HINT_TRYING"
+elif [ -e "$GOW3_POWER_HINT_TRYING" ]; then echo "Power hints: left out, the game ended with them the last time"; GOW3_POWER_HINT=0; fi
 # WWE 2K23 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
 export GOW3_RATE_STATE=${GOW3_RATE_STATE-$out/match-rate-1.state}
 export GOW3_SIZE_STATE=${GOW3_SIZE_STATE-$out/picture-size.state}
