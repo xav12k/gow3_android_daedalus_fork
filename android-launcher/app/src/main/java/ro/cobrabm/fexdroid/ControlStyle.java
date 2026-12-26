@@ -20,7 +20,8 @@ final class ControlStyle {
     /** The first one is what a new player gets. */
     static ControlStyle[] all() {
         return new ControlStyle[]{
-            new ControlStyle("dark","2K23 Dark",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xff9a4dff),
+            new ControlStyle("darkgold","Dark Gold",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xffffc233),
+            new ControlStyle("dark","Dark Purple",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xff9a4dff),
             new ControlStyle("gold","Gold Edition",Shape.ROUND,Pad.CROSS).body(0xfff9d878,0xffb07a1c,0xffffeeb0,2.5f).ink(0xff1c1405).accent(0xffffc233)
                 .press(0xfffff3c4).title(),
             new ControlStyle("champion","Championship",Shape.OCTAGON,Pad.BOARD).body(0xf01d1a18,0xf0070606,0xffe2ad3b,5).ink(0xffffd97a).accent(0xffe2ad3b)
@@ -182,7 +183,7 @@ final class ControlStyle {
                 if (lit[i]) { paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(faded(pressed)); c.drawCircle(0,0,28,paint); }
                 c.rotate(i==0 ? 0 : i==1 ? 270 : i==2 ? 90 : 180); path.reset();
                 path.moveTo(-14,7); path.lineTo(0,-7); path.lineTo(14,7);
-                outline(c,id.equals("dark") && !lit[i] ? 0xff8b8b94 : text,5);
+                outline(c,id.startsWith("dark") && !lit[i] ? 0xff8b8b94 : text,5);
             }
             c.restore();
         }
@@ -202,8 +203,9 @@ final class ControlStyle {
         if (title) { stroke(text&0xffffff|0x90000000,2.5f); c.drawCircle(0,0,13,paint); }
         c.restore();
     }
-    /** The four buttons side by side for the list of styles, 100 wide. */
+    /** The four buttons side by side over a line in the colour of the sticks, for the list of styles, 100 wide. */
     void preview(Canvas c) {
-        for (int i=0;i<4;i++) { c.save(); c.translate((i-1.5f)*29,0); c.scale(0.33f,0.33f); face(c,i,false); c.restore(); }
+        for (int i=0;i<4;i++) { c.save(); c.translate((i-1.5f)*24.5f,-3); c.scale(0.27f,0.27f); face(c,i,false); c.restore(); }
+        stroke(accent,3); c.drawLine(-20,17,20,17,paint);
     }
 }

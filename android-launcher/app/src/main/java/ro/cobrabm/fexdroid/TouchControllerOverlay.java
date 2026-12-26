@@ -196,10 +196,16 @@ final class TouchControllerOverlay extends View {
     }
     private final PointF grip=new PointF(); // from the finger to the middle of the button it moves
 
-    // The style panel stands in the middle, where no control is: 4 looks in a row, size and strength, the player's own setup.
-    private static final float LEFT=325, TOP=148, RIGHT=955, BOTTOM=548, CARD_W=143, CARD_H=88, CARDS_Y=200, ROW_Y=422, FOOT_Y=492;
-    private static float cardX(int i) { return LEFT+18+(i%4)*(CARD_W+7.3f); }
-    private static float cardY(int i) { return CARDS_Y+(i/4)*(CARD_H+10); }
+    // The style panel stands in the middle, where no control is: 5 looks in a row, size and strength, the player's own setup.
+    private static final float LEFT=325, TOP=148, RIGHT=955, BOTTOM=548, CARD_W=112, KEY_W=143, CARD_H=88, CARDS_Y=200, ROW_Y=422, FOOT_Y=492;
+    private static final int IN_ROW=5;
+    /** A last row that is not full stands in the middle. */
+    private float cardX(int i) {
+        int row=Math.min(IN_ROW,styles.length-i/IN_ROW*IN_ROW);
+        return (LEFT+RIGHT-row*CARD_W-(row-1)*6)/2+i%IN_ROW*(CARD_W+6);
+    }
+    private static float cardY(int i) { return CARDS_Y+i/IN_ROW*(CARD_H+10); }
+    private static float footX(int i) { return LEFT+18+i*(KEY_W+7.3f); }
     private static final String[] FOOT={"SAVE","LOAD","RESET","DONE"};
 
     private void styleTouch(float x,float y) {
@@ -213,14 +219,14 @@ final class TouchControllerOverlay extends View {
             for (ControlStyle s:styles) s.strength(strength/100f);
         }
         boolean button=false;
-        for (int i=0;i<FOOT.length;i++) if (y>=FOOT_Y && y<FOOT_Y+44 && x>=cardX(i) && x<cardX(i)+CARD_W) {
+        for (int i=0;i<FOOT.length;i++) if (y>=FOOT_Y && y<FOOT_Y+44 && x>=footX(i) && x<footX(i)+KEY_W) {
             button=true;
             if (i==0) { write("overlay_saved_"); note="Your setup is saved"; }
             else if (i==1) {
                 if (preferences.contains("overlay_saved_style")) { read("overlay_saved_"); note="Your setup is back"; } else note="Nothing saved yet";
             } else if (i==2) { style=styles[0]; strength=100; for (ControlStyle s:styles) s.strength(1); resetLayout(); note="Style, sizes and places are back to normal"; }
         }
-        boolean finished=button && y>=FOOT_Y && x>=cardX(3);
+        boolean finished=button && y>=FOOT_Y && x>=footX(3);
         if (button || !before.equals(style.id+size+strength)) { UiSound.tap(getContext()); write("overlay_"); }
         if (finished) done(); else invalidate();
     }
@@ -326,10 +332,10 @@ final class TouchControllerOverlay extends View {
             float x=cardX(i),y=cardY(i); boolean on=styles[i]==style;
             box(c,x,y,x+CARD_W,y+CARD_H,12,on ? 0xff2a2f4d : 0xff141b36,on ? GOLD : 0x33ffffff,on ? 3 : 1.5f);
             c.save(); c.translate(x+CARD_W/2,y+35); styles[i].preview(c); c.restore();
-            words(c,say(styles[i].name),x+CARD_W/2,y+71,14.5f,on ? GOLD : 0xffffffff,Paint.Align.CENTER,false);
+            words(c,say(styles[i].name),x+CARD_W/2,y+71,13,on ? GOLD : 0xffffffff,Paint.Align.CENTER,false);
         }
         stepper(c,20,say("SIZE"),size,232); stepper(c,316,say("VISIBILITY"),strength,554);
-        for (int i=0;i<FOOT.length;i++) key(c,cardX(i),FOOT_Y,CARD_W,say(FOOT[i]),i==3);
+        for (int i=0;i<FOOT.length;i++) key(c,footX(i),FOOT_Y,KEY_W,say(FOOT[i]),i==3);
     }
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c); c.save(); c.translate(offsetX(),offsetY()); c.scale(scale(),scale());
