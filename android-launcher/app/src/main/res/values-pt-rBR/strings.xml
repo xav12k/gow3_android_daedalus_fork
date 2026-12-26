@@ -189,11 +189,11 @@
     <string name="gpu_driver_auto">Automático (R6 no Adreno 7xx; V37 no 8xx; sistema nos demais)</string>
     <string name="gpu_driver_system">Driver do sistema</string>
     <string name="gpu_driver_bundled">Turnip Gen8 V37 patched incluído</string>
-    <string name="gpu_driver_import">Importar ZIP do driver</string>
+    <string name="gpu_driver_import">Importar driver</string>
     <string name="gpu_driver_importing">Importando driver…</string>
-    <string name="gpu_driver_hint">Importe um ZIP de driver AdrenoTools Android ARM64. O driver importado é selecionado automaticamente. As alterações valem na próxima inicialização do jogo.</string>
+    <string name="gpu_driver_hint">Importe um driver Turnip ou AdrenoTools: um ZIP ou o próprio arquivo .so. Ele é selecionado automaticamente e usado na próxima inicialização. Se o jogo fechar antes da primeira imagem, o driver automático volta a ser selecionado.</string>
     <string name="gpu_driver_error">Falha ao selecionar driver</string>
-    <string name="gpu_driver_invalid">Não foi possível importar ou selecionar este driver. Escolha um ZIP AdrenoTools Android válido com meta.json e a biblioteca do driver.</string>
+    <string name="gpu_driver_invalid">Não foi possível importar ou selecionar este driver. Escolha um ZIP com um driver Vulkan para Android ou o arquivo .so do driver.</string>
     <string name="gpu_driver_wrong_abi">Este driver não é uma biblioteca Android ARM64. Drivers de Windows e Linux não são compatíveis.</string>
     <string name="gpu_driver_newer_android">Este driver exige uma versão mais recente do Android.</string>
     <string name="gpu_driver_missing">Driver selecionado indisponível. Importe-o novamente ou escolha outro driver.</string>

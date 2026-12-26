@@ -1,5 +1,8 @@
 package com.gow3.android.feature.home
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.gow3.android.ui.components.soundClick
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +40,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ro.cobrabm.fexdroid.GpuDriverManager
 
+/** The file's name without its ending: the name of a driver that brings none. */
+private fun nameOf(context: Context, uri: Uri): String = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (column >= 0 && cursor.moveToFirst()) cursor.getString(column)?.substringBeforeLast('.') else null
+    }.orEmpty()
+} catch (_: Exception) { "" }
+
 @Composable
 internal fun GpuDriverCard() {
     val context = LocalContext.current
@@ -60,7 +71,7 @@ internal fun GpuDriverCard() {
             busy = true
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) { GpuDriverManager.importDriver(context, uri) }
+                    withContext(Dispatchers.IO) { GpuDriverManager.importDriver(context, uri, nameOf(context, uri)) }
                     installed = GpuDriverManager.installed(context)
                     selected = GpuDriverManager.selected(context)
                 } catch (ex: Exception) {
@@ -96,7 +107,7 @@ internal fun GpuDriverCard() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy, onClick = {
                 ro.cobrabm.fexdroid.UiSound.tap(context)
-                try { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+                try { picker.launch(arrayOf("*/*")) }
                 catch (ex: Exception) { error = GpuDriverManager.error(context, ex) }
             }) { Text(stringResource(if (busy) R.string.gpu_driver_importing else R.string.gpu_driver_import), color = LauncherColors.gold) }
         }

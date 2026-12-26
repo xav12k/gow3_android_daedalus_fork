@@ -33,18 +33,31 @@ public final class GpuDriverManager {
         }
         result.sort(Comparator.comparing(d -> d.name,String.CASE_INSENSITIVE_ORDER)); return result;
     }
-    public static DriverArchive.Installed importDriver(Context context,Uri uri) throws Exception {
+    public static DriverArchive.Installed importDriver(Context context,Uri uri,String title) throws Exception {
         if (!supported(context)) throw new IOException("Custom drivers require the Bionic runtime");
         DriverArchive.Installed result;
         try (InputStream in=context.getContentResolver().openInputStream(uri)) {
             if (in==null) throw new IOException("Cannot open driver ZIP");
-            result=DriverArchive.install(root(context),in,Build.VERSION.SDK_INT,file -> {
+            result=DriverArchive.install(root(context),in,Build.VERSION.SDK_INT,title,file -> {
                 JSONObject json=new JSONObject(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));
                 if (json.getInt("schemaVersion")!=1) throw new IOException("Unsupported driver package schema");
                 return new DriverArchive.Metadata(json.getString("name"),json.getString("libraryName"),json.getInt("minApi"));
             });
         }
         select(context,"custom:"+result.id); return result;
+    }
+    /**
+     * A game that ended in a crash, or without Vulkan, before its first picture: an imported driver is the likely reason. The next
+     * start takes the automatic one; the import stays in the list. Returns the name of the driver, null when nothing was changed.
+     */
+    public static String dropBroken(Context context,int code,boolean pictures) {
+        String selection=selected(context);
+        if (pictures || !selection.startsWith("custom:") || !(code==4 || code>128 && code!=137 && code!=143)) return null; // 137, 143: stopped from outside
+        try {
+            String name="";
+            for (DriverArchive.Installed d:installed(context)) if (selection.equals("custom:"+d.id)) name=d.name;
+            select(context,"auto"); return name;
+        } catch (IOException e) { return null; }
     }
     public static String error(Context context,Exception error) {
         int message=R.string.gpu_driver_invalid;

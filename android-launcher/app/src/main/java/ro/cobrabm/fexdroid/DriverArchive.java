@@ -94,7 +94,40 @@ public final class DriverArchive {
             }
         } catch (EOFException e) { throw invalid(); }
     }
-    public static Installed install(File root,InputStream input,int api,MetadataReader reader) throws Exception {
+    /** The driver in a package without meta.json: libvulkan.so, else another libvulkan*.so, else any *vulkan*.so; null when there is none. */
+    private static File findLibrary(File dir) {
+        File best=null; int bestRank=3; Deque<File> open=new ArrayDeque<>(); open.add(dir);
+        while (!open.isEmpty()) {
+            File[] files=open.remove().listFiles(); if (files==null) continue;
+            Arrays.sort(files); // the same one every time
+            for (File f:files) {
+                String n=f.getName().toLowerCase(Locale.ROOT);
+                if (f.isDirectory()) { if (!n.equals("__macosx")) open.add(f); continue; }
+                if (n.startsWith(".") || !n.endsWith(".so") || !n.contains("vulkan")) continue;
+                int rank=n.equals("libvulkan.so") ? 0 : n.startsWith("libvulkan") ? 1 : 2;
+                if (rank<bestRank) { best=f; bestRank=rank; } // folders nearer to the top come first
+            }
+        }
+        return best;
+    }
+    /** Some drivers ask for a stack that can hold code. They do not need it, and Android refuses it to apps. True when that was changed. */
+    static boolean plainStack(File library) throws IOException {
+        try (RandomAccessFile f=new RandomAccessFile(library,"rw")) {
+            byte[] head=new byte[64]; f.readFully(head);
+            ByteBuffer h=ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+            long table=h.getLong(32); int size=Short.toUnsignedInt(h.getShort(54)), count=Short.toUnsignedInt(h.getShort(56));
+            for (int i=0;i<count;i++) {
+                byte[] raw=new byte[8]; f.seek(table+(long)i*size); f.readFully(raw);
+                ByteBuffer p=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+                if (p.getInt(0)!=0x6474e551 || (p.getInt(4) & 1)==0) continue; // PT_GNU_STACK, PF_X
+                f.seek(table+(long)i*size+4); f.write(p.getInt(4) & ~1); // the flags are in the lowest byte
+                return true;
+            }
+        }
+        return false;
+    }
+    /** title: the name for a driver that brings none (no meta.json). */
+    public static Installed install(File root,InputStream input,int api,String title,MetadataReader reader) throws Exception {
         root=root.getCanonicalFile();
         mkdir(root);
         File archive=File.createTempFile(".driver-", ".zip",root);
@@ -110,7 +143,11 @@ public final class DriverArchive {
             }
             StringBuilder hex=new StringBuilder(); for (byte b:digest.digest()) hex.append(String.format(Locale.ROOT,"%02x",b&255));
             String id=hex.toString(); File metadata=null;
-            try (ZipFile zip=new ZipFile(archive)) {
+            byte[] first=new byte[4];
+            try (InputStream in=new FileInputStream(archive)) { if (in.read(first)<4) throw invalid(); }
+            if (first[0]==0x7f && first[1]=='E' && first[2]=='L' && first[3]=='F')
+                Files.copy(archive.toPath(),new File(stage,"libvulkan.so").toPath()); // the driver itself, without a ZIP
+            else try (ZipFile zip=new ZipFile(archive)) {
                 Enumeration<? extends ZipEntry> entries=zip.entries(); Set<String> names=new HashSet<>();
                 int count=0; long total=0;
                 while (entries.hasMoreElements()) {
@@ -126,11 +163,13 @@ public final class DriverArchive {
                     if (target.getName().equals("meta.json")) { if (metadata!=null) throw invalid(); metadata=target; }
                 }
             }
-            if (metadata==null || metadata.length()>65536) throw invalid();
-            Metadata m=reader.read(metadata);
+            File found=metadata==null ? findLibrary(stage) : null;
+            if (metadata==null ? found==null : metadata.length()>65536) throw invalid();
+            String called=title==null || title.trim().isEmpty() ? "Driver "+id.substring(0,8) : title.trim();
+            Metadata m=metadata!=null ? reader.read(metadata) : new Metadata(called.substring(0,Math.min(200,called.length())),found.getName(),28);
             if (m.name==null || m.name.trim().isEmpty() || m.name.length()>200 || m.library==null || !m.library.endsWith(".so") || m.minApi<21) throw invalid();
             if (m.minApi>api) throw new Rejected(Reason.NEWER_ANDROID);
-            File library=child(metadata.getParentFile(),m.library); validateLibrary(library);
+            File library=metadata!=null ? child(metadata.getParentFile(),m.library) : found; validateLibrary(library); plainStack(library);
             String relative=stage.toPath().relativize(library.toPath()).toString();
             Properties info=new Properties(); info.setProperty("name",m.name); info.setProperty("library",relative); info.setProperty("minApi",Integer.toString(m.minApi));
             try (OutputStream out=new FileOutputStream(new File(stage,".driver-info.properties"))) { info.store(out,"Imported Android Vulkan driver"); }

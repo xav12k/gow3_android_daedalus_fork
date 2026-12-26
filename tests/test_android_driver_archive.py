@@ -43,13 +43,21 @@ class DriverArchiveTests(unittest.TestCase):
             archive('missing.zip',[('meta.json',meta)])
             archive('ambiguous.zip',[('meta.json',meta),('other/meta.json',meta),('libvulkan.so',library())])
             archive('large.zip',[('meta.json',' '*65537),('libvulkan.so',library())])
+            # Packages without meta.json, and the driver itself. The second one asks for a stack that can hold code.
+            stack=library();struct.pack_into('<H',stack,56,3)
+            struct.pack_into('<IIQQQQQQ',stack,176,0x6474e551,7,0,0,0,0,0,16)
+            struct.pack_into('<Q',stack,120+8,320);struct.pack_into('<Q',stack,120+16,320)
+            for i,pair in enumerate([(5,256),(10,8),(1,0),(0,0)]):struct.pack_into('<QQ',stack,320+i*16,*pair)
+            archive('mesa.zip',[('__MACOSX/libvulkan.so',b'x'),('readme.txt',b'x'),('lib/vulkan.ad07xx.so',library(62)),('lib/libvulkan_freedreno.so',stack)])
+            archive('no-driver.zip',[('readme.txt',b'x'),('libother.so',library())])
+            (root/'bare.so').write_bytes(library());(root/'bare-wrong.so').write_bytes(library(62));(root/'short.so').write_bytes(b'PK')
             (root/'Harness.java').write_text('''import java.io.*;
 import ro.cobrabm.fexdroid.DriverArchive;
 class Harness {
  static DriverArchive.Metadata meta(File f) { return new DriverArchive.Metadata("Test driver","libvulkan.so",28); }
  static DriverArchive.Installed install(File root,String zip) throws Exception {
   try (InputStream in=new FileInputStream(new File(root.getParentFile(),zip))) {
-   return DriverArchive.install(root,in,30,Harness::meta);
+   return DriverArchive.install(root,in,30,"My driver",Harness::meta);
   }
  }
  public static void main(String[] args) throws Exception {
@@ -58,7 +66,13 @@ class Harness {
   assert good.library.isFile() && good.id.matches("[0-9a-f]{64}");
   assert good.id.equals(install(store,"good.zip").id);
   assert install(store,"nested.zip").library.isFile();
-  for (String bad:new String[]{"traversal.zip","wrong.zip","glibc.zip","missing.zip","ambiguous.zip","large.zip"}) {
+  DriverArchive.Installed mesa=install(store,"mesa.zip"), bare=install(store,"bare.so");
+  assert mesa.name.equals("My driver") && mesa.library.getName().equals("libvulkan_freedreno.so");
+  byte[] fixed=java.nio.file.Files.readAllBytes(mesa.library.toPath()), given=java.nio.file.Files.readAllBytes(good.library.toPath());
+  assert fixed[180]==6 && fixed[181]==0 && fixed[176]==0x51 : fixed[180]; // readable and writable, no code
+  assert bare.library.getName().equals("libvulkan.so") && java.util.Arrays.equals(java.nio.file.Files.readAllBytes(bare.library.toPath()),given);
+  assert !good.name.equals("My driver"); // meta.json has the last word
+  for (String bad:new String[]{"no-driver.zip","bare-wrong.so","short.so","traversal.zip","wrong.zip","glibc.zip","missing.zip","ambiguous.zip","large.zip"}) {
    boolean failed=false;
    try { install(store,bad); } catch (Exception e) { failed=true; }
    assert failed:bad;
@@ -67,12 +81,12 @@ class Harness {
   assert !new File(base,"escaped").exists();
   try (InputStream in=new FileInputStream(new File(base,"good.zip"))) {
    boolean rejected=false;
-   try { DriverArchive.install(store,in,30,f -> new DriverArchive.Metadata("Future","libvulkan.so",40)); }
+   try { DriverArchive.install(store,in,30,null,f -> new DriverArchive.Metadata("Future","libvulkan.so",40)); }
    catch (DriverArchive.Rejected e) { rejected=e.reason==DriverArchive.Reason.NEWER_ANDROID; }
    assert rejected;
   }
   // Stream failure cannot leave a selected-looking package or destroy the old import.
-  try { DriverArchive.install(store,new InputStream() { public int read() throws IOException { throw new IOException("fixture"); } },30,Harness::meta); }
+  try { DriverArchive.install(store,new InputStream() { public int read() throws IOException { throw new IOException("fixture"); } },30,null,Harness::meta); }
   catch (IOException expected) {}
   assert DriverArchive.read(store,good.id,30).library.isFile();
   for (File f:store.listFiles()) assert !f.getName().startsWith("."):f;

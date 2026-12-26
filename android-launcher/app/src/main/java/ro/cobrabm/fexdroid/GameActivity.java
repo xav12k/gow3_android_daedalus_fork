@@ -863,9 +863,12 @@ public final class GameActivity extends Activity {
                         +" at "+new java.util.Date()); out.flush();
                     if (game==launched) {
                         game=null;
+                        String driver=GpuDriverManager.dropBroken(GameActivity.this,code,frames()>framesBefore);
+                        if (driver!=null) { out.println("The imported driver \""+driver+"\" is not used any more: the game ended before its first picture"); out.flush(); }
                         // run-gow3.sh exits 4 when Vulkan/Turnip cannot initialize: the driver
                         // failure must not be reported as validated texture integrity.
-                        if (code==4) error("Graphics initialization failed (Vulkan/Turnip). See logs/android-game.log.");
+                        if (driver!=null) error("The game ended before its first picture.\nThe driver you imported may not work on this phone.\nThe automatic driver is selected now. Start the game again.");
+                        else if (code==4) error("Graphics initialization failed (Vulkan/Turnip). See logs/android-game.log.");
                         // run-bionic.sh: the long translation is done, and nobody may be looking at the phone.
                         else if (code==30) error("The translation is finished.\nClose this screen and start the game again.");
                         else error("Game stopped ("+code+"). Open the menu to restart.");

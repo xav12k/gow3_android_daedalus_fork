@@ -42,6 +42,9 @@ Speed-ups taken from other GPL-2.0-or-later ports:
 - how far down frame generation stays on, and leaving out what ended the game at its first try: VCFG (MIT, VCFG contributors; ideas,
   no code of it is used)
   https://github.com/vcfg-labs/vcfg
+- drivers without meta.json, their stack flag, and leaving a driver that ends the game: Ultimate Spider-Man for Android, deivid22srk
+  (the ideas; no code of it is used)
+  https://github.com/deivid22srk/Ultimate_Spider_Man_Android
 
 Frame generation: the search for movement follows Bloodframe (MIT License, the
 text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).

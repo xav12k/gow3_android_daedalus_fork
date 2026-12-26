@@ -72,7 +72,16 @@ class Harness {
    assert env.get("GOW3_BIONIC_DRIVER").equals(mode);
    assert !env.containsKey("GOW3_CUSTOM_VULKAN_DRIVER") && !env.containsKey("GOW3_VULKAN_DRIVER");
   }
+  assert GpuDriverManager.dropBroken(context,139,false)==null; // not an imported one
   GpuDriverManager.select(context,"custom:"+id);
+  for (int code:new int[]{0,2,30,137,143}) assert GpuDriverManager.dropBroken(context,code,false)==null:code;
+  assert GpuDriverManager.dropBroken(context,139,true)==null; // it had shown pictures
+  assert GpuDriverManager.selected(context).equals("custom:"+id);
+  for (int code:new int[]{4,134,139}) {
+   assert GpuDriverManager.dropBroken(context,code,false).equals("Fixture driver"):code;
+   assert GpuDriverManager.selected(context).equals("auto") && GpuDriverManager.installed(context).size()==1;
+   GpuDriverManager.select(context,"custom:"+id);
+  }
   assert GpuDriverManager.installed(context).get(0).library.delete();
   boolean failed=false;
   try { GpuDriverManager.configureEnvironment(context,env); } catch (IOException e) { failed=true; }
