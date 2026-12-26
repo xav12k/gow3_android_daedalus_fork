@@ -3841,10 +3841,10 @@ void Rasterizer::OnGameFrame() {
         const bool changed = control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate);
         if (Gow3Coarse::extra_wanted && std::exchange(windows, control.Windows()) != control.Windows() && rate && rate <= 31) {
             static bool explained = false;
-            if (extra.Window(seconds, control.Milliseconds(), control.Budget())) {
+            if (extra.Window(seconds, control.Milliseconds(), control.Budget(), control.Fps() / rate)) {
                 Gow3Coarse::extra_allowed.store(extra.Allowed(), std::memory_order_relaxed);
-                std::printf("Frame generation: %s (the graphics chip needs %.1f of %.1f ms)\n",
-                            extra.Allowed() ? "on" : "off, no room", control.Milliseconds(), control.Budget());
+                std::printf("Frame generation: %s (the graphics chip needs %.1f of %.1f ms, the game makes %.1f pictures)\n",
+                            extra.Allowed() ? "on" : "off for a while", control.Milliseconds(), control.Budget(), control.Fps());
             } else if (!explained && !extra.Allowed()) {
                 explained = true;
                 std::printf("Frame generation: waits until the graphics chip needs less than %.1f ms, now %.1f\n",

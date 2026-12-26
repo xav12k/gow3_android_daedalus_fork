@@ -104,6 +104,18 @@ int main() {
         assert(play(100, 28) == 0);
         assert(play(1, 34) == 0 && play(1, 28) == 0 && play(2, 34) == 1 && !extra.Allowed()); // it cost 12 ms
         assert(play(100, 22) == 0 && play(5, 17) == 1 && extra.Allowed());
+        // The game is late although the chip has room: a hitch is nothing, a hot phone ends them until it is even again.
+        Gow3Coarse::Extra hot;
+        double at = 1000;
+        const auto pace = [&](int windows, double part) {
+            int changes = 0;
+            for (int i = 0; i < windows; ++i) changes += hot.Window(at += 1, 22, 33.3, part);
+            return changes;
+        };
+        assert(pace(30, 1.0) == 1 && hot.Allowed());
+        for (int i = 0; i < 20; ++i) assert(pace(1, 0.6) == 0 && pace(3, 1.0) == 0);
+        assert(pace(5, 0.8) == 1 && !hot.Allowed());
+        assert(pace(300, 0.93) == 0 && pace(10, 1.0) == 1 && hot.Allowed());
         assert(play(2, 34) == 1 && play(39, 5) == 0 && play(1, 5) == 1); // back too early: a longer rest
     }
     std::puts("coarse shading: OK");

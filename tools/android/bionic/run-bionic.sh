@@ -53,7 +53,7 @@ echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
 # In a match the phone tries new speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
 # 14: those that were faster in the first test (2026-12-25) are always on; 64: sharper textures (GOW3_MIP_BIAS). 512: the
-# command thread rests while it waits (gow3_labels.h; until 2026-12-26 it did not really rest and only made heat). 1024 is tried in a match (below).
+# command thread rests while it waits (gow3_labels.h; until 2026-12-26 it did not really rest and only made heat). Not 1024: 10 % slower in 16 turns (2026-12-26).
 export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-590}
 # WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
 if [ -z "${GOW3_GAME_RES:-}" ]; then
@@ -170,21 +170,6 @@ if [ -z "${GOW3_DRAW_PIPE:-}" ] && [ "${GOW3_TRY_TWO_THREADS:-0}" = 1 ]; then
  esac
 fi
 export GOW3_DRAW_PIPE=${GOW3_DRAW_PIPE:-0} GOW3_DRAW_PIPE_STATE="$two_threads.state"
-# Labels without waiting (Gow3Tune::AsyncLabels): tried in a match against the usual way, in turns. When the game ended two
-# times while it was tried, or crashed with it, this version of the app leaves it alone.
-label_trial="$out/label-trial"
-[ "$(cat "$label_trial.version" 2>/dev/null || true)" = "$two_threads_for" ] || rm -f "$label_trial.state" "$label_trial.ends"
-echo "$two_threads_for" > "$label_trial.version"
-if [ "$(cat "$label_trial.state" 2>/dev/null || true)" = trying ]; then
- echo x >> "$label_trial.ends"
- rm -f "$label_trial.state"
- [ "$(wc -l < "$label_trial.ends")" -lt 2 ] || echo stopped > "$label_trial.state"
-fi
-if [ "$(cat "$label_trial.state" 2>/dev/null || true)" = stopped ]; then
- echo "Labels without waiting: off, the game stopped with them"
-else
- export GOW3_LABEL_TRIAL="$label_trial.state"
-fi
 # Now and then the second thread's copy of the registers is compared with the first one's.
 export GOW3_PIPE_VERIFY=${GOW3_PIPE_VERIFY:-1009}
 
@@ -224,9 +209,6 @@ case "$code" in
  13[1-6]|139)
   case "$(cat "$two_threads.state" 2>/dev/null || true)" in
    trying|kept) echo stopped > "$two_threads.state"; echo "The game stopped with two drawing threads: off at the next start" ;;
-  esac
-  case "$(cat "$label_trial.state" 2>/dev/null || true)" in
-   trying|kept) echo stopped > "$label_trial.state"; echo "The game stopped with labels without waiting: off at the next start" ;;
   esac ;;
 esac
 exit "$code"

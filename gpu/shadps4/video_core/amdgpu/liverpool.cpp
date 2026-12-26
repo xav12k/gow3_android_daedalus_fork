@@ -132,18 +132,18 @@ void Liverpool::ProcessCommands() {
 /// gow3: packets decoded so far (GPU command thread only): tells waiting from working.
 static u64 packets_decoded = 0;
 
-/// gow3: the value in memory a queue found unready last (GPU command thread only), for Gow3Labels::Rest, and whether
-/// other queues wait for others: a core can watch only one place.
-static struct {
-    const u32* address;
-    u32 value;
-    bool several;
-} waited_for{};
+/// gow3: the values in memory that the queues found unready in this round (GPU command thread only).
+static Gow3Labels::Places waited_for;
 
 static void NoteWait(const PM4CmdWaitRegMem& wait) {
     if (wait.mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory) {
         const u32* address = wait.Address();
-        waited_for = {address, *address, waited_for.several || (waited_for.address && waited_for.address != address)};
+        const u32 value = *address;
+        if (wait.TestValue(value)) {
+            waited_for.Ready(); // written since the queue asked
+        } else {
+            waited_for.Add(address, value);
+        }
     }
 }
 
@@ -157,14 +157,11 @@ static bool CanRest() {
 #endif
 }
 
-static void RestForLabels() {
+template <typename Other>
+static void RestForLabels(Other&& other) {
     const auto start = std::chrono::steady_clock::now();
-    if (waited_for.several) {
-        Gow3Labels::Pause();
-    } else {
-        Gow3Labels::Rest(waited_for.address, waited_for.value);
-        Gow3Stats::rests.fetch_add(1, std::memory_order_relaxed);
-    }
+    const unsigned rested = waited_for.Wait(other);
+    Gow3Stats::rests.fetch_add(rested, std::memory_order_relaxed);
     Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                          std::chrono::steady_clock::now() - start).count(),
                                      std::memory_order_relaxed);
@@ -231,11 +228,11 @@ void Liverpool::Process(std::stop_token stoken) {
                     rounds_waiting = 0;
                 } else if (++rounds_waiting > 64 && Gow3Tune::On(Gow3Tune::RestingThread)) {
                     WaitForLabels();
-                } else if (rounds_waiting > 16 && waited_for.address &&
-                           Gow3Tune::InMatch(Gow3Tune::CoolWaits) && CanRest()) {
-                    RestForLabels();
+                } else if (rounds_waiting > 16 && waited_for.Any() && Gow3Tune::On(Gow3Tune::CoolWaits) && CanRest()) {
+                    const u32 submits = num_submits, commands = num_commands;
+                    RestForLabels([&] { return num_submits != submits || num_commands != commands; });
                 }
-                waited_for = {}; // queues that still wait set it again
+                waited_for.Clear(); // queues that still wait set it again
             }
 
             auto& queue = mapped_queues[curr_qid];

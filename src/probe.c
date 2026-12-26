@@ -779,7 +779,19 @@ static void report_load(int step) {
     FILE *f=fopen("/proc/self/status","r");
     while (f && fgets(text,sizeof(text),f)) { sscanf(text,"VmRSS: %ld",&memory); sscanf(text,"VmSwap: %ld",&swapped); }
     if (f) fclose(f);
-    printf("Status: game memory %ld MiB and %ld MiB swapped, processor %.0f%%:",memory/1024,swapped/1024,all);
+    /* Pages the phone had taken away and the game needed again: every one of them stops a thread for a moment. */
+    static unsigned long long fetched_before; unsigned long long fetched=0; char all_text[1024];
+    f=fopen("/proc/self/stat","r");
+    if (f) {
+        const size_t length=fread(all_text,1,sizeof(all_text)-1,f);
+        fclose(f);
+        all_text[length]=0;
+        char *close=strrchr(all_text,')');
+        if (!close || sscanf(close+1," %*c %*d %*d %*d %*d %*d %*u %*u %*u %llu",&fetched)!=1) fetched=0;
+    }
+    const double back=fetched>=fetched_before ? (double)(fetched-fetched_before)/step : 0;
+    fetched_before=fetched;
+    printf("Status: game memory %ld MiB and %ld MiB swapped, %.0f pages/s fetched back, processor %.0f%%:",memory/1024,swapped/1024,back,all);
     for (int n=0;n<SHOWN;++n) {
         unsigned most=0;
         for (unsigned k=1;k<count;++k) if (now[k].percent>now[most].percent) most=k;

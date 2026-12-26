@@ -49,5 +49,32 @@ int main() {
         all += us;
     }
     std::printf("the label is seen after %.1f us, at most %.1f us\n", all / 200, worst);
-    return new_way < busy / 20 && all / 200 < 200 ? 0 : 1;
+    // Several places: the core rests too, and a change of any of them is seen soon, also without a call of Wake().
+    alignas(64) static std::atomic<std::uint32_t> others[3]{};
+    Gow3Labels::Places places;
+    places.Add(address, label);
+    for (auto& other : others) places.Add(reinterpret_cast<const std::uint32_t*>(&other), 0);
+    unsigned long waits = 0, rests = 0;
+    for (const auto end = Clock::now() + std::chrono::milliseconds(100); Clock::now() < end; ++waits) {
+        rests += places.Wait([] { return false; });
+    }
+    double worst_of_many = 0, all_of_many = 0;
+    for (int i = 0; i < 200; ++i) {
+        auto& other = others[i % 3];
+        static std::atomic<Clock::time_point> written;
+        std::thread writer([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            written = Clock::now();
+            other = 1;
+        });
+        while (!places.Changed()) places.Wait([] { return false; });
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - written.load()).count();
+        writer.join();
+        other = 0;
+        worst_of_many = std::max(worst_of_many, us);
+        all_of_many += us;
+    }
+    std::printf("four places: %lu waits and %lu rests in 100 ms, seen after %.1f us, at most %.1f us\n", waits, rests,
+                all_of_many / 200, worst_of_many);
+    return new_way < busy / 20 && all / 200 < 200 && waits < 5000 && all_of_many / 200 < 200 ? 0 : 1;
 }

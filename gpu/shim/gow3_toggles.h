@@ -126,7 +126,7 @@ enum : std::uint32_t {
     SharpTextures = 64, ///< GOW3_MIP_BIAS for the scene (rasterizer)
     RestingThread = 128, ///< the command thread sleeps while all queues wait (liverpool.cpp): cooler, less even pictures
     RendererAt30 = 256, ///< WWE 2K23: in a match the game's renderer knows that the game runs at 30 (runtime_wwe2k23.c)
-    CoolWaits = 512,     ///< the command thread's core rests while all queues wait (gow3_labels.h); InMatch() only
+    CoolWaits = 512,     ///< the command thread's core rests while all queues wait (gow3_labels.h)
     AsyncLabels = 1024,  ///< with AsyncFences: also labels of the compute queues, and queues do not wait for them; InMatch() only
     TwoThreads = 32, ///< with GOW3_DRAW_PIPE=try: draws are prepared on a second thread (gow3_two_threads.h)
 };

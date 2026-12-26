@@ -66,6 +66,7 @@ public:
         // A picture that comes more seldom than wanted (a loading screen) says nothing by its number.
         const bool enough = frames >= 5 && rate != 0;
         const double budget = rate ? 1000.0 / rate : 0.0;
+        const double measured = passed - (settling ? Settle : 0.0), pictures = frames;
         settling = false;
         Begin(seconds, gpu_ns);
         if (!enough) {
@@ -74,6 +75,7 @@ public:
         ++windows;
         last_ms = ms;
         last_budget = budget;
+        last_fps = measured > 0 ? pictures / measured : 0.0;
         since_drop += Window;
         if (ms > budget * (level ? StillTooMuch : TooMuch)) {
             quiet = 0;
@@ -116,6 +118,10 @@ public:
     [[nodiscard]] double Budget() const noexcept {
         return last_budget;
     }
+    /// Pictures of the game per second.
+    [[nodiscard]] double Fps() const noexcept {
+        return last_fps;
+    }
 
 private:
     static constexpr double Patience = 4.0;
@@ -131,7 +137,7 @@ private:
     bool started = false, settling = false, counted = false;
     unsigned last_rate = 0, frames = 0, windows = 0;
     std::uint64_t first_ns = 0;
-    double start = 0, quiet = 0, patience = Patience, since_drop = 1e9, last_ms = 0, last_budget = 0;
+    double start = 0, quiet = 0, patience = Patience, since_drop = 1e9, last_ms = 0, last_budget = 0, last_fps = 0;
 };
 
 static_assert(Names.size() == Control::Levels + 1);
@@ -143,27 +149,34 @@ static_assert(Names.size() == Control::Levels + 1);
 class Extra {
 public:
     static constexpr int Late = 2, Ready = 5; ///< measurements in a row
+    static constexpr double Slow = 0.90, Even = 0.97; ///< of the wanted pictures of the game: below the one it is late
+    static constexpr int Slowly = 4;          ///< measurements: a single hitch does not end them
     static constexpr double Room = 0.90;      ///< of the time of a picture, with the pictures in between
     static constexpr double Cost = 5.0, MostCost = 15.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
 
-    /// Once per measurement of Control. Returns whether it changed.
-    bool Window(double seconds, double ms, double budget) {
+    /// Once per measurement of Control. `pace`: the game's own pictures, as part of the wanted ones. A hot phone slows
+    /// the processor first: the chip still has room then, but the pictures in between are heat (the match of 2026-12-26:
+    /// 30 pictures, then 20 to 28 for minutes with them on). Returns whether it changed.
+    bool Window(double seconds, double ms, double budget, double pace = 1.0) {
         if (!allowed) {
-            ready = ms > 0 && ms + cost <= budget * Room ? ready + 1 : 0;
+            ready = ms > 0 && ms + cost <= budget * Room && pace >= Even ? ready + 1 : 0;
             if (ready < Ready || seconds < until) {
                 return false;
             }
             allowed = true;
             since = seconds;
             before = ms;
-            late = 0;
+            late = slow = 0;
             return true;
         }
         late = ms > budget * 0.97 ? late + 1 : 0;
-        if (late < Late) {
+        slow = pace < Slow ? std::min(slow + 2, Slowly * 2) : std::max(slow - 1, 0);
+        if (late < Late && slow < Slowly * 2) {
             return false;
         }
-        cost = std::clamp(ms - before, cost, MostCost);
+        if (late >= Late) {
+            cost = std::clamp(ms - before, cost, MostCost);
+        }
         rest = seconds - since > Good ? Rest : std::min(rest * 2, LongestRest);
         until = seconds + rest;
         ready = 0;
@@ -180,7 +193,7 @@ public:
 
 private:
     bool allowed = false;
-    int late = 0, ready = 0;
+    int late = 0, ready = 0, slow = 0;
     double until = 0, since = 0, before = 0, cost = Cost, rest = Rest / 2;
 };
 
