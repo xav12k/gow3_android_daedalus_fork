@@ -35,9 +35,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,8 @@ internal object PortLinks {
         Link("TELEGRAM CHANNEL", "Xavier Gaming Emulation", "t.me/xaviergamingemulation", "https://t.me/xaviergamingemulation", R.drawable.ic_send),
         Link("TELEGRAM GROUP", "Android Ports Community", "t.me/AndroidPortsCommunity", "https://t.me/AndroidPortsCommunity", R.drawable.ic_send),
     )
+
+    const val WEBSITE = "https://volvisionmods.com"
 
     fun open(context: Context, url: String) {
         try {
@@ -90,7 +94,15 @@ internal fun CreditsScreen(onDone: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(HomeColors.night)) {
         val m = rememberHomeMetrics(maxWidth, maxHeight)
         val left = maxOf(m.of(110f), m.safeStart + 24.dp)
-        HomeArt(dim = false)
+        Image(
+            painterResource(R.drawable.wwe2k23_credits), null, Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop, alignment = Alignment.TopEnd,
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(0f to Color(0x8C0B0E1A), 0.4f to Color(0x590B0E1A), 0.58f to Color(0x000B0E1A)),
+            ),
+        )
         Column(
             Modifier.align(Alignment.CenterStart).padding(start = left).width(m.of(860f)).graphicsLayer {
                 alpha = shown.value
@@ -113,7 +125,11 @@ internal fun CreditsScreen(onDone: () -> Unit) {
             }
             Text(
                 "Updates and more games: volvisionmods.com", color = HomeColors.soft, fontSize = m.text(23f, 9.5f),
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = m.of(26f)),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .padding(top = m.of(14f))
+                    .soundClick { waiting = true; PortLinks.open(context, PortLinks.WEBSITE) }
+                    .padding(vertical = m.of(12f)),
             )
         }
         Text(
