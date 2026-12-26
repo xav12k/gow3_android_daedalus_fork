@@ -34,3 +34,20 @@ inline void Note(const char* state) {
 }
 
 } // namespace Gow3TwoThreads
+
+/// The same for the setting that the duel tries (gow3_speed_test.h): GOW3_LABEL_TRIAL is its file, none: it is not tried.
+namespace Gow3LabelTrial {
+
+inline const char* const path = std::getenv("GOW3_LABEL_TRIAL");
+
+inline bool Wanted() {
+    return path && *path;
+}
+inline void Note(const char* state) {
+    if (std::FILE* file = Wanted() ? std::fopen(path, "w") : nullptr) {
+        std::fprintf(file, "%s\n", state);
+        std::fclose(file);
+    }
+}
+
+} // namespace Gow3LabelTrial

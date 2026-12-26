@@ -58,6 +58,31 @@ sh -c '[ -z "{state}" ] || [ "$GOW3_DRAW_PIPE" = 0 ] || echo {state} > "$GOW3_DR
             self.assertEqual(play('trying', 137)[0], 'try')     # frozen in the test, closed by hand
             self.assertEqual(play('', 0)[0], '0')
 
+    def test_labels_without_waiting(self):
+        """Its trial ends with the game two times, or the game crashes with it: off until a new version."""
+        begin, end = SCRIPT.index('label_trial="$out'), SCRIPT.index('# Now and then the second thread')
+        after = SCRIPT[SCRIPT.index('# A crash (not a stop from outside'):]
+        with tempfile.TemporaryDirectory() as directory:
+            def play(state, code, version='one'):
+                script = f'''set -eu
+out={directory}; two_threads=$out/two; two_threads_for={version}
+{SCRIPT[begin:end]}
+echo "trial=${{GOW3_LABEL_TRIAL:-none}}"
+[ -z "{state}" ] || [ -z "${{GOW3_LABEL_TRIAL:-}}" ] || echo {state} > "$GOW3_LABEL_TRIAL"
+code={code}
+{after}'''
+                ran = subprocess.run(['sh', '-c', script], capture_output=True, text=True, timeout=20)
+                self.assertEqual(ran.returncode, code, ran.stderr)
+                return 'trial=none' not in ran.stdout
+            self.assertTrue(play('kept', 0))
+            self.assertTrue(play('trying', 137))  # closed while it was tried: once is nothing
+            self.assertTrue(play('trying', 137))
+            self.assertFalse(play('', 0))
+            self.assertFalse(play('', 0))
+            self.assertTrue(play('off', 139, 'two'))  # a crash without it
+            self.assertTrue(play('kept', 139, 'two'))
+            self.assertFalse(play('', 0, 'two'))
+
 
 if __name__ == '__main__':
     unittest.main()

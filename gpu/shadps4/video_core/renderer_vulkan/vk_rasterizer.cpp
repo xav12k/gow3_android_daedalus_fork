@@ -3854,9 +3854,8 @@ void Rasterizer::OnGameFrame() {
         if (changed && instance.IsFragmentShadingRateSupported()) {
             Gow3Coarse::level.store(control.Level(), std::memory_order_relaxed);
             if (++told <= 60) {
-                static constexpr std::array names{"full detail", "half", "a quarter", "an eighth, plain scaling"};
                 std::printf("Steady FPS: arena at %s (the graphics chip needed %.1f of %.1f ms)\n",
-                            names[control.Level()], control.Milliseconds(), control.Budget());
+                            Gow3Coarse::Names[control.Level()], control.Milliseconds(), control.Budget());
             }
         }
     }
@@ -3872,6 +3871,8 @@ void Rasterizer::OnGameFrame() {
         return env && env[0] == '1' && Gow3Stats::enabled;
     }();
     static Test<3> test{steps, ~0u, trial ? steps.size() : 1};
+    // Labels that the recording thread writes: this thread does not wait for them, 5 to 10 ms per picture (2026-12-26).
+    static Duel duel{"labels without waiting", base, base | Gow3Tune::AsyncLabels};
     static bool described = false;
     if (described) {
         described = scene_debug_frame = scene_targets->debug = false;
@@ -3919,6 +3920,22 @@ void Rasterizer::OnGameFrame() {
             break;
         case Action::None:
             break;
+        }
+    } else if (wanted && !trial && !duel.Done() && Gow3LabelTrial::Wanted()) {
+        static bool noted = false;
+        if (!std::exchange(noted, true)) {
+            Gow3LabelTrial::Note("trying"); // for the next start, when the game ends or stands still in between
+        }
+        Gow3Tune::active.store(
+            duel.Frame({.seconds = std::chrono::duration<double>(
+                                       std::chrono::steady_clock::now().time_since_epoch()).count(),
+                        .draws = Gow3Stats::draws.load(),
+                        .shown = Gow3Stats::flips.load(),
+                        .free_ns = Gow3Stats::gpu_idle_ns.load() + Gow3Stats::display_wait_ns.load() +
+                                   Gow3Stats::tick_wait_ns.load()}),
+            std::memory_order_relaxed);
+        if (duel.Done()) {
+            Gow3LabelTrial::Note(duel.Bits() == base ? "off" : "kept");
         }
     }
     static const SceneResolution::Size small = [] {

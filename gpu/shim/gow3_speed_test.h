@@ -182,4 +182,99 @@ private:
     double heavy_since = 0;
 };
 
+/// Two settings in turns, many times, so that both see the same scenes and the same heat. What counts is the time the
+/// command thread is busy for a draw: the pictures per second hide it when there is a limit, and the number of draws
+/// changes with every camera. The new setting stays on only when it wins clearly, and most of the pairs.
+class Duel {
+public:
+    static constexpr double Settle = 0.75, Measure = 2.25; ///< seconds of each turn
+    static constexpr unsigned Pairs = 8, MostTries = 40;
+    static constexpr double Heavy = 400; ///< draws per picture: a match, no menu and no loading
+    static constexpr double Clearly = 0.96;
+
+    struct Counters {
+        double seconds = 0;
+        std::uint64_t draws = 0, shown = 0, free_ns = 0; ///< free_ns: the command thread waits for the game, the chip or the screen
+    };
+
+    Duel(const char* name_, std::uint32_t old_, std::uint32_t new_) : name{name_}, bits{old_, new_} {}
+
+    [[nodiscard]] bool Done() const noexcept {
+        return done;
+    }
+    [[nodiscard]] std::uint32_t Bits() const noexcept {
+        return bits[turn];
+    }
+
+    /// Once per picture. Returns the setting for it.
+    std::uint32_t Frame(const Counters& now) {
+        if (done) {
+            return Bits();
+        }
+        if (!begun) {
+            begun = true;
+            from = now;
+            return Bits();
+        }
+        const double passed = now.seconds - from.seconds;
+        if (!measuring) {
+            if (passed >= Settle) {
+                measuring = true;
+                from = now;
+            }
+            return Bits();
+        }
+        if (passed < Measure) {
+            return Bits();
+        }
+        const double draws = double(now.draws - from.draws), shown = double(now.shown - from.shown);
+        const bool match = shown > 0 && draws / shown >= Heavy && passed < Measure * 2;
+        cost[turn] = match ? std::max(passed * 1e6 - double(now.free_ns - from.free_ns) / 1e3, 0.0) / draws : 0;
+        measuring = false;
+        from = now;
+        // Old, new, new, old, ...: what changes slowly hits both the same.
+        const bool second = halves++ % 2;
+        if (!second) {
+            turn ^= 1;
+            return Bits();
+        }
+        if (cost[0] > 0 && cost[1] > 0) {
+            share[pairs] = cost[1] / cost[0];
+            sum[0] += cost[0];
+            sum[1] += cost[1];
+            ++pairs;
+        }
+        if (pairs == Pairs || ++tries == MostTries) {
+            Finish();
+        }
+        return Bits();
+    }
+
+private:
+    void Finish() {
+        done = true;
+        turn = 0;
+        if (pairs < Pairs) {
+            std::printf("Speed test: %s: no match was long enough, it stays off\n", name);
+        } else {
+            std::sort(share.begin(), share.end());
+            const double middle = (share[Pairs / 2 - 1] + share[Pairs / 2]) / 2;
+            turn = middle < Clearly && share[Pairs - 3] < 1.0;
+            std::printf("Speed test: %s: %.1f us for a draw instead of %.1f, middle %.0f %%, best %.0f %%, worst %.0f %%: %s\n", name,
+                        sum[1] / pairs, sum[0] / pairs, middle * 100, share[0] * 100, share[Pairs - 1] * 100,
+                        turn ? "stays on" : "stays off");
+        }
+        std::fflush(stdout);
+    }
+
+    const char* name;
+    std::uint32_t bits[2];
+    int turn = 0;
+    bool begun = false, measuring = false, done = false;
+    unsigned halves = 0, pairs = 0, tries = 0;
+    double cost[2]{}, sum[2]{};
+    std::array<double, Pairs> share{};
+    Counters from{};
+};
+
 } // namespace Gow3SpeedTest

@@ -31,6 +31,9 @@ NEEDED = {'fp', 'asimd', 'crc32', 'atomics', 'fphp', 'asimdhp', 'asimdrdm'}  # a
 NEWER = {'flagm', 'lrcpc', 'ilrcpc', 'uscat'}  # armv8.4
 MOST_FAILURES = 2  # starts that ended at once with the translated code
 MB = 1 << 20
+# While it translates: with less free memory (MB) than this the phone soon ends the app, so one worker less goes on with the finished parts.
+SHORT, SHORT_ALONE, ENOUGH = 800, 450, 1200
+PATIENCE = float(os.environ.get('GOW3_AOT_PATIENCE', 600))  # seconds until there is enough memory again
 
 
 class NotHere(Exception):
@@ -112,13 +115,21 @@ def free_memory(meminfo):
     return int(found[1]) // 1024 if found else -1
 
 
-def compile_library(command, log_path, parent, meminfo):
-    """Runs the compiler, says how far it is, and stops it when the app is gone (the finished parts stay)."""
-    started, last_said, first = time.monotonic(), None, None
+def compile_library(command, log_path, parent, meminfo, least=0):
+    """Runs the compiler, says how far it is, and stops it when the app is gone or the memory runs short (the finished parts stay).
+    Returns its code, None when the memory ran short."""
+    started, last_said, first, short = time.monotonic(), None, None, []
     with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
                                                       start_new_session=True) as compiler:
         def watch():
+            seen = 0
             while compiler.poll() is None:
+                free = free_memory(meminfo.read_text())
+                seen = seen + 1 if 0 <= free < least else 0
+                if seen == 3:
+                    short.append(free)
+                    os.killpg(compiler.pid, signal.SIGKILL)
+                    return
                 if os.getppid() != parent:
                     os.killpg(compiler.pid, signal.SIGKILL)
                     return
@@ -142,8 +153,21 @@ def compile_library(command, log_path, parent, meminfo):
                 if last_said % 5 == 0:
                     say(f'{last_said} % after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free')
         code = compiler.wait()
+    if short and code:
+        say(f'only {short[0]} MB of memory are free after {(time.monotonic() - started) / 60:.1f} minutes, it goes on with less')
+        return None
     say(f'translated in {(time.monotonic() - started) / 60:.1f} minutes' if code == 0 else f'the translation stopped with code {code}')
     return code
+
+
+def wait_for_memory(meminfo, parent):
+    """The parts that are done stay. The phone needs a moment to put other apps away."""
+    until = time.monotonic() + PATIENCE
+    while free_memory(meminfo.read_text()) < ENOUGH:
+        if time.monotonic() >= until or os.getppid() != parent:
+            raise NotHere(f'only {free_memory(meminfo.read_text())} MB of memory are free: close other apps or restart the phone. '
+                          'The finished parts stay, the next start goes on from there')
+        time.sleep(1)
 
 
 def summary(stats, log_path):
@@ -223,11 +247,17 @@ def build(args, parent):
         shutil.copyfile(args.boot, image)
         with image.open('r+b') as stream:
             stream.write(b'BBPROBE5')
-        command = [str(args.compiler), '--boot', str(image), '--game-dir', str(args.game), '--so', str(library), '--stats', str(stats),
-                   '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--jobs', str(jobs), '--shards', str(PARTS), *FLAGS]
+        base = [str(args.compiler), '--boot', str(image), '--game-dir', str(args.game), '--so', str(library), '--stats', str(stats),
+                   '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--shards', str(PARTS), *FLAGS]
         if entries.is_file():
-            command += ['--extra-entries', str(entries)]
-        code = compile_library(command, out / 'compiler.log', parent, args.meminfo)
+            base += ['--extra-entries', str(entries)]
+        while True:
+            code = compile_library([*base, '--jobs', str(jobs)], out / 'compiler.log', parent, args.meminfo, SHORT if jobs > 1 else SHORT_ALONE)
+            if code is not None:
+                break
+            jobs = max(1, jobs - 1)
+            wait_for_memory(args.meminfo, parent)
+            say(f'it goes on, {jobs} at a time')
         running.unlink(missing_ok=True)
         if code:
             for line in (out / 'compiler.log').read_text(errors='replace').splitlines()[-15:]:

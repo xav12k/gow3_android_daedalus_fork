@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <utility>
 
@@ -23,6 +24,10 @@ constexpr std::uint32_t LongShader = 2800;
 /// The same for level 4. Menus, names and the health display have less than 150 words.
 constexpr std::uint32_t MiddleShader = 300;
 
+/// For the log, one for each level.
+constexpr std::array<const char*, 5> Names{"full detail", "half", "a quarter", "an eighth, plain scaling",
+                                           "an eighth, the wrestlers at a quarter"};
+
 class Control {
 public:
     static constexpr double Window = 1.0;   ///< seconds of one measurement
@@ -31,6 +36,7 @@ public:
     static constexpr double FarTooMuch = 1.25;   ///< for the last step, which one sees
     static constexpr double Slowed = 1.5;        ///< the phone has slowed the chip down: two steps at once
     static constexpr double Plenty = 0.70;  ///< there is room: detail comes back
+    static constexpr double PlentyLast = 0.90; ///< the same for the last step: it looks worst and saves least, so it goes first
     static constexpr double Settle = 0.5;   ///< after a change the pictures in flight still have the old level
     static constexpr int Levels = 4;
 
@@ -82,7 +88,7 @@ public:
             settling = true;
             return true;
         }
-        if (level && ms < budget * Plenty) {
+        if (level && ms < budget * (level == Levels ? PlentyLast : Plenty)) {
             quiet += Window;
             if (quiet >= patience) {
                 quiet = 0;
@@ -127,6 +133,8 @@ private:
     std::uint64_t first_ns = 0;
     double start = 0, quiet = 0, patience = Patience, since_drop = 1e9, last_ms = 0, last_budget = 0;
 };
+
+static_assert(Names.size() == Control::Levels + 1);
 
 /// Whether there is room for the pictures in between (frame generation, motion_pass.h). They cost the chip some
 /// milliseconds, and a chip that is late already makes the game slower with them (the match of 2026-12-26: 41 ms of

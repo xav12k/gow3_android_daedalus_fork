@@ -26,6 +26,7 @@ struct Phone {
 };
 
 int main() {
+    for (const char* name : Gow3Coarse::Names) assert(name && *name);
     { // The match of 2026-12-25: 34.5 ms of 33.3. One step is enough, and it stays: no back and forth.
         Phone p;
         p.Play(60, 34.5, 30);
@@ -84,6 +85,8 @@ int main() {
         assert(p.control.Level() == 4);
         p.Play(60, 90, 30);
         assert(p.control.Level() == 4 && p.changes == 3);
+        p.Play(12, 50, 30); // still slow, but not that much: the wrestlers are sharp again, the arena is not
+        assert(p.control.Level() == 3);
         p.Play(60, 30, 30); // cooler again
         assert(p.control.Level() <= 1);
     }

@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -99,6 +100,40 @@ class OnThePhone(unittest.TestCase):
 
     def test_workers(self):
         self.assertEqual([native_code.workers(f'MemAvailable: {mb * 1024} kB\n', 4) for mb in (1300, 2000, 2300, 3500, 9000)], [1, 1, 2, 3, 3])
+
+    def test_with_little_memory_it_goes_on_with_fewer_workers(self):
+        slow = COMPILER.replace("print('BBR-PROGRESS", """f = a['--so'] + '.runs'
+n = open(f).read().split() if os.path.exists(f) else []
+open(f, 'w').write(' '.join(n + [a['--jobs']]))
+if len(n) < 2:
+    import time
+    open('%s/meminfo', 'w').write('MemAvailable: 300000 kB\\n'); time.sleep(30)
+print('BBR-PROGRESS""" % self.folder, 1)
+        self.write('compiler', slow.encode()).chmod(0o755)
+        self.write('meminfo', b'MemAvailable: 9000000 kB\n')
+        done = threading.Event()
+        def phone():  # puts other apps away after a moment
+            while not done.wait(3):
+                self.write('meminfo', b'MemAvailable: 1500000 kB\n')
+        helper = threading.Thread(target=phone)
+        helper.start()
+        result = self.run_script()
+        done.set()
+        helper.join()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        jobs = [int(x) for x in (self.out / 'game.so.runs').read_text().split()]
+        self.assertEqual(len(jobs), 3, result.stderr)
+        self.assertEqual(jobs[1:], [max(1, jobs[0] - 1), max(1, jobs[0] - 2)])
+        self.assertIn('it goes on with less', result.stderr)
+
+    def test_memory_that_stays_short_ends_it_and_keeps_the_parts(self):
+        self.write('compiler', ("#!%s\nimport time\nopen('%s/meminfo', 'w').write('MemAvailable: 300000 kB\\n')\ntime.sleep(30)\n"
+                                % (sys.executable, self.folder)).encode()).chmod(0o755)
+        os.environ['GOW3_AOT_PATIENCE'] = '2'
+        self.addCleanup(os.environ.pop, 'GOW3_AOT_PATIENCE')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('the next start goes on', result.stderr)
 
     def test_a_missing_place_is_added_once(self):
         self.run_script()

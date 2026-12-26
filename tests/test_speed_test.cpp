@@ -83,5 +83,32 @@ int main() {
     Run stopped;
     for (int i = 0; i < 100; ++i) { stopped.now.seconds += 1; stopped.test.Frame(stopped.now); }
     assert(stopped.test.Bits() == 0 && !stopped.test.Done());
+    // Two settings in turns: scenes change, the phone gets slower, and the pictures per second hide everything.
+    const auto duel = [](double gain, double noise, bool match, double* length = nullptr) {
+        Duel d{"made up", 5, 7};
+        Duel::Counters c;
+        const double begin = c.seconds;
+        unsigned seed = 7;
+        for (int i = 0; i < 20000 && !d.Done(); ++i) {
+            seed = seed * 1103515245u + 12345u;
+            const double draws = match ? 700 + 300 * ((i / 200) % 2) : 90, late = 1 + i / 20000.0;
+            const double jitter = 1 + noise * (double(seed >> 16 & 1023) / 511.5 - 1) + noise * (((i / 170) % 3) - 1);
+            const double busy = draws * 25e3 * late * jitter * (d.Bits() == 7 ? gain : 1.0);
+            c.seconds += std::max(busy / 1e9, 1.0 / 30);
+            c.shown += 1;
+            c.draws += std::uint64_t(draws);
+            c.free_ns += std::uint64_t(std::max(33.3e6 - busy, 0.0));
+            d.Frame(c);
+        }
+        if (length) *length = c.seconds - begin;
+        assert(d.Done());
+        return d.Bits();
+    };
+    double length = 0;
+    assert(duel(0.80, 0.03, true, &length) == 7 && length < 60);
+    assert(duel(1.00, 0.03, true) == 5);
+    assert(duel(0.99, 0.10, true) == 5);
+    assert(duel(1.20, 0.03, true) == 5);
+    assert(duel(0.50, 0.03, false) == 5); // menus only: nothing changes
     std::puts("speed test ok");
 }
