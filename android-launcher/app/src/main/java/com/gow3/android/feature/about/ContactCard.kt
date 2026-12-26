@@ -20,13 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.gow3.android.R
 import com.gow3.android.ui.components.ActionButton
+import com.gow3.android.feature.home.PortLinks
 import com.gow3.android.ui.components.LauncherColors
 
 private const val PORT_AUTHOR = "Shadow Xavier"
@@ -56,7 +56,6 @@ internal fun ContactCard() {
         Text(
             stringResource(R.string.contact_title),
             color = LauncherColors.gold,
-            fontFamily = FontFamily.Serif,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.8.sp
@@ -64,6 +63,11 @@ internal fun ContactCard() {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             ContactRow(context.getString(R.string.wwe_port_author), PORT_AUTHOR, context.getString(R.string.contact_open)) {
                 openUrl(context, PORT_URL)
+            }
+            PortLinks.all.forEach { link ->
+                ContactRow(link.kind, "${link.name} · ${link.shown}", context.getString(R.string.contact_open)) {
+                    PortLinks.open(context, link.url)
+                }
             }
             ContactRow(context.getString(R.string.contact_author_label), AUTHOR)
             ContactRow(context.getString(R.string.contact_base_label), "zFitness/gow3_android", context.getString(R.string.contact_open)) {

@@ -1,5 +1,8 @@
 package com.gow3.android.feature.home
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import com.gow3.android.ui.components.soundClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,14 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,14 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,20 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.gow3.android.data.LaunchParam
 import com.gow3.android.data.LaunchParams
 
-/** Colours of the in-game style settings page: light grey, dark ink, pink selection. */
-internal object SettingsColors {
-    val page = Color(0xFFF1ECE0)
-    val pageDark = Color(0xFFE2D8C2)
-    val header = Color(0xFFF6F6F7)
-    val row = Color(0xFFFFFFFF)
-    val line = Color(0xFF2A2A30)
-    val ink = Color(0xFF1A1204)
-    val muted = Color(0xFF6C6C75)
-    val faint = Color(0xFFB4B4BC)
-    val pink = Color(0xFF9A6200) // the accent: dark gold in this design
-}
-
-/** Which row of a settings list is selected (thick pink border). */
+/** Which row of a settings list is selected (gold border). */
 internal class RowFocus(initial: String?) {
     var id by mutableStateOf(initial)
 }
@@ -69,114 +51,79 @@ internal class RowFocus(initial: String?) {
 internal fun rememberRowFocus(initial: String?) = remember { RowFocus(initial) }
 
 // ---------------------------------------------------------------------------------------------
-// Frame: header with L1/R1 badges, centred tabs with a pink underline, close button, watermark.
+// Frame: the side menu of the home screen, a title with a gold line, L1/R1 and a close button.
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 internal fun SettingsFrame(
-    tabs: List<String>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
+    entries: List<HomeEntry>,
+    active: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     onClose: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(SettingsColors.page, SettingsColors.pageDark))),
-    ) {
-        Text(
-            "SETTINGS",
-            color = Color(0x16000000),
-            fontSize = 120.sp,
-            fontWeight = FontWeight.Black,
-            fontStyle = FontStyle.Italic,
-            letterSpacing = 4.sp,
-            maxLines = 1,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 0.dp),
-        )
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(HomeColors.night)) {
+        val metrics = rememberHomeMetrics(maxWidth, maxHeight)
+        HomeArt(dim = true)
+        HomeRail(metrics, entries, active)
+        Column(
+            Modifier.fillMaxSize().padding(start = metrics.contentStart + 18.dp, end = maxOf(20.dp, metrics.safeEnd + 10.dp)),
+        ) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(SettingsColors.header)
-                    .drawBehind {
-                        drawRect(
-                            SettingsColors.line.copy(alpha = 0.55f),
-                            Offset(0f, size.height - 1.dp.toPx()),
-                            Size(size.width, 1.dp.toPx()),
-                        )
-                    }
-                    .padding(horizontal = 12.dp),
+                Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Badge("L1")
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        tabs.forEachIndexed { index, label -> HeaderTab(label, index == selected) { onSelect(index) } }
-                    }
-                }
-                Badge("R1")
-                Spacer(Modifier.width(10.dp))
+                Text(
+                    entries[active].label.uppercase(), color = Color.White, fontFamily = TitleFont, fontSize = 30.sp,
+                    lineHeight = 46.sp, letterSpacing = 0.5.sp, maxLines = 1, modifier = Modifier.weight(1f),
+                )
+                Badge("L1", onPrevious)
+                Badge("R1", onNext)
+                val shape = RoundedCornerShape(10.dp)
                 Box(
                     Modifier
-                        .size(34.dp)
-                        .border(2.dp, SettingsColors.ink, RoundedCornerShape(3.dp))
-                        .clip(RoundedCornerShape(3.dp))
-                        .clickable(onClick = onClose),
+                        .size(38.dp)
+                        .clip(shape)
+                        .background(HomeColors.gold.copy(alpha = 0.14f))
+                        .border(1.dp, HomeColors.gold.copy(alpha = 0.6f), shape)
+                        .soundClick(onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("✕", color = SettingsColors.ink, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                    Text("✕", color = HomeColors.gold, fontSize = 16.sp, fontWeight = FontWeight.Black)
                 }
             }
+            GoldLine(Modifier.fillMaxWidth(0.8f).height(3.dp))
             Box(Modifier.weight(1f).fillMaxWidth(), content = content)
         }
     }
 }
 
 @Composable
-private fun Badge(text: String) {
+private fun Badge(text: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(SettingsColors.ink)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .clip(shape)
+            .border(1.dp, HomeColors.soft.copy(alpha = 0.4f), shape)
+            .soundClick(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+        Text(text, color = HomeColors.soft, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Black)
     }
 }
 
+/** A dark card for the pages that bring their own content (driver, extras). */
 @Composable
-private fun HeaderTab(label: String, active: Boolean, onClick: () -> Unit) {
+internal fun SettingsPanel(content: @Composable BoxScope.() -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
     Box(
-        Modifier
-            .clickable(onClick = onClick)
-            .drawBehind {
-                if (active) {
-                    drawRect(
-                        SettingsColors.pink,
-                        Offset(10.dp.toPx(), size.height - 3.dp.toPx()),
-                        Size(size.width - 20.dp.toPx(), 3.dp.toPx()),
-                    )
-                }
-            }
-            .padding(horizontal = 15.dp, vertical = 17.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label.uppercase(),
-            color = if (active) SettingsColors.ink else SettingsColors.muted,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Black,
-            fontStyle = FontStyle.Italic,
-            letterSpacing = 1.sp,
-            maxLines = 1,
-        )
-    }
+        Modifier.fillMaxSize().padding(top = 12.dp, bottom = 14.dp).clip(shape).background(HomeColors.card)
+            .border(1.dp, HomeColors.hairline, shape),
+        content = content,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -189,7 +136,7 @@ internal fun SettingsList(content: @Composable ColumnScope.() -> Unit) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 24.dp),
+            .padding(top = 6.dp, bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
@@ -199,104 +146,95 @@ internal fun SettingsList(content: @Composable ColumnScope.() -> Unit) {
 internal fun SettingsHeading(text: String) {
     Text(
         text.uppercase(),
-        color = SettingsColors.pink,
+        color = HomeColors.gold,
         fontSize = 11.sp,
+        lineHeight = 14.sp,
         fontWeight = FontWeight.Black,
         letterSpacing = 2.sp,
         modifier = Modifier.padding(start = 4.dp, top = 6.dp),
     )
 }
 
+/** [stacked]: the choices get a line of their own, for rows with many of them. A tap on the row only selects it. */
 @Composable
 internal fun SettingsRow(
     id: String,
     focus: RowFocus,
     title: String,
     subtitle: String? = null,
-    onTap: (() -> Unit)? = null,
+    stacked: Boolean = false,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     val focused = focus.id == id
-    val shape = RoundedCornerShape(3.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (focused) Modifier.shadow(12.dp, shape, ambientColor = SettingsColors.pink, spotColor = SettingsColors.pink)
-                else Modifier,
-            )
-            .clip(shape)
-            .background(SettingsColors.row)
-            .border(if (focused) 3.dp else 1.dp, if (focused) SettingsColors.pink else SettingsColors.line.copy(alpha = 0.75f), shape)
-            .clickable {
-                focus.id = id
-                onTap?.invoke()
-            }
-            .heightIn(min = 54.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(Modifier.weight(0.42f)) {
+    val shape = RoundedCornerShape(14.dp)
+    val frame = Modifier
+        .fillMaxWidth()
+        .then(
+            if (focused) Modifier.shadow(12.dp, shape, ambientColor = HomeColors.gold, spotColor = HomeColors.gold)
+            else Modifier,
+        )
+        .clip(shape)
+        .background(if (focused) Color(0xFF161C34) else HomeColors.card)
+        .border(if (focused) 2.dp else 1.dp, if (focused) HomeColors.gold else HomeColors.hairline, shape)
+        .clickable { focus.id = id }
+        .heightIn(min = 54.dp)
+        .padding(horizontal = 15.dp, vertical = 10.dp)
+
+    @Composable
+    fun words(modifier: Modifier) = Column(modifier) {
+        Text(title, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2)
+        if (subtitle != null) {
             Text(
-                title.uppercase(),
-                color = SettingsColors.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Black,
-                fontStyle = FontStyle.Italic,
-                letterSpacing = 0.8.sp,
-                maxLines = 2,
+                subtitle, color = HomeColors.soft, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = if (stacked) 2 else 3,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
             )
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    color = SettingsColors.muted,
-                    fontSize = 11.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
         }
-        Box(Modifier.weight(0.58f), contentAlignment = Alignment.CenterEnd) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = trailing,
-            )
+    }
+
+    @Composable
+    fun choices() = Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = trailing,
+    )
+    if (stacked) {
+        Column(frame, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            words(Modifier.fillMaxWidth())
+            choices()
+        }
+    } else {
+        Row(frame, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            words(Modifier.weight(0.52f))
+            Box(Modifier.weight(0.48f), contentAlignment = Alignment.CenterEnd) { choices() }
         }
     }
 }
 
-/** One choice of a segmented row; the selected one is a dark box with a pink underline. */
+/** One choice of a row; the selected one is gold. */
 @Composable
 internal fun Segment(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(2.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
             .clip(shape)
             .then(
-                if (selected) Modifier.background(SettingsColors.ink)
-                else Modifier.border(1.dp, SettingsColors.faint, shape),
+                if (selected) Modifier.background(HomeColors.gold)
+                else Modifier.border(1.dp, HomeColors.soft.copy(alpha = if (enabled) 0.4f else 0.2f), shape),
             )
-            .clickable(enabled = enabled, onClick = onClick)
-            .drawBehind {
-                if (selected) {
-                    drawRect(SettingsColors.pink, Offset(0f, size.height - 3.dp.toPx()), Size(size.width, 3.dp.toPx()))
-                }
-            }
+            .soundClick(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             color = when {
-                selected -> Color.White
-                enabled -> SettingsColors.ink
-                else -> SettingsColors.faint
+                selected -> HomeColors.onGold
+                enabled -> Color(0xFFE6E9FA)
+                else -> HomeColors.soft.copy(alpha = 0.5f)
             },
             fontSize = 12.5.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -314,7 +252,7 @@ internal fun SegmentRow(
     subtitle: String? = null,
     onPick: (String) -> Unit,
 ) {
-    SettingsRow(id, focus, title, subtitle) {
+    SettingsRow(id, focus, title, subtitle, stacked = options.size > 4) {
         options.forEach { (value, label) -> Segment(label, value == current) { focus.id = id; onPick(value) } }
     }
 }
@@ -357,7 +295,7 @@ internal fun ActionRow(
 internal fun SettingsNote(text: String) {
     Text(
         text,
-        color = SettingsColors.muted,
+        color = HomeColors.soft,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),

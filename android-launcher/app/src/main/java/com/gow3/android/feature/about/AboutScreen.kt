@@ -1,5 +1,6 @@
 package com.gow3.android.feature.about
 
+import com.gow3.android.ui.components.soundClick
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,7 +75,7 @@ internal fun AboutScreen(
     }
 
     ScreenColumn {
-        Text(stringResource(R.string.about_title), color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.about_title), color = LauncherColors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.about_version_fmt, context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""), color = LauncherColors.gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(stringResource(R.string.about_description), color = LauncherColors.textMuted, fontSize = 13.sp, lineHeight = 19.sp)
         Spacer(Modifier.height(8.dp))
@@ -184,7 +184,7 @@ internal fun LanguageSetting(onChange: (String) -> Unit) {
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) LauncherColors.crimson else LauncherColors.navSurface)
                         .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), RoundedCornerShape(8.dp))
-                        .clickable { onChange(value) }
+                        .soundClick { onChange(value) }
                         .padding(vertical = 10.dp, horizontal = 8.dp),
                 )
             }

@@ -3,7 +3,6 @@ package com.gow3.android.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -28,16 +27,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object LauncherColors {
-    val backgroundTop = Color(0xFF0B0906)
-    val backgroundBottom = Color(0xFF17110A)
-    val surface = Color(0xFF1E1710)
-    val navSurface = Color(0xFF2C2216)
-    val textPrimary = Color(0xFFFFF8E8)
-    val textMuted = Color(0xFFBFB196)
-    val gold = Color(0xFFE0A92E) // outlines and accent lines
-    val crimson = Color(0xFFA06A00)
-    val onAccent = Color(0xFFFFFFFF)
-    val ready = Color(0xFF38D27A)
+    val backgroundTop = Color(0xFF0B0E1A)
+    val backgroundBottom = Color(0xFF12172C)
+    val surface = Color(0xFF171D35)
+    val navSurface = Color(0xFF20284A)
+    val textPrimary = Color(0xFFFFFFFF)
+    val textMuted = Color(0xFFA9B0CC)
+    val gold = Color(0xFFFFC233) // outlines and accent lines
+    val crimson = Color(0xFFFFC233)
+    val onAccent = Color(0xFF14100A)
+    val ready = Color(0xFF38E07A)
 }
 
 @Composable
@@ -53,7 +52,7 @@ internal fun ActionButton(label: String, primary: Boolean, modifier: Modifier = 
             .clip(RoundedCornerShape(8.dp))
             .background(if (primary) LauncherColors.crimson else LauncherColors.navSurface)
             .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .soundClick(onClick = onClick)
             .padding(vertical = 11.dp, horizontal = 8.dp),
     )
 }

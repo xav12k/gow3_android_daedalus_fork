@@ -1,9 +1,9 @@
 package com.gow3.android.feature.home
 
+import com.gow3.android.ui.components.soundClick
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,14 +58,14 @@ internal fun LaunchParameters(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text(stringResource(R.string.launch_parameters_title), color = LauncherColors.gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         if (showFolders) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(stringResource(R.string.launch_parameters_group_game), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(stringResource(R.string.launch_parameters_group_game), color = LauncherColors.gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onChooseGameFolder)
+                    .soundClick(onClick = onChooseGameFolder)
                     .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -88,7 +87,7 @@ internal fun LaunchParameters(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onChooseUpdateFolder)
+                    .soundClick(onClick = onChooseUpdateFolder)
                     .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -109,7 +108,7 @@ internal fun LaunchParameters(
         }
         groups.forEach { (titleRes, params) ->
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(context.getString(titleRes), color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text(context.getString(titleRes), color = LauncherColors.gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 params.forEach { param -> ParamRow(param, ini, save) }
             }
         }
@@ -141,7 +140,7 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
                     lineHeight = 13.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { showInfo = true }
+                        .soundClick { showInfo = true }
                         .padding(2.dp),
                 )
             }
@@ -163,7 +162,7 @@ private fun ParamRow(param: LaunchParam, values: Map<String, String>, save: (Str
                         .clip(RoundedCornerShape(8.dp))
                         .background(LauncherColors.navSurface)
                         .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.35f)), RoundedCornerShape(8.dp))
-                        .clickable { expanded = true }
+                        .soundClick { expanded = true }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -207,7 +206,7 @@ private fun ParamInfoDialog(title: String, message: String, onDismiss: () -> Uni
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(title, color = LauncherColors.gold, fontFamily = FontFamily.Serif, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+            Text(title, color = LauncherColors.gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
             Text(message, color = LauncherColors.textMuted, fontSize = 13.sp, lineHeight = 19.sp)
             Text(
                 stringResource(R.string.dialog_ok),
@@ -220,7 +219,7 @@ private fun ParamInfoDialog(title: String, message: String, onDismiss: () -> Uni
                     .clip(RoundedCornerShape(8.dp))
                     .background(LauncherColors.navSurface)
                     .border(BorderStroke(1.dp, LauncherColors.gold.copy(alpha = 0.45f)), RoundedCornerShape(8.dp))
-                    .clickable(onClick = onDismiss)
+                    .soundClick(onClick = onDismiss)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             )
         }

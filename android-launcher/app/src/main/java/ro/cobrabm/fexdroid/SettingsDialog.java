@@ -78,11 +78,13 @@ final class SettingsDialog {
     private final Activity activity;
     private final File file;
     private final Runnable restart;
+    private final android.content.Context look; // night blue and gold, like the launcher
     private final Map<String,String> values=new LinkedHashMap<>();
     private final List<String> lines=new ArrayList<>();
 
     SettingsDialog(Activity activity,File file,Runnable restart) {
         this.activity=activity; this.file=file; this.restart=restart;
+        look=new android.view.ContextThemeWrapper(activity,com.gow3.android.R.style.GameDialog);
     }
 
     private int dp(float n) { return Math.round(n*activity.getResources().getDisplayMetrics().density); }
@@ -118,18 +120,18 @@ final class SettingsDialog {
     }
 
     private TextView heading(LinearLayout box,String title) {
-        TextView t=new TextView(activity); t.setText(UiText.get(activity, title)); t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); t.setPadding(0,dp(14),0,dp(4));
+        TextView t=new TextView(look); t.setText(UiText.get(activity, title)); t.setTextSize(15);
+        t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); t.setPadding(0,dp(14),0,dp(4)); t.setTextColor(0xffffc233);
         box.addView(t); return t;
     }
     private Switch toggle(LinearLayout box,String title,boolean on) {
-        Switch s=new Switch(activity); s.setText(UiText.get(activity, title)); s.setChecked(on); s.setTextSize(15);
+        Switch s=new Switch(look); s.setText(UiText.get(activity, title)); s.setChecked(on); s.setTextSize(15);
         s.setPadding(0,dp(6),0,dp(6)); box.addView(s); return s;
     }
     private RadioGroup choices(LinearLayout box,String[] names,int selected) {
-        RadioGroup g=new RadioGroup(activity);
+        RadioGroup g=new RadioGroup(look);
         for (int i=0;i<names.length;++i) {
-            RadioButton b=new RadioButton(activity); b.setId(View.generateViewId()); b.setText(UiText.get(activity, names[i])); b.setTextSize(15);
+            RadioButton b=new RadioButton(look); b.setId(View.generateViewId()); b.setText(UiText.get(activity, names[i])); b.setTextSize(15);
             g.addView(b); if (i==selected) g.check(b.getId());
         }
         box.addView(g); return g;
@@ -182,18 +184,18 @@ final class SettingsDialog {
 
     void show() {
         load();
-        LinearLayout box=new LinearLayout(activity); box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box=new LinearLayout(look); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24),dp(4),dp(24),dp(8));
 
         heading(box,"Render resolution");
         final RadioGroup resolutions=choices(box,RESOLUTION_NAMES,
             indexOf(RESOLUTION_VALUES,canonicalResolution(get("render_resolution","720p")),5));
-        final TextView nativeNote=new TextView(activity);
+        final TextView nativeNote=new TextView(look);
         nativeNote.setText(UiText.get(activity, "Choose the game rendering resolution. Changes apply after restart."));
         nativeNote.setTextSize(13); nativeNote.setAlpha(0.7f); box.addView(nativeNote);
         final Switch expandArena=toggle(box,"Texture corruption fix","1".equals(get("expand_video_arena","1")));
         final Switch startupFix=toggle(box,"Startup black screen fix","1".equals(get("patch_startup_black_screen","1")));
-        TextView arenaNote=new TextView(activity); arenaNote.setTextSize(13); arenaNote.setAlpha(0.7f);
+        TextView arenaNote=new TextView(look); arenaNote.setTextSize(13); arenaNote.setAlpha(0.7f);
         arenaNote.setText(UiText.get(activity, "OFF keeps the original arena. Texture errors or crashes may occur, especially at higher resolutions. Requires restart."));
         box.addView(arenaNote);
         heading(box,"Anisotropic filtering");
@@ -202,8 +204,8 @@ final class SettingsDialog {
             indexOf(anisotropyValues,get("anisotropy","0"),0));
         heading(box,"Image");
         final Switch sharpen=toggle(box,"Sharpening","1".equals(get("sharpen","0")));
-        final TextView sharpLabel=new TextView(activity); sharpLabel.setTextSize(14); box.addView(sharpLabel);
-        final SeekBar sharpness=new SeekBar(activity); sharpness.setMax(100);
+        final TextView sharpLabel=new TextView(look); sharpLabel.setTextSize(14); box.addView(sharpLabel);
+        final SeekBar sharpness=new SeekBar(look); sharpness.setMax(100);
         float initial=0.5f;
         try { initial=Float.parseFloat(get("sharpness","0.5")); } catch (NumberFormatException ignored) {}
         sharpness.setProgress(Math.round(Math.max(0,Math.min(1,initial))*100));
@@ -230,7 +232,7 @@ final class SettingsDialog {
         // 速率约束；Home 页 LaunchParams.kt 的 fps_limit 同此。
         heading(box,"FPS limit");
         final RadioGroup fpsLimit=choices(box,FPS_NAMES,indexOf(FPS_VALUES,get("fps_limit","30"),0));
-        TextView fpsNote=new TextView(activity); fpsNote.setTextSize(13); fpsNote.setAlpha(0.7f);
+        TextView fpsNote=new TextView(look); fpsNote.setTextSize(13); fpsNote.setAlpha(0.7f);
         fpsNote.setText(UiText.get(activity, "Above 30 uses the community frame-rate patch (game timing follows the real frame time)."));
         box.addView(fpsNote);
 
@@ -266,7 +268,7 @@ final class SettingsDialog {
         final RadioGroup lods=choices(box,LOD_NAMES,lod);
          */
 
-        ScrollView scroll=new ScrollView(activity); scroll.addView(box);
+        ScrollView scroll=new ScrollView(look); scroll.addView(box);
         new AlertDialog.Builder(activity).setTitle(UiText.get(activity, "Graphics settings")).setView(scroll)
             .setNegativeButton(UiText.get(activity, "Cancel"),null)
             .setPositiveButton(UiText.get(activity, "Apply & restart"),(d,w) -> {
@@ -305,20 +307,20 @@ final class SettingsDialog {
      * 等启动链路把这些键翻译成补丁名（或接入 patches.json）后再放开。
     void showGame() {
         load();
-        LinearLayout box=new LinearLayout(activity); box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box=new LinearLayout(look); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24),dp(4),dp(24),dp(8));
         final Switch[] toggles=new Switch[GAME_PATCHES.length];
         for (int i=0;i<GAME_PATCHES.length;++i) {
             toggles[i]=toggle(box,GAME_PATCHES[i][1],"1".equals(get(GAME_PATCHES[i][0],GAME_PATCHES[i][3])));
-            TextView note=new TextView(activity); note.setTextSize(12); note.setAlpha(0.65f);
+            TextView note=new TextView(look); note.setTextSize(12); note.setAlpha(0.65f);
             note.setText(UiText.get(activity, GAME_PATCHES[i][2])); note.setPadding(0,0,0,dp(6));
             box.addView(note);
         }
-        TextView restartNote=new TextView(activity); restartNote.setTextSize(13); restartNote.setAlpha(0.7f);
+        TextView restartNote=new TextView(look); restartNote.setTextSize(13); restartNote.setAlpha(0.7f);
         restartNote.setText(UiText.get(activity, "These are patches to the game: Apply restarts it (unsaved progress is lost)."));
         restartNote.setPadding(0,dp(8),0,0);
         box.addView(restartNote);
-        ScrollView scroll=new ScrollView(activity); scroll.addView(box);
+        ScrollView scroll=new ScrollView(look); scroll.addView(box);
         new AlertDialog.Builder(activity).setTitle(UiText.get(activity, "Game settings")).setView(scroll)
             .setNegativeButton(UiText.get(activity, "Cancel"),null)
             .setPositiveButton(UiText.get(activity, "Apply"),(d,w) -> {
@@ -343,20 +345,20 @@ final class SettingsDialog {
      * 要接回来的前提是 probe.c 接上 JIT 的 hook 路径（guest_cpu_hook，注释标为 not yet wired）。
     void showCheats() {
         load();
-        LinearLayout box=new LinearLayout(activity); box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box=new LinearLayout(look); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24),dp(4),dp(24),dp(8));
         final Switch[] toggles=new Switch[CHEATS.length];
         for (int i=0;i<CHEATS.length;++i) {
             toggles[i]=toggle(box,CHEATS[i][1],"1".equals(get(CHEATS[i][0],CHEATS[i][3])));
-            TextView note=new TextView(activity); note.setTextSize(12); note.setAlpha(0.65f);
+            TextView note=new TextView(look); note.setTextSize(12); note.setAlpha(0.65f);
             note.setText(UiText.get(activity, CHEATS[i][2])); note.setPadding(0,0,0,dp(6));
             box.addView(note);
         }
-        TextView restartNote=new TextView(activity); restartNote.setTextSize(13); restartNote.setAlpha(0.7f);
+        TextView restartNote=new TextView(look); restartNote.setTextSize(13); restartNote.setAlpha(0.7f);
         restartNote.setText(UiText.get(activity, "For WWE 2K23 1.09 offline play. They switch at once, while you play."));
         restartNote.setPadding(0,dp(8),0,0);
         box.addView(restartNote);
-        ScrollView scroll=new ScrollView(activity); scroll.addView(box);
+        ScrollView scroll=new ScrollView(look); scroll.addView(box);
         new AlertDialog.Builder(activity).setTitle(UiText.get(activity, "Cheats")).setView(scroll)
             .setNegativeButton(UiText.get(activity, "Cancel"),null)
             .setPositiveButton(UiText.get(activity, "Apply"),(d,w) -> {

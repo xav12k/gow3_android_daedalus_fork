@@ -183,7 +183,7 @@ final class TouchControllerOverlay extends View {
 
     // Black glass pad look: glossy black round buttons, thin white symbols, purple stick rings.
     private static final int BODY=0xdd0c0c0f,RIM=0xff3a3a42,LIT=0xff4a4a54,DRAG=0xff6b6b78;
-    private static final int WHITE=0xfff2f2f2,GREY=0xff8b8b94,PURPLE=0xff9a45ff;
+    private static final int WHITE=0xfff2f2f2,GREY=0xff8b8b94,ACCENT=0xffffc233;
     private final Path path=new Path();
 
     private boolean lit(String name) {
@@ -267,7 +267,7 @@ final class TouchControllerOverlay extends View {
         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(RIM);
         c.drawRoundRect(cx-half,cy-half,cx+half,cy+half,34,34,paint);
         chevron(c,"up"); chevron(c,"left"); chevron(c,"right"); chevron(c,"down");
-        paint.setStyle(Paint.Style.FILL); paint.setColor(PURPLE);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(ACCENT);
         c.drawCircle(cx,cy,6,paint);
     }
     private boolean name_dragged_dpad() {
@@ -277,7 +277,7 @@ final class TouchControllerOverlay extends View {
         PointF center=center(name);
         paint.setStyle(Paint.Style.FILL); paint.setColor(name.equals(dragged) ? DRAG : BODY);
         c.drawCircle(center.x,center.y,57,paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setColor(PURPLE); paint.setStrokeWidth(6);
+        paint.setStyle(Paint.Style.STROKE); paint.setColor(ACCENT); paint.setStrokeWidth(6);
         c.drawCircle(center.x,center.y,52,paint);
         float knobX=center.x,knobY=center.y;
         for (int i=0;i<controls.size();i++) {
@@ -309,7 +309,7 @@ final class TouchControllerOverlay extends View {
         if (editing) {
             paint.setStyle(Paint.Style.FILL); paint.setColor(0xcc15171d);
             c.drawRoundRect(548,9,732,62,13,13,paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(PURPLE);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(2); paint.setColor(ACCENT);
             c.drawRoundRect(548,9,732,62,13,13,paint);
             label(c,"DONE",640,36,20);
         }

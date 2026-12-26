@@ -5,18 +5,22 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import com.gow3.android.feature.home.BeltPlate
+import com.gow3.android.feature.home.HomeEntry
+import com.gow3.android.feature.home.CreditsScreen
+import com.gow3.android.feature.home.SegmentRow
+import com.gow3.android.feature.home.SettingsPanel
+import com.gow3.android.feature.home.rememberRowFocus
+import androidx.compose.ui.platform.LocalContext
+import ro.cobrabm.fexdroid.UiSound
 import com.gow3.android.feature.home.SettingsFrame
 import com.gow3.android.feature.home.SettingsHeading
 import com.gow3.android.feature.home.SettingsList
 import com.gow3.android.feature.home.SettingsNote
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +37,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.gow3.android.R
@@ -73,6 +75,8 @@ internal fun LauncherScreen(
     saves: SaveManager,
     logs: LogManager,
     onChangeLanguage: (String) -> Unit,
+    credits: Boolean,
+    onCreditsDone: () -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -80,33 +84,46 @@ internal fun LauncherScreen(
     BackHandler(enabled = settingsOpen) { settingsOpen = false; selectedTab = 0 }
 
     @Composable
-    fun home(section: HomeSection, plates: List<BeltPlate> = emptyList()) = HomeScreen(
+    fun home(section: HomeSection, entries: List<HomeEntry> = emptyList()) = HomeScreen(
         section, onStartGame, onChooseGameFolder, onChooseUpdateFolder, onInstallBasePkg,
-        onInstallUpdatePkg, onRepairFromPkg, onCheckPkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, plates,
+        onInstallUpdatePkg, onRepairFromPkg, onCheckPkg, pkgInstallBusy, pkgInstallMessage, pkgGeneration, entries,
     )
 
+    if (credits) {
+        CreditsScreen(onCreditsDone)
+        return
+    }
+
+    // The side menu, the same on the home screen and on every page.
+    val entries = LauncherTab.entries.filter { it != LauncherTab.PLAY }.mapIndexed { index, entry ->
+        HomeEntry(if (entry == LauncherTab.DRIVER) "Driver" else stringResource(entry.labelRes), MenuIcons[index]) {
+            selectedTab = entry.ordinal
+            settingsOpen = true
+        }
+    }
+    fun turn(step: Int) {
+        // PLAY (the home screen) is not a page of its own here: go around it.
+        selectedTab = (selectedTab - 1 + step + entries.size) % entries.size + 1
+    }
+
     if (settingsOpen && tab != LauncherTab.PLAY) {
-        // Full-screen light grey page, like the game's own settings menu.
-        val tabNames = LauncherTab.entries.map { if (it == LauncherTab.DRIVER) "Driver" else stringResource(it.labelRes) }
         val keyFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
         Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             // Gamepad: L1/R1 change tab, B closes.
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             when (event.key) {
-                Key.ButtonL1 -> { selectedTab = (selectedTab + LauncherTab.entries.size - 1) % LauncherTab.entries.size; true }
-                Key.ButtonR1 -> { selectedTab = (selectedTab + 1) % LauncherTab.entries.size; true }
+                Key.ButtonL1 -> { turn(-1); true }
+                Key.ButtonR1 -> { turn(1); true }
                 Key.ButtonB -> { settingsOpen = false; selectedTab = 0; true }
                 else -> false
             }
         }.focusRequester(keyFocus).focusable()) {
             SettingsFrame(
-                tabs = tabNames,
-                selected = selectedTab,
-                onSelect = {
-                    selectedTab = it
-                    if (it == LauncherTab.PLAY.ordinal) settingsOpen = false
-                },
+                entries = entries,
+                active = selectedTab - 1,
+                onPrevious = { turn(-1) },
+                onNext = { turn(1) },
                 onClose = { settingsOpen = false; selectedTab = 0 },
             ) {
                 when (tab) {
@@ -116,32 +133,33 @@ internal fun LauncherScreen(
                     LauncherTab.AUDIO -> SettingsList {
                         SettingsHeading("Sound")
                         SettingsNote(stringResource(R.string.wwe_audio_note))
+                        SettingsHeading("Launcher")
+                        val context = LocalContext.current
+                        val focus = rememberRowFocus("ui_sounds")
+                        var sounds by remember { mutableStateOf(UiSound.enabled(context)) }
+                        SegmentRow(
+                            "ui_sounds", focus, "Button sounds", listOf("1" to "On", "0" to "Off"), if (sounds) "1" else "0",
+                            "A click on every button and a ring bell on PLAY.",
+                        ) { sounds = it == "1"; UiSound.setEnabled(context, sounds) }
                     }
                     LauncherTab.CONTROLS -> SettingsList {
                         SettingsHeading("Touch controls")
                         SettingsNote(stringResource(R.string.wwe_controls_note))
                     }
                     LauncherTab.DRIVER -> home(HomeSection.DRIVER)
-                    LauncherTab.EXTRAS -> Box(
-                        Modifier.fillMaxSize().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF17110A)),
-                    ) { Extras(saves, logs, onChangeLanguage) }
+                    LauncherTab.EXTRAS -> SettingsPanel { Extras(saves, logs, onChangeLanguage) }
                 }
             }
         }
         return
     }
 
-    home(HomeSection.PLAY, LauncherTab.entries.filter { it != LauncherTab.PLAY }.mapIndexed { index, entry ->
-        BeltPlate(if (entry == LauncherTab.DRIVER) "Driver" else stringResource(entry.labelRes), PlateIcons[index]) {
-            selectedTab = entry.ordinal
-            settingsOpen = true
-        }
-    })
+    home(HomeSection.PLAY, entries)
 }
 
 /** Same order as [LauncherTab] without PLAY. */
-private val PlateIcons = listOf(
-    R.drawable.ic_folder, R.drawable.ic_tune, R.drawable.ic_sound, R.drawable.ic_gamepad, R.drawable.ic_chip, R.drawable.ic_settings,
+private val MenuIcons = listOf(
+    R.drawable.ic_folder, R.drawable.ic_sliders, R.drawable.ic_sound, R.drawable.ic_pad, R.drawable.ic_processor, R.drawable.ic_settings,
 )
 
 @Composable

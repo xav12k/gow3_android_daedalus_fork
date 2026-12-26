@@ -8,7 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +45,7 @@ internal fun ModsScreen() {
     LaunchedEffect(config) { ini = withContext(Dispatchers.IO) { Gow3Ini.read(config) } }
     ScreenColumn {
         Text(stringResource(R.string.nav_mods), color = LauncherColors.textPrimary,
-            fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.wwe_locked_note), color = LauncherColors.gold, fontSize = 13.sp)
         Text(stringResource(R.string.patch_next_launch), color = LauncherColors.textMuted, fontSize = 13.sp)
         Text(stringResource(R.string.patch_effect_note), color = LauncherColors.textMuted, fontSize = 12.sp)

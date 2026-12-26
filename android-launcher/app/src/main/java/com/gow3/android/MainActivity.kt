@@ -10,6 +10,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.gow3.android.data.GameFolderManager
 import com.gow3.android.data.LanguageManager
 import com.gow3.android.data.LogManager
@@ -18,7 +20,6 @@ import com.gow3.android.data.PkgInstallManager
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.gow3.android.ui.LauncherScreen
-import com.gow3.android.ui.components.LauncherColors
 import com.gow3.android.ui.theme.Gow3LauncherTheme
 
 class MainActivity : ComponentActivity() {
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
     private val pkgBusy = mutableStateOf(false)
     private val pkgMessage = mutableStateOf<String?>(null)
     private val pkgGeneration = mutableIntStateOf(0)
+    private val credits = mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(applyLanguage(newBase))
@@ -46,10 +48,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = LauncherColors.backgroundTop.toArgbCompat()
-        window.navigationBarColor = LauncherColors.backgroundBottom.toArgbCompat()
-        window.decorView.systemUiVisibility = 0 // dark bars: light icons on the dark launcher
+        fullScreen()
+        ro.cobrabm.fexdroid.UiSound.prepare(this)
 
         gameFolderManager = GameFolderManager(this)
         saveManager = SaveManager(this)
@@ -66,7 +66,8 @@ class MainActivity : ComponentActivity() {
                         if (!hasStoragePermission()) {
                             ensureInitialStorage()
                         } else if (gameFolderManager.hasGameFolder()) {
-                            startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
+                            ro.cobrabm.fexdroid.UiSound.bell(this)
+                            credits.value = true
                         } else {
                             android.widget.Toast.makeText(this, getString(R.string.wwe_missing), android.widget.Toast.LENGTH_LONG).show()
                         }
@@ -86,6 +87,11 @@ class MainActivity : ComponentActivity() {
                         LanguageManager.set(this, value)
                         recreate()
                     },
+                    credits = credits.value,
+                    onCreditsDone = {
+                        credits.value = false
+                        startActivity(Intent(this, ro.cobrabm.fexdroid.GameActivity::class.java))
+                    },
                 )
             }
         }
@@ -99,6 +105,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The picture goes from edge to edge; the bars come back for a moment with a swipe from the edge. */
+    private fun fullScreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) fullScreen() // a dialog or the keyboard brings them back
     }
 
     private fun hasStoragePermission(): Boolean =
@@ -154,11 +174,3 @@ class MainActivity : ComponentActivity() {
         gameFolderManager.onFolderResult(requestCode, resultCode, data)
     }
 }
-
-private fun androidx.compose.ui.graphics.Color.toArgbCompat(): Int =
-    android.graphics.Color.argb(
-        (alpha * 255).toInt(),
-        (red * 255).toInt(),
-        (green * 255).toInt(),
-        (blue * 255).toInt(),
-    )

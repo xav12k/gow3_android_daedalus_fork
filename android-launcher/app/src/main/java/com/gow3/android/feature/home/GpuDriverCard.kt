@@ -1,11 +1,11 @@
 package com.gow3.android.feature.home
 
+import com.gow3.android.ui.components.soundClick
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,13 +77,14 @@ internal fun GpuDriverCard() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.gpu_driver_title), color = LauncherColors.gold,
-            fontFamily = FontFamily.Serif, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Column {
             Text(label, color = LauncherColors.textPrimary, fontSize = 14.sp,
-                modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) { expanded = true }.padding(vertical = 8.dp))
+                modifier = Modifier.fillMaxWidth().soundClick(enabled = !busy) { expanded = true }.padding(vertical = 8.dp))
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 choices.forEach { (value, name) ->
                     DropdownMenuItem(text = { Text(if (value == selected) "✓ $name" else name) }, onClick = {
+                        ro.cobrabm.fexdroid.UiSound.tap(context)
                         expanded = false
                         try { GpuDriverManager.select(context, value); selected = value }
                         catch (ex: Exception) { error = GpuDriverManager.error(context, ex) }
@@ -95,6 +95,7 @@ internal fun GpuDriverCard() {
         Text(stringResource(R.string.gpu_driver_hint), color = LauncherColors.textMuted, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = !busy, onClick = {
+                ro.cobrabm.fexdroid.UiSound.tap(context)
                 try { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
                 catch (ex: Exception) { error = GpuDriverManager.error(context, ex) }
             }) { Text(stringResource(if (busy) R.string.gpu_driver_importing else R.string.gpu_driver_import), color = LauncherColors.gold) }

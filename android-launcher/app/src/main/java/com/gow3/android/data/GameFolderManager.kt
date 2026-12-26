@@ -203,21 +203,21 @@ internal class GameFolderManager(private val activity: Activity) {
         val panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(22), dp(24), dp(24))
-            background = roundedBackground(0xfffbf5e8.toInt(), 0xffa8321f.toInt(), 6)
+            background = roundedBackground(0xff12172c.toInt(), 0xffffc233.toInt(), 18)
         }
         val eyebrow = TextView(activity).apply {
             text = if (isUpdate) activity.getString(R.string.folder_eyebrow_update)
             else activity.getString(R.string.folder_eyebrow_game)
             textSize = 11f
             letterSpacing = 0.18f
-            setTextColor(0xffa8321f.toInt())
+            setTextColor(0xffffc233.toInt())
         }
         val title = TextView(activity).apply {
             text = if (isUpdate) activity.getString(R.string.folder_title_update)
             else activity.getString(R.string.folder_title_game)
             textSize = 22f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xff2a1a14.toInt())
+            setTextColor(0xffffffff.toInt())
             setPadding(0, dp(7), 0, 0)
         }
         val message = TextView(activity).apply {
@@ -228,7 +228,7 @@ internal class GameFolderManager(private val activity: Activity) {
                 activity.getString(R.string.folder_message_game) +
                     (if (current != null) activity.getString(R.string.folder_current_selection_fmt, current) else "")
             textSize = 14f
-            setTextColor(0xff6e564a.toInt())
+            setTextColor(0xffa9b0cc.toInt())
             setLineSpacing(0f, 1.15f)
             setPadding(0, dp(12), 0, dp(20))
         }
@@ -239,8 +239,8 @@ internal class GameFolderManager(private val activity: Activity) {
             textSize = 13f
             letterSpacing = 0.08f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xfffbf5e8.toInt())
-            background = roundedBackground(0xffb3241b.toInt(), 0xff2a1a14.toInt(), 2)
+            setTextColor(0xff14100a.toInt())
+            background = roundedBackground(0xffffc233.toInt(), 0xffffc233.toInt(), 10)
             setPadding(0, dp(15), 0, dp(15))
             isFocusable = true
         }
@@ -253,6 +253,7 @@ internal class GameFolderManager(private val activity: Activity) {
         // 因此允许玩家在不做任何修改的情况下退出。
         val dialog = AlertDialog.Builder(activity).setView(panel).setCancelable(true).create()
         choose.setOnClickListener {
+            ro.cobrabm.fexdroid.UiSound.tap(activity)
             dialog.dismiss()
             try {
                 activity.startActivityForResult(

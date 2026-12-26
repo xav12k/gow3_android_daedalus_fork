@@ -4,9 +4,20 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">#08090C</item>
         <item name="android:windowFullscreen">true</item>
-        <item name="android:colorAccent">#C6AD76</item>
+        <item name="android:colorAccent">#FFC233</item>
         <item name="android:statusBarColor">#000000</item>
         <item name="android:navigationBarColor">#000000</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/GameDialog</item>
+    </style>
+    <!-- Every window with buttons, in the launcher and in the game. -->
+    <style name="GameDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFC233</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#A9B0CC</item>
+        <item name="android:colorControlNormal">#A9B0CC</item>
+        <item name="android:colorControlActivated">#FFC233</item>
+        <item name="android:colorControlHighlight">#40FFC233</item>
     </style>
 </resources>

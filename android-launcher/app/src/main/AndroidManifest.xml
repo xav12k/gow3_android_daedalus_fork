@@ -28,6 +28,7 @@
             android:resource="@xml/game_mode_config" />
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.Gow3Launcher"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|density">

@@ -201,7 +201,7 @@ public final class GameActivity extends Activity {
                 XInput.button(1,false);
             return true;
         });
-        status=text("Starting WWE 2K23…",18,0xffc6ad76); status.setGravity(Gravity.CENTER);
+        status=text("Starting WWE 2K23…",18,0xffffc233); status.setGravity(Gravity.CENTER);
         screen.addView(status,frame(-1,-1,Gravity.CENTER));
         status.setClickable(false);
 
@@ -210,7 +210,7 @@ public final class GameActivity extends Activity {
         screen.addView(controllerOverlay,frame(-1,-1,Gravity.CENTER));
 
         handle=new View(this);
-        GradientDrawable grip=new GradientDrawable(); grip.setColor(0x80c6ad76); grip.setCornerRadius(dp(4));
+        GradientDrawable grip=new GradientDrawable(); grip.setColor(0x99ffc233); grip.setCornerRadius(dp(4));
         handle.setBackground(grip); handle.setContentDescription("Open game menu");
         screen.addView(handle,frame(dp(4),dp(44),Gravity.LEFT|Gravity.CENTER_VERTICAL));
         handle.setOnClickListener(v -> openDrawer());
@@ -219,26 +219,32 @@ public final class GameActivity extends Activity {
         scrim.setVisibility(View.GONE); scrim.setOnClickListener(v -> closeDrawer());
         screen.addView(scrim,frame(-1,-1,Gravity.FILL));
 
+        // The game menu: night blue and gold with the logo on top, like the launcher.
         drawer=new LinearLayout(this); drawer.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable panel=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xff1b1d24,0xff121318});
+            new int[]{0xff141a32,0xff0a0d18});
+        float round=dp(22);
+        panel.setCornerRadii(new float[]{0,0,round,round,round,round,0,0});
+        panel.setStroke(dp(1),0x73ffc233);
         drawer.setBackground(panel);
         drawer.setElevation(dp(16)); drawer.setVisibility(View.GONE);
         drawerItems=new LinearLayout(this); drawerItems.setOrientation(LinearLayout.VERTICAL);
-        drawerItems.setPadding(dp(14),dp(20),dp(14),dp(16));
+        drawerItems.setPadding(dp(14),dp(18),dp(14),dp(16));
         android.widget.ScrollView drawerScroll=new android.widget.ScrollView(this);
-        drawerScroll.setFillViewport(false);
+        drawerScroll.setFillViewport(false); drawerScroll.setVerticalScrollBarEnabled(false);
         drawerScroll.addView(drawerItems);
-        // A thin gold edge on the game side.
-        LinearLayout body=new LinearLayout(this);
-        body.addView(drawerScroll,new LinearLayout.LayoutParams(0,-1,1));
-        View edge=new View(this); edge.setBackgroundColor(0x55c6ad76);
-        body.addView(edge,new LinearLayout.LayoutParams(dp(1),-1));
-        drawer.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        drawer.addView(drawerScroll,new LinearLayout.LayoutParams(-1,0,1));
 
-        TextView hint=text("Swipe left or press A to return",12,0xff8e9097);
-        hint.setPadding(dp(10),dp(2),0,dp(6));
-        drawerItems.addView(hint,new LinearLayout.LayoutParams(-1,-2));
+        android.widget.ImageView logo=new android.widget.ImageView(this);
+        logo.setImageResource(com.gow3.android.R.drawable.wwe2k23_logo);
+        logo.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams logoAt=new LinearLayout.LayoutParams(dp(180),-2); logoAt.leftMargin=dp(8);
+        drawerItems.addView(logo,logoAt);
+        View line=new View(this);
+        line.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffffc233,0x00ffc233}));
+        LinearLayout.LayoutParams lineAt=new LinearLayout.LayoutParams(-1,dp(3));
+        lineAt.leftMargin=dp(10); lineAt.topMargin=dp(12);
+        drawerItems.addView(line,lineAt);
 
         section("Game");
         resume=menuItem("ic_play","Resume game",null,() -> closeDrawer());
@@ -265,19 +271,19 @@ public final class GameActivity extends Activity {
         // （model_lod）在本仓库启动链路没有消费方，已在 SettingsDialog.show() 里注释掉。
         // fps_limit 的摘要取值域与 SettingsDialog.FPS_VALUES 和运行时 FPS_LIMITS
         // （30/60/120/240/0）对齐。
-        graphicsItem=menuItem("ic_tune","Graphics settings","",() -> {
+        graphicsItem=menuItem("ic_sliders","Graphics settings","",() -> {
             closeDrawer();
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).show();
         });
 
         section("Controls");
-        controllerItem=menuItem("ic_gamepad","On-screen controller","",() -> {
+        controllerItem=menuItem("ic_pad","On-screen controller","",() -> {
             boolean enabled=!controllerEnabled();
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("controller_overlay",enabled).apply();
             controllerOverlay.release();
             closeDrawer();
         });
-        swapFaceItem=menuItem("ic_gamepad","Swap Square/Triangle","",() -> {
+        swapFaceItem=menuItem("ic_pad","Swap Square/Triangle","",() -> {
             boolean enabled=!getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false);
             getSharedPreferences("gow3",MODE_PRIVATE).edit().putBoolean("swap_square_triangle",enabled).apply();
             pad.setSwapFaceButtons(enabled);
@@ -301,10 +307,14 @@ public final class GameActivity extends Activity {
         String version="";
         try { version=" "+getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
         catch (Exception ignored) {}
-        TextView about=text(getString(com.gow3.android.R.string.app_name)+version,12,0xff8e9097);
-        about.setPadding(dp(24),dp(8),dp(14),dp(14));
-        drawer.addView(about,new LinearLayout.LayoutParams(-1,-2));
-        screen.addView(drawer,frame(dp(320),-1,Gravity.LEFT));
+        View rule=new View(this); rule.setBackgroundColor(0x1affffff);
+        drawer.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));
+        LinearLayout foot=new LinearLayout(this); foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(dp(24),dp(8),dp(20),dp(12));
+        foot.addView(text(getString(com.gow3.android.R.string.app_name)+version,11,0xffa9b0cc),new LinearLayout.LayoutParams(0,-2,1));
+        foot.addView(text("Swipe left or press A to return",11,0xffa9b0cc));
+        drawer.addView(foot,new LinearLayout.LayoutParams(-1,-2));
+        screen.addView(drawer,frame(dp(340),-1,Gravity.LEFT));
         setContentView(screen);
     }
 
@@ -325,7 +335,7 @@ public final class GameActivity extends Activity {
 
     /** A small gold heading above a group of menu rows. */
     private void section(String name) {
-        TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffc6ad76);
+        TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffffc233);
         t.setLetterSpacing(0.15f); t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(10),dp(16),0,dp(6));
         drawerItems.addView(t,new LinearLayout.LayoutParams(-1,-2));
@@ -336,11 +346,12 @@ public final class GameActivity extends Activity {
     private LinearLayout menuItem(String icon,String title,String detail,Runnable action) {
         LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(10),dp(8),dp(10),dp(8));
-        row.setFocusable(true); row.setClickable(true); row.setTag(action); row.setOnClickListener(v -> ((Runnable)row.getTag()).run());
+        row.setFocusable(true); row.setClickable(true); row.setTag(action); row.setSoundEffectsEnabled(false);
+        row.setOnClickListener(v -> { UiSound.tap(this); ((Runnable)row.getTag()).run(); });
         android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
-        GradientDrawable lit=new GradientDrawable(); lit.setColor(0x33c6ad76); lit.setCornerRadius(dp(10));
-        lit.setStroke(dp(1),0x99c6ad76);
-        GradientDrawable pressed=new GradientDrawable(); pressed.setColor(0x44c6ad76); pressed.setCornerRadius(dp(10));
+        GradientDrawable lit=new GradientDrawable(); lit.setColor(0x29ffc233); lit.setCornerRadius(dp(10));
+        lit.setStroke(dp(1),0xffffc233);
+        GradientDrawable pressed=new GradientDrawable(); pressed.setColor(0x4dffc233); pressed.setCornerRadius(dp(10));
         states.addState(new int[]{android.R.attr.state_pressed},pressed);
         states.addState(new int[]{android.R.attr.state_focused},lit);
         states.addState(new int[]{},new android.graphics.drawable.ColorDrawable(0));
@@ -353,10 +364,10 @@ public final class GameActivity extends Activity {
         row.addView(image,ip);
 
         LinearLayout texts=new LinearLayout(this); texts.setOrientation(LinearLayout.VERTICAL);
-        TextView name=text(title,15,0xffe8dfc9);
+        TextView name=text(title,15,0xffffffff); name.setTypeface(Typeface.DEFAULT_BOLD);
         texts.addView(name);
         if (detail!=null) {
-            TextView second=text(detail,12,0xff8e9097); second.setTag("detail");
+            TextView second=text(detail,12,0xffa9b0cc); second.setTag("detail");
             texts.addView(second);
         }
         row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
@@ -391,14 +402,28 @@ public final class GameActivity extends Activity {
         if ("1".equals(setting("cheat_item"))) cheats.add("infinite items");
         setDetail(cheatsItem,cheats.isEmpty() ? "Off" : String.join(" · ",cheats));
          */
-        String upscaler="off".equals(setting("upscaler")) ? "No upscaling" : "FSR 3.1";
+        String size=resolutionName(setting("render_resolution"));
         String limit=setting("fps_limit");
         // 取值域与 SettingsDialog.FPS_VALUES 一致：只有 30/60/120/240 会按原值显示，0 是"不限制"，
         // 其余（键缺失、旧版遗留的 40/45）运行时 ParseFpsLimit 都当 0，所以回退显示 30。
-        setDetail(graphicsItem,upscaler+" · "+("0".equals(limit) ? "no FPS limit"
+        setDetail(graphicsItem,size+" · "+("0".equals(limit) ? "no FPS limit"
             : (limit==null || !limit.matches("20|30|60|120|240") ? "30" : limit)+" FPS limit"));
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
         setDetail(swapFaceItem,getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false) ? "On" : "Off");
+    }
+
+    /** The picture size of gow3.ini as the launcher shows it. */
+    private static String resolutionName(String value) {
+        if (value==null) return "1280x720";
+        switch (value) {
+            case "360p": return "640x360";
+            case "480p": return "832x468";
+            case "540p": return "960x540";
+            case "720p": return "1280x720";
+            case "900p": return "1600x900";
+            case "native": return "1920x1080";
+            default: return value;
+        }
     }
 
     private void openDrawer() {
@@ -409,7 +434,7 @@ public final class GameActivity extends Activity {
         handle.setVisibility(View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();
         scrim.setAlpha(0); scrim.setVisibility(View.VISIBLE); scrim.animate().alpha(1).setDuration(200).start();
-        drawer.setTranslationX(-dp(320)); drawer.setVisibility(View.VISIBLE);
+        drawer.setTranslationX(-dp(340)); drawer.setVisibility(View.VISIBLE);
         drawer.animate().translationX(0).setDuration(220).start(); resume.requestFocus();
     }
     private void closeDrawer() {
@@ -418,7 +443,7 @@ public final class GameActivity extends Activity {
         controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
         scrim.animate().cancel(); drawer.animate().cancel();
         scrim.animate().alpha(0).setDuration(180).withEndAction(() -> scrim.setVisibility(View.GONE)).start();
-        drawer.animate().translationX(-dp(320)).setDuration(200)
+        drawer.animate().translationX(-dp(340)).setDuration(200)
             .withEndAction(() -> { drawer.setVisibility(View.GONE); handle.setVisibility(View.VISIBLE); surface.requestFocus(); }).start();
         immersive();
     }
