@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // gow3: numbers for the performance overlay (gow3_overlay.cpp). A thread started once samples
-// CPU, RAM, GPU use (Windows counters) and VRAM (VK_EXT_memory_budget) twice a second;
+// CPU, RAM, GPU use (Windows counters) and VRAM (VK_EXT_memory_budget) twice a second (elsewhere from /proc and the
+// GPU clock of the renderer, RAM there is that of the whole phone);
 // a value that cannot be measured stays negative and shows as "n/a".
 
 #pragma once
@@ -35,6 +36,7 @@ struct Sample {
     std::string gpu_name;
     float gpu_percent = -1.0f, cpu_percent = -1.0f;
     double ram_used_gb = -1.0, ram_total_gb = -1.0, vram_used_gb = -1.0, vram_total_gb = -1.0;
+    float battery_celsius = 0.0f; ///< Android: from the app (GOW3_BATTERY_FILE), 0 unknown
 };
 
 /// Process CPU time over wall time on every core, 0 to 100; -1 without a wall interval.
@@ -43,6 +45,25 @@ inline float CpuPercent(uint64_t process_delta, uint64_t wall_delta, unsigned co
         return -1.0f;
     }
     return std::clamp(float(double(process_delta) * 100.0 / (double(wall_delta) * cores)), 0.0f, 100.0f);
+}
+
+/// User and system time in /proc/self/stat (clock ticks), 0 when it cannot be read. The name in it may hold anything but its end.
+inline uint64_t ProcessTicks(const std::string& stat) {
+    const size_t name_end = stat.rfind(')');
+    unsigned long long user = 0, system = 0;
+    if (name_end == std::string::npos ||
+        std::sscanf(stat.c_str() + name_end + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &user, &system) != 2) {
+        return 0;
+    }
+    return user + system;
+}
+
+/// A line of /proc/meminfo in kB, -1 when it is not there.
+inline long long Kilobytes(const std::string& meminfo, const char* name) {
+    long long value = -1;
+    const size_t at = meminfo.find(name);
+    return at != std::string::npos && std::sscanf(meminfo.c_str() + at + std::char_traits<char>::length(name), " %lld", &value) == 1
+               ? value : -1;
 }
 
 /// The overlay text for the items in `mask`: one line each, or one line when `row`.

@@ -36,6 +36,7 @@ elif [ "$turnip" = custom ]; then
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
+export GOW3_BATTERY_FILE="$base/battery.state" # for the performance meter (GameActivity.java, gow3_perf_stats.cpp)
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_READBACK_LINEAR=1

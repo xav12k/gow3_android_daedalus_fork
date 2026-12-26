@@ -60,6 +60,12 @@ internal object LaunchParams {
                 LaunchOption("300", R.string.fps_size_300)), defaultValue = "100",
         ),
         LaunchParam(
+            key = "overlay_layout", labelRes = R.string.param_fps_style,
+            groupRes = R.string.param_group_fps,
+            options = listOf(LaunchOption("0", R.string.fps_style_full),
+                LaunchOption("1", R.string.fps_style_small)), defaultValue = "0",
+        ),
+        LaunchParam(
             key = "android_fullscreen", labelRes = R.string.param_android_fullscreen,
             groupRes = R.string.param_group_display,
             options = listOf(LaunchOption("0", R.string.param_option_off),

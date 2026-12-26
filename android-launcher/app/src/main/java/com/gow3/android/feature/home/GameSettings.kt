@@ -436,7 +436,15 @@ internal fun GraphicsSettings(
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)
         ParamSegmentRow("anisotropy", "Texture filtering", ini, focus, save = saveKey)
-        ParamSegmentRow("show_fps", "FPS counter", ini, focus, save = saveKey)
+        ParamSegmentRow("show_fps", "FPS meter", ini, focus, save = saveKey)
+        ParamSegmentRow(
+            "overlay_layout", "FPS meter style", ini, focus,
+            subtitle = "Full also shows processor, graphics chip, memory and battery temperature.", save = saveKey,
+        )
+        ParamSegmentRow("overlay_corner", "FPS meter position", ini, focus, save = saveKey)
+        ParamSegmentRow(
+            "overlay_scale", "FPS meter size", ini, focus, only = setOf("75", "100", "125", "150"), save = saveKey,
+        )
         ParamSegmentRow("android_fullscreen", "Android fullscreen", ini, focus, save = saveKey)
     }
 }

@@ -160,6 +160,9 @@
     <string name="setup_folder">Selecionar pasta</string>
     <string name="param_group_fps">HUD DE FPS</string>
     <string name="param_show_fps">Mostrar FPS</string>
+    <string name="param_fps_style">Estilo do HUD de FPS</string>
+    <string name="fps_style_full">Completo</string>
+    <string name="fps_style_small">Pequeno</string>
     <string name="param_fps_position">Posição do HUD de FPS</string>
     <string name="param_fps_size">Tamanho do HUD de FPS</string>
     <string name="fps_top_left">Superior esquerdo</string>

@@ -12,6 +12,10 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+#else
+#include <cstdlib>
+#include <unistd.h>
+#include "gow3_toggles.h"
 #endif
 
 namespace Gow3PerfStats {
@@ -118,10 +122,48 @@ void Run(const Vulkan::Instance* instance) {
     }
 }
 #else
+std::string Text(const char* path) {
+    std::string text;
+    if (FILE* file = path ? std::fopen(path, "re") : nullptr) {
+        char part[2048];
+        text.assign(part, std::fread(part, 1, sizeof(part), file));
+        std::fclose(file);
+    }
+    return text;
+}
+
 void Run(const Vulkan::Instance* instance) {
+    using Clock = std::chrono::steady_clock;
+    const unsigned cores = unsigned(std::max(1L, sysconf(_SC_NPROCESSORS_CONF)));
+    const uint64_t tick_ns = 1'000'000'000ull / uint64_t(std::max(1L, sysconf(_SC_CLK_TCK)));
+    const char* battery = std::getenv("GOW3_BATTERY_FILE"); // tenths of a degree, written by the app
+    uint64_t last_process = 0, last_busy = 0;
+    Clock::time_point last{};
     while (true) {
         Sample s;
         s.gpu_name = std::string(instance->GetModelName());
+        const auto now = Clock::now();
+        const uint64_t process = ProcessTicks(Text("/proc/self/stat")) * tick_ns;
+        const uint64_t busy = Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed);
+        if (last != Clock::time_point{}) {
+            const uint64_t wall = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count());
+            if (process >= last_process && process) {
+                s.cpu_percent = CpuPercent(process - last_process, wall, cores);
+            }
+            if (busy) { // stays 0 where the renderer does not measure it
+                s.gpu_percent = CpuPercent(busy - last_busy, wall, 1);
+            }
+        }
+        last = now;
+        last_process = process;
+        last_busy = busy;
+        const std::string memory = Text("/proc/meminfo");
+        const long long total = Kilobytes(memory, "MemTotal:"), available = Kilobytes(memory, "MemAvailable:");
+        if (total > 0 && available >= 0) {
+            s.ram_total_gb = double(total) / (1024.0 * 1024.0);
+            s.ram_used_gb = double(total - available) / (1024.0 * 1024.0);
+        }
+        s.battery_celsius = float(std::atoi(Text(battery).c_str())) / 10.0f;
         {
             std::scoped_lock lock{mutex};
             latest = std::move(s);

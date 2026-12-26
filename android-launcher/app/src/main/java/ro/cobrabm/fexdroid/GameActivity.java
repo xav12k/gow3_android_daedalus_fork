@@ -805,7 +805,10 @@ public final class GameActivity extends Activity {
                         } else if (line.startsWith("AOT: not used")) translationFailed(translation);
                         else if (line.startsWith("AOT: ")) translation=line.substring(5);
                         out.println(GameLogs.withMemory(line,meminfo));
-                        if (line.startsWith("Status: ") && line.contains(" frames per second") && states++%3==0) out.println(heat());
+                        if (line.startsWith("Status: ") && line.contains(" frames per second")) {
+                            String heat=heat(); // also tells the game the battery's temperature, for its performance meter
+                            if (states++%3==0) out.println(heat);
+                        }
                         out.flush();
                     }
                     int code=launched.waitFor();
@@ -862,6 +865,8 @@ public final class GameActivity extends Activity {
             }
             if (Build.VERSION.SDK_INT>=29) level=((android.os.PowerManager)getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
         } catch (Exception ignored) { /* the line says "?" */ }
+        if (battery>0) try (java.io.FileWriter w=new java.io.FileWriter(new File(BASE,"battery.state"))) { w.write(battery+"\n"); }
+        catch (java.io.IOException ignored) { /* the meter shows no temperature */ }
         return GameLogs.heat(battery,charging,level,
             GameLogs.clocks(new File("/sys/devices/system/cpu/cpufreq"),new File("/sys/class/kgsl/kgsl-3d0")));
     }

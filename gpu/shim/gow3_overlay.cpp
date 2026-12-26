@@ -14,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #ifndef __ANDROID__
@@ -23,7 +24,9 @@
 #include "gow3_orbs.h"
 #include "gow3_actors.h"
 #include "gow3_graphics.h"
+#include "gow3_meter.h"
 #include "gow3_perf_stats.h"
+#include "gow3_toggles.h"
 #include "../../src/actor_hook.h"
 
 extern Gow3ActorSlot gow3_actor_slots[2];
@@ -57,6 +60,21 @@ asm(".section .rodata\n"
     ".global gow3_font_ttf_end\n"
     "gow3_font_ttf_end:\n"
     ".previous\n");
+#endif
+#ifdef __ANDROID__
+// Anton, the font of the launcher's titles (SIL Open Font License), for the performance meter.
+asm(".section .rodata\n"
+    ".balign 16\n"
+    ".hidden gow3_title_font_ttf\n"
+    ".global gow3_title_font_ttf\n"
+    "gow3_title_font_ttf:\n"
+    ".incbin \"" GOW3_TITLE_FONT_PATH "\"\n"
+    ".hidden gow3_title_font_ttf_end\n"
+    ".global gow3_title_font_ttf_end\n"
+    "gow3_title_font_ttf_end:\n"
+    ".previous\n");
+extern "C" const unsigned char gow3_title_font_ttf[];
+extern "C" const unsigned char gow3_title_font_ttf_end[];
 #endif
 extern "C" const unsigned char gow3_font_ttf[];
 extern "C" const unsigned char gow3_font_ttf_end[];
@@ -114,6 +132,8 @@ float base_scale = 1.0f;
 // Present rate for the FPS counter.
 std::chrono::steady_clock::time_point last_present{};
 float frame_ms_avg = 0.0f;
+Gow3Meter::History frame_times;
+ImFont* title_font = nullptr;
 
 void SetOpen(bool value) {
     if (menu_open.exchange(value) == value) {
@@ -809,8 +829,62 @@ void LoadingScreen() {
     ImGui::End();
 }
 
+/// The meter of the Android app (gow3_meter.h).
+void Meter() {
+    using Clock = std::chrono::steady_clock;
+    const auto& s = Gow3Settings::Get();
+    if (overlay_instance) {
+        Gow3PerfStats::Start(*overlay_instance);
+    }
+    // New numbers twice a second: they can be read, and the line shows what happens in between.
+    static Gow3Meter::Values v;
+    static Clock::time_point taken{};
+    static u64 pictures = 0, extra_before = 0;
+    ++pictures;
+    const auto now = Clock::now();
+    if (const double seconds = std::chrono::duration<double>(now - taken).count(); seconds >= 0.5) {
+        const auto sample = Gow3PerfStats::Latest();
+        const u64 extra = Gow3Coarse::extra_shown.load(std::memory_order_relaxed);
+        const u64 made = extra - std::exchange(extra_before, extra);
+        v.ms = frame_times.Milliseconds();
+        v.fps = v.ms > 0.0f ? 1000.0f / v.ms : 0.0f;
+        v.low = frame_times.Low();
+        // Pictures in between count when they are a real part, not for one or two at a change.
+        const bool between = made * 4 > pictures && made < pictures;
+        v.game = between ? v.fps * float(pictures - made) / float(pictures) : 0.0f;
+        unsigned rate = Gow3Rate::limit.load(std::memory_order_relaxed);
+        if (const unsigned cap = Gow3Rate::cap.load(std::memory_order_relaxed); cap && (!rate || cap < rate)) {
+            rate = cap;
+        }
+        v.target = float(rate) * (between ? 2.0f : 1.0f);
+        v.cpu = sample.cpu_percent;
+        v.gpu = sample.gpu_percent;
+        v.ram = sample.ram_total_gb > 0.0 ? float(100.0 * sample.ram_used_gb / sample.ram_total_gb) : -1.0f;
+        v.battery = sample.battery_celsius;
+        taken = now;
+        pictures = 0;
+    }
+    const bool small = s.overlay_layout == 1;
+    const float unit = base_scale * s.overlay_scale / 100.0f, pad = 8.0f * base_scale;
+    const auto anchor = Gow3Overlay::Position(s.overlay_corner);
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImVec2 size = Gow3Meter::Size(small, 1.0f);
+    // The largest sizes of the settings are for the small form: never wider than the picture.
+    const float fit = std::min(unit, (viewport->WorkSize.x - 2 * pad) / size.x);
+    size = Gow3Meter::Size(small, fit);
+    Gow3Meter::Draw(ImGui::GetBackgroundDrawList(), title_font ? title_font : ImGui::GetFont(), ImGui::GetFont(),
+                    ImVec2(viewport->WorkPos.x + pad + (viewport->WorkSize.x - 2 * pad - size.x) * anchor.x,
+                           viewport->WorkPos.y + pad + (viewport->WorkSize.y - 2 * pad - size.y) * anchor.y),
+                    fit, s.overlay_opacity / 100.0f * 0.4f + 0.55f, small, v, frame_times);
+}
+
 void FpsCounter() {
     const auto& s = Gow3Settings::Get();
+    static const bool phone = std::getenv("GOW3_ANDROID_PORT") != nullptr;
+    if (phone) {
+        Meter();
+        return;
+    }
     const std::string text = OverlayText();
     if (text.empty()) {
         return;
@@ -873,6 +947,10 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
     font_config.FontDataOwnedByAtlas = false;
     io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(gow3_font_ttf),
                                    int(gow3_font_ttf_end - gow3_font_ttf), 18.0f, &font_config);
+#ifdef __ANDROID__
+    title_font = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(gow3_title_font_ttf),
+                                                int(gow3_title_font_ttf_end - gow3_title_font_ttf), 18.0f, &font_config);
+#endif
 
     const vk::Instance vk_instance = instance.GetInstance();
     const bool functions_loaded = ImGui_ImplVulkan_LoadFunctions(
@@ -1253,6 +1331,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     last_present = now;
     if (ms > 0.0f && ms < 1000.0f) {
         frame_ms_avg = frame_ms_avg == 0.0f ? ms : frame_ms_avg * 0.95f + ms * 0.05f;
+        frame_times.Add(ms);
     }
     ConfirmRestart();
     if (!Visible()) {

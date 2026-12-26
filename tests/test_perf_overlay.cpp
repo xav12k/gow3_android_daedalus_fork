@@ -52,6 +52,11 @@ int main() {
     unknown.ram_used_gb = 2.0;
     assert(P::Format(unknown, P::Ram, true) == "RAM 2.0 GB");
 
+    assert(P::ProcessTicks("812 (a) b (c)) S 1 2 3 4 5 6 7 8 9 10 1200 340 0 0 20") == 1540);
+    assert(P::ProcessTicks("") == 0 && P::ProcessTicks("1 (x) S 1") == 0);
+    assert(P::Kilobytes("MemTotal:  7353344 kB\nMemAvailable:  770048 kB\n", "MemAvailable:") == 770048);
+    assert(P::Kilobytes("MemTotal: 1 kB\n", "MemAvailable:") == -1);
+
     const char* path = "perf-overlay-test.ini";
     {
         std::ofstream out(path);
