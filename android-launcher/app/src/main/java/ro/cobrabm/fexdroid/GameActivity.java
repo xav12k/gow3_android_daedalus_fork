@@ -783,6 +783,7 @@ public final class GameActivity extends Activity {
                         out.flush();
                     }
                     int code=launched.waitFor();
+                    main.post(() -> { if (game==null || game==launched) TranslationService.end(this); });
                     out.println("Game ended with code "+code+(code==137 ? " (stopped from outside: by the phone, or closed)" : "")
                         +" at "+new java.util.Date()); out.flush();
                     if (game==launched) {
@@ -803,10 +804,14 @@ public final class GameActivity extends Activity {
     /** The first start with ahead-of-time code: "<percent>" or "<percent> <minutes left>" from scripts/native_code.py. */
     private void translationProgress(Process from, String text) {
         String[] parts=text.trim().split(" ");
+        String left=parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This takes 20 minutes or more";
         String shown=parts[0].equals("100") ? "Starting WWE 2K23…"
             : "Translating the game for your phone: "+parts[0]+" %\n"
-                +(parts.length>1 ? "About "+parts[1]+(parts[1].equals("1") ? " minute left" : " minutes left") : "This takes about 10 to 25 minutes")
-                +"\n\nOnly needed once. Keep the app open and the charger connected.\nThe phone gets warm.";
+                +left+"\n\nOnly needed once. You can use another app, but do not close this one.\nKeep the charger connected. The phone gets warm.";
+        main.post(() -> {
+            if (destroyed || game!=from || parts[0].equals("100")) TranslationService.end(this);
+            else try { TranslationService.show(this,Integer.parseInt(parts[0]),left); } catch (NumberFormatException e) { /* no number, nothing to show */ }
+        });
         main.post(() -> { if (!destroyed && !hadError && game==from) { status.setText(shown); status.setVisibility(View.VISIBLE); } });
     }
     private void translationFailed(String reason) {
@@ -849,6 +854,7 @@ public final class GameActivity extends Activity {
     }
     @Override protected void onDestroy() {
         destroyed=true; pad.reset(); audio.stop(); main.removeCallbacksAndMessages(null);
+        TranslationService.end(this);
         if (bionicRuntime()) Gow3Present.stop(); else DisplayBridge.stop(); stopGame(); if (xvfb!=null) xvfb.destroyForcibly();
         worker.shutdownNow(); super.onDestroy();
     }

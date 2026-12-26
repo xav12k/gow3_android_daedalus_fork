@@ -480,7 +480,7 @@ internal fun GraphicsSettings(
             "native_code", focus, "Ahead-of-time code",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "native_code", "0"),
-            "Translates the whole game once (10 to 25 minutes, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
+            "Translates the whole game once (20 minutes or more, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
         ) { save("native_code", it) }
         SettingsHeading("More")
         SegmentRow(

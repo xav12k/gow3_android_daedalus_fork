@@ -89,6 +89,17 @@ class OnThePhone(unittest.TestCase):
         (self.out / 'game.so').write_bytes(b'damaged')
         self.assertIn('translating', self.run_script().stderr)
 
+    def test_after_an_end_in_between_it_takes_less_memory(self):
+        self.out.mkdir()
+        (self.out / 'running').touch()
+        text = self.run_script().stderr
+        self.assertIn('ended in between', text)
+        self.assertNotIn('3 at a time', text)
+        self.assertFalse((self.out / 'running').exists())
+
+    def test_workers(self):
+        self.assertEqual([native_code.workers(f'MemAvailable: {mb * 1024} kB\n', 4) for mb in (1300, 2000, 2300, 3500, 9000)], [1, 1, 2, 3, 3])
+
     def test_a_missing_place_is_added_once(self):
         self.run_script()
         self.write('misses.log', b'miss +0x1a2b kind=jump thread=x tid=1\npanic +0x99 kind=x\n')

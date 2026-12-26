@@ -20,7 +20,10 @@ import sys
 import threading
 import time
 
-FLAGS = ('--target', 'aarch64', '--no-callee-saved', '-O1', '--no-nice', '--progress', '--resume', '--shards', '64')
+FLAGS = ('--target', 'aarch64', '--no-callee-saved', '-O1', '--no-nice', '--progress', '--resume')
+# Many small parts take as long as few big ones, but a worker holds only one (about 0.25 GB instead of 0.85 with 64), and less is lost
+# when the phone ends the app in between.
+PARTS = 256
 STAGES = {'scan': (0, 1), 'discover': (1, 2), 'lift': (3, 2), 'compile': (5, 92), 'variants': (97, 1), 'link': (98, 1), 'json': (99, 0.5)}
 NEEDED = {'fp', 'asimd', 'crc32', 'atomics', 'fphp', 'asimdhp', 'asimdrdm'}  # armv8.2, what the translated code uses without asking
 NEWER = {'flagm', 'lrcpc', 'ilrcpc', 'uscat'}  # armv8.4
@@ -77,12 +80,12 @@ def fast_cores(root=Path('/sys/devices/system/cpu')):
 
 
 def workers(meminfo, cores):
-    """0.8 GB for each worker, and 1 GB stays free."""
+    """0.5 GB and 0.25 GB for each worker, and more than 1 GB stays free: else the phone ends the app (2026-12-26, with two times 0.85)."""
     found = re.search(r'^MemAvailable:\s*(\d+)', meminfo, re.M)
     free = int(found[1]) / 1024 if found else 2048
-    if free < 1500:
-        raise NotHere(f'only {free:.0f} MB of memory are free, 1500 are needed: close other apps or restart the phone, then start again')
-    return max(1, min(4, cores, int((free - 1000) // 800)))
+    if free < 1200:
+        raise NotHere(f'only {free:.0f} MB of memory are free, 1200 are needed: close other apps or restart the phone, then start again')
+    return max(1, min(3, cores, int((free - 1700) // 250)))
 
 
 def missed_places(log):
@@ -102,7 +105,12 @@ def percent(line):
     return start + weight * min(1, int(match[2]) / max(1, int(match[3])))
 
 
-def compile_library(command, log_path, parent):
+def free_memory(meminfo):
+    found = re.search(r'^MemAvailable:\s*(\d+)', meminfo, re.M)
+    return int(found[1]) // 1024 if found else -1
+
+
+def compile_library(command, log_path, parent, meminfo):
     """Runs the compiler, says how far it is, and stops it when the app is gone (the finished parts stay)."""
     started, last_said, first = time.monotonic(), None, None
     with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
@@ -129,6 +137,8 @@ def compile_library(command, log_path, parent):
                 if first and done - first[1] >= 4:
                     left = f' {max(1, round((now - first[0]) * (100 - done) / (done - first[1]) / 60))}'
                 print(f'AOT progress: {last_said}{left}', file=sys.stderr, flush=True)
+                if last_said % 5 == 0:
+                    say(f'{last_said} % after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free')
         code = compiler.wait()
     say(f'translated in {(time.monotonic() - started) / 60:.1f} minutes' if code == 0 else f'the translation stopped with code {code}')
     return code
@@ -198,6 +208,11 @@ def build(args, parent):
     if free + parts < 1300 * MB:
         raise NotHere(f'only {free // MB} MB of storage are free, 1300 are needed')
     jobs = workers(args.meminfo.read_text(), fast_cores())
+    running = out / 'running'
+    if running.exists():
+        say('the last translation was ended in between, its finished parts are used')
+        jobs = min(jobs, 2)
+    running.touch()
     say(f'translating the game once for this phone ({host}, {jobs} at a time)')
     image = out / 'compiler-input.bin'
     try:
@@ -205,10 +220,11 @@ def build(args, parent):
         with image.open('r+b') as stream:
             stream.write(b'BBPROBE5')
         command = [str(args.compiler), '--boot', str(image), '--game-dir', str(args.game), '--so', str(library), '--stats', str(stats),
-                   '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--jobs', str(jobs), *FLAGS]
+                   '--bundle-dir', str(args.bundle), '--variants', str(args.catalog), '--host', host, '--jobs', str(jobs), '--shards', str(PARTS), *FLAGS]
         if entries.is_file():
             command += ['--extra-entries', str(entries)]
-        code = compile_library(command, out / 'compiler.log', parent)
+        code = compile_library(command, out / 'compiler.log', parent, args.meminfo)
+        running.unlink(missing_ok=True)
         if code:
             for line in (out / 'compiler.log').read_text(errors='replace').splitlines()[-15:]:
                 say('compiler: ' + line[:300])
