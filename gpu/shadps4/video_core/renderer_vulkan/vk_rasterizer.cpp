@@ -1157,7 +1157,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         pixel_query = CountPixels(*pixels, pipeline, state);
         pixel_pool = pixels->Pool();
     }
-    scheduler.BeginRendering(state);
+    scheduler.BeginRenderingForDraw(state);
 
     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
     const auto& fetch_shader = pipeline->GetFetchShader();
@@ -1306,7 +1306,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
     MarkPass(pipeline, state);
     const auto zpass_query = predication.PrepareDrawQuery();
     const auto predicate_state = predication.CapturePredicate();
-    scheduler.BeginRendering(state);
+    scheduler.BeginRenderingForDraw(state);
 
     ASSERT(stride == (is_indexed ? sizeof(VkDrawIndexedIndirectCommand)
                                  : sizeof(VkDrawIndirectCommand)));

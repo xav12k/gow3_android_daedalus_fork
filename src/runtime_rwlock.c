@@ -39,9 +39,15 @@ static int32_t error(int e) {
     }
     return (int32_t)(UINT32_C(0x80020000)|code);
 }
-/* All helpers ending in _locked require registry_lock. */
+/* All helpers ending in _locked require registry_lock. A found lock moves to the front: the busy ones, made at the start of the
+ * game, sat behind every one made since, and every thread walks past them (SpartanPort 201a00f, by Jgamrot). */
 static Rwlock *find_locked(Rwlock *handle) {
-    for (Rwlock *r=registry; r; r=r->next) if (r==handle) return r;
+    for (Rwlock **link=&registry; *link; link=&(*link)->next) {
+        Rwlock *const r=*link;
+        if (r!=handle) continue;
+        if (link!=&registry) { *link=r->next; r->next=registry; registry=r; }
+        return r;
+    }
     return NULL;
 }
 static int create_locked(Rwlock **out) {

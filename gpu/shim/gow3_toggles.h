@@ -210,6 +210,7 @@ struct Timer {
 };
 /// Wall time the GPU command thread waited for guest submissions (ns).
 inline std::atomic<std::uint64_t> gpu_idle_ns{0};
+inline std::atomic<std::uint64_t> passes{0}, small_passes{0}; ///< render passes; those that only take a part of a shadow map
 inline std::atomic<std::uint64_t> rests{0}; ///< of the command thread while it waits (gow3_labels.h)
 /// Draws recorded into the reduced scene targets, and draws after the scene started.
 inline std::atomic<std::uint64_t> reduced_draws{0}, scene_draws{0};

@@ -27,8 +27,14 @@ static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static Sema *registry;
 static uint32_t next_id=1;
 static size_t created, deleted, acquired, signaled, timed_out;
+/* A found semaphore moves to the front, as in runtime_rwlock.c. */
 static Sema *find(uint32_t id) {
-    for (Sema *s=registry;s;s=s->next) if (s->id==id) return s;
+    for (Sema **link=&registry; *link; link=&(*link)->next) {
+        Sema *const s=*link;
+        if (s->id!=id) continue;
+        if (link!=&registry) { *link=s->next; s->next=registry; registry=s; }
+        return s;
+    }
     return NULL;
 }
 static void host_check(int e) {

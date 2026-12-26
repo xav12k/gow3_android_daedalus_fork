@@ -494,7 +494,7 @@ void VideoOutDriver::Flip(const Request& req) {
             window_draws = all_draws;
             window_gpu_us = gpu_us;
             // The counters only grow (the speed test reads them too): what came since the last line.
-            static std::array<u64, 15> seen{};
+            static std::array<u64, 17> seen{};
             const auto since = [](const std::atomic<u64>& counter, size_t index) {
                 const u64 value = counter.load();
                 return double(value - std::exchange(seen[index], value));
@@ -507,7 +507,7 @@ void VideoOutDriver::Flip(const Request& req) {
                         "%.0f draws/frame, idle %.1f%%; blocked: recorder %.1f%%, host copies "
                         "%.1f%% (%.0f/frame), copy threads %.1f%%, GPU ticks %.1f%%, "
                         "submissions %.1f%%, display %.1f%%; GPU busy %.1f ms/frame, "
-                        "%.0f submissions/frame; reduced-size draws %.0f/frame; detail level %d; %.1f made pictures/s; screen pass %.2f ms; %.0f rests/s\n",
+                        "%.0f submissions/frame; reduced-size draws %.0f/frame; detail level %d; %.1f made pictures/s; screen pass %.2f ms; %.0f rests/s; %.0f passes/frame, %.1f of them small\n",
                         frames / window, worst_ms, EmulatorSettings.GetVblankFrequency(), compiles,
                         compile_ns / 1e6, capture_ms, async_ms, wait_ms, snapshot_ms, guest_wait_ms,
                         pending_draws,
@@ -529,7 +529,9 @@ void VideoOutDriver::Flip(const Request& req) {
                         since(Gow3Coarse::extra_shown, 11) / window,
                         since(Gow3Coarse::screen_pass_ns, 12) / 1e6 /
                             std::max<double>(1.0, since(Gow3Coarse::screen_passes, 13)),
-                        since(Gow3Stats::rests, 14) / window);
+                        since(Gow3Stats::rests, 14) / window,
+                        frames ? since(Gow3Stats::passes, 15) / frames : 0.0,
+                        frames ? since(Gow3Stats::small_passes, 16) / frames : 0.0);
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).

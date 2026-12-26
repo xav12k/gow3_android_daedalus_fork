@@ -22,6 +22,7 @@
 #include "imgui/renderer/texture_manager.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "gow3_area.h"
 #include "video_core/renderer_vulkan/vk_gpu_clock.h"
 #include "gow3_threads.h"
 
@@ -62,12 +63,16 @@ Scheduler::~Scheduler() {
 }
 
 void Scheduler::BeginRendering(const RenderState& new_state) {
-    if (is_rendering && render_state == new_state) {
+    const vk::Rect2D area = next_area.value_or(vk::Rect2D{{0, 0}, {new_state.width, new_state.height}});
+    next_area.reset();
+    if (is_rendering && render_state == new_state && Gow3Area::Contains(render_area, area)) {
         return;
     }
     EndRendering();
     is_rendering = true;
     render_state = new_state;
+    render_area = area;
+    Gow3Stats::passes.fetch_add(1, std::memory_order_relaxed);
 
     std::array<vk::RenderingAttachmentInfo, 8> color_attachments;
     for (u32 i = 0; i < render_state.num_color_attachments; ++i) {
@@ -101,11 +106,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
     };
 
     const vk::RenderingInfo rendering_info = {
-        .renderArea =
-            {
-                .offset = {0, 0},
-                .extent = {render_state.width, render_state.height},
-            },
+        .renderArea = render_area,
         .layerCount = render_state.num_layers,
         .colorAttachmentCount = render_state.num_color_attachments,
         .pColorAttachments = color_attachments.data(),
@@ -129,6 +130,25 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         }
         cmdbuf.beginRendering(info);
     });
+}
+
+void Scheduler::BeginRenderingForDraw(const RenderState& new_state) {
+    const auto& db = new_state.depth_stencil_attachment;
+    // A clear only reaches the area, so a pass that clears takes everything.
+    if (Gow3Area::enabled && !new_state.num_color_attachments && db.has_depth && !db.depth_clear && !db.stencil_clear &&
+        new_state.width >= 2048) {
+        if (const auto need = Gow3Area::OfDraw(dynamic_state.scissors, dynamic_state.viewports, new_state.width, new_state.height)) {
+            const bool open = is_rendering && render_state == new_state;
+            if (open && Gow3Area::Contains(render_area, *need)) {
+                return;
+            }
+            next_area = open ? Gow3Area::Next(render_area, *need) : *need;
+            Gow3Stats::small_passes.fetch_add(next_area->extent.width < new_state.width ||
+                                                  next_area->extent.height < new_state.height,
+                                              std::memory_order_relaxed);
+        }
+    }
+    BeginRendering(new_state);
 }
 
 void Scheduler::EndRendering() {

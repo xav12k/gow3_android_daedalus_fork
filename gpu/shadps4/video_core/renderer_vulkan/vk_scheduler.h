@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <queue>
 
@@ -722,6 +723,11 @@ public:
     /// Starts a new rendering scope with provided state.
     void BeginRendering(const RenderState& new_state);
 
+    /// gow3: the same for a draw whose viewport and scissor are set. Into a shadow map of 2048 and more only the part
+    /// is loaded and stored that the draw can reach: this chip draws in tiles, and all of 4096x4096 has to go through
+    /// its memory otherwise (after the ports of Warriors Orochi 3 and DmC by quinaaa).
+    void BeginRenderingForDraw(const RenderState& new_state);
+
     /// Ends current rendering scope.
     void EndRendering();
 
@@ -950,6 +956,8 @@ private:
     std::jthread priority_pending_ops_thread;
     RenderState render_state;
     bool is_rendering = false;
+    vk::Rect2D render_area{};               ///< of the open pass
+    std::optional<vk::Rect2D> next_area{};  ///< for the next BeginRendering, else everything
     // gow3: threaded recording
     std::unique_ptr<RecordChunk> record_chunk;
     std::vector<std::unique_ptr<RecordChunk>> full_chunks;

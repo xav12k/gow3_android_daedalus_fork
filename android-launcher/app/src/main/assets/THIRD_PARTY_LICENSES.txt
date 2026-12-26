@@ -25,6 +25,14 @@ The part that runs its output follows Bloodborne-Android by ducvd89:
 https://github.com/ducvd89/Bloodborne-Android
 License texts: gow3port/licenses/bb-recomp in the app's runtime.
 
+Speed-ups taken from other GPL-2.0-or-later ports:
+- the part of a shadow map that a draw reaches: quinaaa, Warriors Orochi 3 Ultimate on Android
+  https://github.com/quinaaa/warriors-orochi-3-ultimate-android
+- empty graphics queues without a lock: Shadow of the Colossus Android AOT
+  https://github.com/erickmendes22/ShadowOfTheColossus-Android-Aot
+- quicker search for locks and semaphores: Jgamrot, by way of zFitness/gow3_android
+  https://github.com/zFitness/gow3_android
+
 Frame generation: the search for movement follows Bloodframe (MIT License, the
 text below), Copyright (c) 2025 lsfg-vk, Copyright (c) 2026 Cid (ducvd89).
 
