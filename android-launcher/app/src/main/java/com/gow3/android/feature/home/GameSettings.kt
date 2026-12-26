@@ -418,7 +418,7 @@ internal fun GraphicsSettings(
             "native_code", focus, "Ahead-of-time code",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "native_code", "0"),
-            "Translates the whole game once (20 minutes or more, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
+            "Translates the whole game once (can take 2 hours or more, needs 1.3 GB), then the phone has less work and stays cooler. Connect the charger first.",
         ) { save("native_code", it) }
         SegmentRow(
             "power_hint", focus, "Smart power",
@@ -439,6 +439,12 @@ internal fun GraphicsSettings(
             iniOr(ini, "picture_storage", "1"),
             "Less work for the graphics chip. Turn it off only if the picture is broken.",
         ) { save("picture_storage", it) }
+        SegmentRow(
+            "gpu_mode", focus, "Graphics chip mode",
+            listOf("auto" to "Auto", "tiles" to "Tiles", "direct" to "Direct"),
+            iniOr(ini, "gpu_mode", "auto"),
+            "How the chip draws a picture. Auto lets the driver choose. Try the others in the same match and keep the one with the most FPS. Only with a Turnip driver.",
+        ) { save("gpu_mode", it) }
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)
         ParamSegmentRow("anisotropy", "Texture filtering", ini, focus, save = saveKey)

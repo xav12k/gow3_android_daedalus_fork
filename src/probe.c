@@ -791,6 +791,21 @@ static void report_load(int step) {
     }
     const double back=fetched>=fetched_before ? (double)(fetched-fetched_before)/step : 0;
     fetched_before=fetched;
+    /* The graphics memory of the game may be in a file (runtime_memory.c). What the game changes there goes to storage
+     * again and again, and a page that is on its way makes the next write to it wait: how much that is. */
+    static unsigned long long stored_before[2]; unsigned long long stored[2]={0,0}; double rate[2];
+    f=fopen("/proc/self/io","r");
+    while (f && fgets(text,sizeof(text),f)) { sscanf(text,"read_bytes: %llu",&stored[0]); sscanf(text,"write_bytes: %llu",&stored[1]); }
+    if (f) fclose(f);
+    for (int n=0;n<2;++n) {
+        rate[n]=stored[n]>=stored_before[n] ? (double)(stored[n]-stored_before[n])/step/1048576 : 0;
+        stored_before[n]=stored[n];
+    }
+    long left=0;
+    f=fopen("/proc/meminfo","r");
+    while (f && !left && fgets(text,sizeof(text),f)) sscanf(text,"MemAvailable: %ld",&left);
+    if (f) fclose(f);
+    printf("Status: storage %.1f MiB/s read and %.1f MiB/s written, %ld MiB of memory left on the phone\n",rate[0],rate[1],left/1024);
     printf("Status: game memory %ld MiB and %ld MiB swapped, %.0f pages/s fetched back, processor %.0f%%:",memory/1024,swapped/1024,back,all);
     for (int n=0;n<SHOWN;++n) {
         unsigned most=0;

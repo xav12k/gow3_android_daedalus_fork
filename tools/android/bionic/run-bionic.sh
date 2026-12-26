@@ -81,6 +81,10 @@ export GOW3_MIP_BIAS
 # (image_formats.h). Off in the settings: as before 2026-12-25.
 case "$(setting picture_storage)" in 0) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-0} ;; *) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-1} ;; esac
 export GOW3_FORMAT_LISTS
+# "Graphics chip mode": Turnip draws in tiles (in the chip's own small memory) or straight into the phone's memory. Auto: the
+# driver chooses for each pass. It reads this once, when it is loaded; other drivers do not know it.
+case "$(setting gpu_mode)" in tiles) TU_DEBUG=${TU_DEBUG:-gmem} ;; direct) TU_DEBUG=${TU_DEBUG:-sysmem} ;; esac
+[ -z "${TU_DEBUG:-}" ] || { export TU_DEBUG; echo "Graphics chip mode: $TU_DEBUG"; }
 # "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
 case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
 export GOW3_STEADY_FPS

@@ -71,6 +71,23 @@ extern "C" int vk_icdNegotiateLoaderICDInterfaceVersion(uint32_t* v) { return *v
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def test_the_graphics_chip_mode_reaches_the_driver(self):
+        script = (ROOT/'tools/android/bionic/run-bionic.sh').read_text()
+        setting = next(line for line in script.splitlines() if line.startswith('setting() {'))
+        first = script.index('case "$(setting gpu_mode)"')
+        block = script[first:script.index('# "Steady FPS"', first)]
+        ini = self.tmp/'mode.ini'
+        for text, given, wanted in (('', None, ''), ('gpu_mode=auto\n', None, ''), ('gpu_mode=tiles\n', None, 'gmem'),
+                                    ('gpu_mode=direct\n', None, 'sysmem'), ('gpu_mode=tiles\n', 'nolrz', 'nolrz')):
+            ini.write_text(text)
+            env = {key: value for key, value in os.environ.items() if key != 'TU_DEBUG'}
+            env['GOW3_CONFIG'] = str(ini)
+            if given:
+                env['TU_DEBUG'] = given
+            shown = subprocess.run(['sh', '-c', 'set -eu\n'+setting+'\n'+block+'\nsh -c \'echo "[${TU_DEBUG:-}]"\''],
+                                   env=env, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(shown.splitlines()[-1], f'[{wanted}]', text)
+
     def run_library(self, code, name='driver.so', custom=True):
         source = self.tmp/'fixture.cpp'
         source.write_text(code)
