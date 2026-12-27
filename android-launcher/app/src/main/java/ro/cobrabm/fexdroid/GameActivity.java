@@ -961,6 +961,7 @@ public final class GameActivity extends Activity {
             android.widget.Toast.LENGTH_LONG).show(); });
     }
     private volatile boolean saverTold;
+    private boolean versionTold;
     private String heat() {
         int battery=0, level=-1; boolean charging=false; String power="";
         try {
@@ -970,6 +971,13 @@ public final class GameActivity extends Activity {
                 charging=state.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,0)!=0;
                 int charge=state.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1), full=state.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,100);
                 if (charge>=0 && full>0) power=", battery "+charge*100/full+" % full";
+            }
+            if (!versionTold && gameDir!=null) {
+                versionTold=true;
+                String version=com.gow3.android.data.ParamSfoTitle.INSTANCE.readVersion(new File(gameDir,"sce_sys/param.sfo"));
+                if (version!=null && !version.equals("01.00"))
+                    main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Game version "+version+": this port is made for 1.00. Fixes are off and the FPS is lower.",
+                        android.widget.Toast.LENGTH_LONG).show(); });
             }
             boolean saving=((android.os.PowerManager)getSystemService(POWER_SERVICE)).isPowerSaveMode();
             if (saving) power+=", battery saver on";

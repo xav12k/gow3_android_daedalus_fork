@@ -67,7 +67,19 @@ internal class PkgInstallManager(
         if (LanguageManager.read(activity) == LanguageManager.PT) pt else en
 
     fun pickBasePkg() = pick(false)
-    fun pickUpdatePkg() = pick(true)
+    /** The fixes and the speed-ups of this port know the places in version 1.00; with the update they stay off. */
+    fun pickUpdatePkg() {
+        AlertDialog.Builder(activity)
+            .setTitle(localized("The update makes the game slow", "A atualização deixa o jogo lento"))
+            .setMessage(localized(
+                "This port is made for WWE 2K23 version 1.00. With a game update, its fixes and speed-ups do not work and the FPS is much lower. " +
+                    "To go back, you need the game's 1.00 PKG and Repair from PKG.",
+                "Este port foi feito para o WWE 2K23 versão 1.00. Com uma atualização, as correções e melhorias não funcionam e o FPS cai muito. " +
+                    "Para voltar, você precisa do PKG 1.00 do jogo e de Reparar pelo PKG."))
+            .setPositiveButton(localized("Keep 1.00", "Manter 1.00"), null)
+            .setNegativeButton(localized("Install anyway", "Instalar mesmo assim")) { _, _ -> pick(true) }
+            .show()
+    }
     fun pickRepairPkg() = pick(update = false, repair = true)
 
     fun pickPkgToCheck() = pick(update = false, check = true)
@@ -555,7 +567,14 @@ internal class PkgInstallManager(
 
 /** Reads the TITLE_ID directly from the PS4 PARAM.SFO key and data tables. */
 internal object ParamSfoTitle {
-    fun readTitleId(file: File): String? = runCatching {
+    fun readTitleId(file: File): String? =
+        readValue(file, "TITLE_ID")?.takeIf { Regex("CUSA[0-9]{5}").matches(it) }?.uppercase()
+
+    /** The version of the game with its update, such as 01.00. */
+    fun readVersion(file: File): String? =
+        readValue(file, "APP_VER")?.takeIf { Regex("[0-9]{2}\\.[0-9]{2}").matches(it) }
+
+    private fun readValue(file: File, key: String): String? = runCatching {
         if (!file.isFile || file.length() < 20 || file.length() > 8L * 1024 * 1024)
             return null
         val bytes = file.readBytes()
@@ -576,9 +595,8 @@ internal object ParamSfoTitle {
             if (name !in keys until data || len < 0 || offset < data ||
                 offset.toLong() + len > bytes.size.toLong()) continue
             val nameEnd = (name until data).firstOrNull { bytes[it] == 0.toByte() } ?: continue
-            if (String(bytes, name, nameEnd - name, Charsets.UTF_8) == "TITLE_ID") {
-                val id = String(bytes, offset, len, Charsets.UTF_8).trimEnd('\u0000')
-                if (Regex("CUSA[0-9]{5}").matches(id)) return id.uppercase()
+            if (String(bytes, name, nameEnd - name, Charsets.UTF_8) == key) {
+                return String(bytes, offset, len, Charsets.UTF_8).trimEnd('\u0000')
             }
         }
         null

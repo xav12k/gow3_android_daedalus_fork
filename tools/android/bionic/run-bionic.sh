@@ -117,7 +117,7 @@ else
 fi
 # There only while the phone takes its first hint: the game ended in that moment the last time. Off and on in the settings tries again.
 export GOW3_POWER_HINT_TRYING="$out/power-hint.trying"
-if [ "$(setting power_hint)" = 0 ]; then rm -f "$GOW3_POWER_HINT_TRYING"
+if [ "$(setting power_hint)" = 0 ]; then rm -f "$GOW3_POWER_HINT_TRYING"; echo "Power hints: off in the settings"
 elif [ -e "$GOW3_POWER_HINT_TRYING" ]; then echo "Power hints: left out, the game ended with them the last time"; GOW3_POWER_HINT=0; fi
 # WWE 2K23 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
 export GOW3_RATE_STATE=${GOW3_RATE_STATE-$out/match-rate-1.state}

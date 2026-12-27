@@ -424,7 +424,7 @@ internal fun GraphicsSettings(
             "power_hint", focus, "Smart power",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "power_hint", "1"),
-            "Tells the phone how much speed each picture needs, so that it does not get hot for nothing. Needs Android 13.",
+            "Tells the phone how much speed each picture needs, so that it does not get hot for nothing. Leave it on: without it some phones keep their graphics chip slow. Needs Android 13.",
         ) { save("power_hint", it) }
         SettingsHeading("More")
         SegmentRow(

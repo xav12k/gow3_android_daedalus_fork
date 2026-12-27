@@ -28,6 +28,7 @@ class Android3NativeTests(unittest.TestCase):
             (cc, '-std=c11', ['tests/test_wwe2k23_clock.c', '-lm']),
             (cc, '-std=c11', ['tests/test_wwe2k23_materials.c', '-lm']),
             (cc, '-std=c11', ['tests/test_wwe2k23_videos.c', '-lm']),
+            (cc, '-std=c11', ['tests/test_wwe2k23_version.c', '-lm']),
             (cc, '-std=c11', ['tests/test_stuck_loading.c', '-lm']),
             (cc, '-std=c11', ['tests/test_picture_size.c', '-lm']),
         ]

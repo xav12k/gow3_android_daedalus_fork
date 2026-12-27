@@ -115,6 +115,7 @@ uintptr_t runtime_audio3d_resolve(const char *name);
 uintptr_t runtime_images_resolve(const char *name);
 /* Fixes for WWE 2K23 in its loaded image (code: the executable part), before the game starts. */
 void runtime_wwe2k23_install(unsigned char *image, uint64_t code_size);
+unsigned runtime_wwe2k23_find(const unsigned char *code, uint64_t size, const char *pattern, uint64_t *hits, unsigned most);
 int runtime_wwe2k23_stuck(uint64_t place, uint64_t caller, uint64_t cond, uint64_t event); /* once a second while a match shows no picture: where its main thread waits; 1 when it was let go */
 int runtime_wwe2k23_in_match(void);
 int runtime_wwe2k23_status(void); /* a line for the log, when this is the game: 1 all goes on, 2 a loading stands still; else 0 */

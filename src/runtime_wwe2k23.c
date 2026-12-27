@@ -1615,8 +1615,80 @@ int runtime_wwe2k23_status(void) {
     uint64_t count, bytes; runtime_file_totals(&count,&bytes);
     return 1+runtime_wwe2k23_watch(kind,rate_state.is_match,bytes);
 }
+/* A game with the update (01.22 on 27 December) has all of its code somewhere else: none of the places above holds, the match ran at
+ * 1920x1080 and 10 to 27 FPS instead of 30. The size of the picture is found by its code. The other places are looked for all at once,
+ * by what does not change with the address ("??": a distance to data or to other code), and go to the log with the code around them. */
+static const struct { const char *name; uint32_t at; const char *code; } places[]={
+    {"loop",LOOP,"48 8b 05 ?? ?? ?? ?? ff 05 ?? ?? ?? ?? 48"},
+    {"loop, wider",LOOP,"48 8b 05 ?? ?? ?? ?? ff 05"},
+    {"rate switch",LOCK_CHECK,"83 3d ?? ?? ?? ?? 00 74 37"},
+    {"rope next",ROPE_NEXT,"49 83 c6 08 49 83 c4 f8 74 86"},
+    {"rope count",ROPE_COUNT,"8b 05 ?? ?? ?? ?? 48 8d 5d d4 48 89 de 83 f8 1e 0f 94 c1 83 f8 19 0f 94 c0 08 c8"},
+    {"list",SITE,"41 8b 96 c4 00 00 00 49 8b 8e b0 00 00 00 48 8d 43 68 48 8d 14 d5 f8 ff ff ff"},
+    {"unpacked",UNPACKED,"49 89 5c 24 20 45 89 7c 24 4c"},
+    {"reader",READER_CALL,"4c 89 e7 ff d0 84 c0 0f 84 ?? 00 00 00"},
+    {"chunk",CHUNK,"81 fa 41 4f 4e 45 48 89 8d ?? ff ff ff"},
+    {"materials",SET_MATERIALS,"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec e8 00 00 00 48 8b 0d ?? ?? ?? ?? 48 85 f6 48 8b 01 48 89 45 d0 0f 84"},
+    {"second",SET_SECOND,"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 48 48 8b 0d ?? ?? ?? ?? 48 85 f6 48 8b 01 48 89 45 d0 0f 84"},
+    {"bones",BONES,"48 c7 c0 50 ff ff ff 48 8b 8b 98 03 00 00"},
+    {"muscle origin",MUSCLE_ORIGIN,"49 8b 87 58 02 00 00 41 8b 4f 74 48 8b 80 d0 00 00 00"},
+    {"muscle move",0xe30e90,"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 e4 e0 48 81 ec 80 02 00 00 48 8b 05 ?? ?? ?? ?? 49 89 cc"},
+    {"video opened",VIDEO_OPENED-9,"83 f8 03 0f 85 ?? 00 00 00 8b 43 48 c7 43 48 00 00 00 00"},
+    {"take size",TAKE_SIZE,"41 8b 9e ?? ?? 00 00 85 db 78 0e"},
+    {"change size",CHANGE_SIZE,"8b 0d ?? ?? ?? ?? 8d 41 ff"},
+};
+enum { PLACE_COUNT=sizeof(places)/sizeof(*places), PLACE_BYTES=64, PLACE_HITS=6 };
+/* The pattern as bytes, -1 for "??". Returns how many. */
+static int place_bytes(const char *code, int *out) {
+    int count=0;
+    for (;*code && count<PLACE_BYTES;code+=2+(code[2]==' ')) out[count++]=*code=='?' ? -1 : (int)strtoul((char[3]){code[0],code[1],0},NULL,16);
+    return count;
+}
+unsigned runtime_wwe2k23_find(const unsigned char *code, uint64_t size, const char *pattern, uint64_t *hits, unsigned most) {
+    int bytes[PLACE_BYTES]; const int count=place_bytes(pattern,bytes); unsigned found=0;
+    if (size<(uint64_t)count) return 0;
+    const unsigned char *at=code, *const last=code+size-count;
+    while (at<=last && (at=memchr(at,bytes[0],(size_t)(last-at)+1))) {
+        int i=1;
+        while (i<count && (bytes[i]<0 || at[i]==bytes[i])) ++i;
+        if (i==count) { if (found<most) hits[found]=(uint64_t)(at-code); ++found; }
+        ++at;
+    }
+    return found;
+}
+static unsigned char *other_game; static uint64_t other_size;
+static void *find_places(void *unused) {
+    (void)unused;
+    /* The code alone: what comes behind it is found by the code. */
+    for (unsigned i=0;i<PLACE_COUNT;++i) {
+        uint64_t hits[PLACE_HITS]; const unsigned found=runtime_wwe2k23_find(other_game,other_size,places[i].code,hits,PLACE_HITS);
+        printf("2K23 place: %s, 0x%x in 01.00: found %u",places[i].name,places[i].at,found);
+        for (unsigned k=0;k<found && k<PLACE_HITS;++k) printf(" 0x%llx",(unsigned long long)hits[k]);
+        printf("\n");
+        for (unsigned k=0;found<=PLACE_HITS && k<found;++k)
+            runtime_print_code(hits[k]>0x200 ? (hits[k]-0x200)&~UINT64_C(63) : 0,hits[k]+0x400<other_size ? hits[k]+0x400 : other_size-192);
+    }
+    fflush(stdout);
+    return NULL;
+}
+static void other_version(unsigned char *base, uint64_t size) {
+#ifndef _WIN32
+    if (other_game || !memmem(base,size,size_bytes,sizeof(size_bytes))) return; /* another game */
+    other_game=base; other_size=size;
+    printf("2K23 version: NOT 01.00. The fixes of this port are made for 01.00; here only the size of the picture is set\n");
+    image=base; code_size=size;
+    set_picture_size(getenv("GOW3_GAME_RES"));
+    image=NULL; code_size=0;
+    fflush(stdout);
+    pthread_t thread;
+    if (!pthread_create(&thread,NULL,find_places,NULL)) pthread_detach(thread);
+#else
+    (void)base; (void)size;
+#endif
+}
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
-    if (image || size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) return;
+    if (image) return;
+    if (size<CHECK+sizeof(site_bytes) || memcmp(base+CHECK,site_bytes,sizeof(site_bytes))) { other_version(base,size); return; }
     image=base; code_size=size;
     set_picture_size(getenv("GOW3_GAME_RES"));
     follow_the_clock();
