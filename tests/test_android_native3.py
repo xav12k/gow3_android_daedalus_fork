@@ -20,6 +20,7 @@ class Android3NativeTests(unittest.TestCase):
             (cxx, '-std=c++20', ['tests/test_labels.cpp']),
             (cxx, '-std=c++20', ['tests/test_coarse.cpp']),
             (cxx, '-std=c++20', ['tests/test_gpu_mode.cpp']),
+            (cxx, '-std=c++20', ['-Igpu/shadps4', 'tests/test_reuse.cpp']),
             (cxx, '-std=c++20', ['tests/test_area.cpp']),
             (cxx, '-std=c++20', ['tests/test_thread_profile.cpp']),
             (cxx, '-std=c++20', ['tests/test_pad_input.cpp']),

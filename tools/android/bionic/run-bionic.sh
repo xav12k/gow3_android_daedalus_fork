@@ -49,6 +49,8 @@ if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 1
  mkdir -p "$base/out"
  export GOW3_LOW_MEMORY=${GOW3_LOW_MEMORY:-1} GOW3_FEX_DYNAMIC_L1=${GOW3_FEX_DYNAMIC_L1:-1}
  export GOW3_MEMORY_FILE=${GOW3_MEMORY_FILE-$base/out/graphics-memory.bin}
+ # Memory of old copies of game buffers is used again (gow3_reuse.h): only where the third match in a row did not fit.
+ [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 9000000 ] || export GOW3_REUSE_BUFFERS=${GOW3_REUSE_BUFFERS:-0}
 fi
 echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.

@@ -64,6 +64,13 @@ void AddPixel(inout float sum, inout float weight, vec2 off, vec2 dir, vec2 len,
 float EdgeDetail(float plain) {
     vec2 size = vec2(textureSize(texSampler, 0)), pixel = 1.0 / size;
     vec2 place = uv * size - 0.5, corner = floor(place), f = place - corner;
+    // Most of a picture has no edge here: then the four pixels around this place are all it takes (the idea of Snapdragon
+    // GSR 1). The result would lie between them anyway, so nobody sees where this begins.
+    vec4 inner = GatherGreen(corner + 1.0, pixel);
+    vec2 inner_low = min(inner.xy, inner.zw), inner_high = max(inner.xy, inner.zw);
+    if (max(inner_high.x, inner_high.y) - min(inner_low.x, inner_low.y) < 5.0 / 255.0) {
+        return 0.0;
+    }
     //      b c
     //    e f g h      f: the pixel up left of this place
     //    i j k l

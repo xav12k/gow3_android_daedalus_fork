@@ -95,6 +95,15 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
                        reqs.memoryTypeBits)
             .value();
 
+    if (const char* env = std::getenv("GOW3_REUSE_BUFFERS");
+        Gow3Memory::low && !(env && env[0] == '0') && !EmulatorSettings.IsDirectMemoryAccessEnabled()) {
+        uses = std::make_unique<Gow3Reuse::Uses>(ADDRESS_SPACE_BITS);
+        idle_memory = std::make_unique<Gow3Reuse::Pool<vk::DeviceMemory>>(block_size);
+        if (!uses->Valid()) {
+            uses.reset();
+        }
+    }
+
     // gow3: shaders look addresses up in this table when they follow pointers themselves, which only
     // GOW3_DIRECT_MEMORY_ACCESS=1 lets them. It has an entry for every 16 KiB of 1 TiB: 512 MiB of graphics
     // memory (which a phone cannot swap out), and the list of faults another 8.
@@ -341,6 +350,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     const u64 first_block = device_addr >> block_shift;
     const u64 last_block = (device_addr + size - 1) >> block_shift;
     const auto* arena = GetArena(first_block, last_block);
+    NoteUse(device_addr, size);
     EnsureResident(arena, first_block, last_block);
     const u64 uploaded_before = Gow3Stats::buffer_upload_bytes.load(std::memory_order_relaxed);
     SynchronizeMemory(arena, device_addr, size, is_written, is_texel_buffer);
@@ -369,6 +379,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferRanges(
     }
     const auto* arena = GetArena(device_addr >> block_shift, (device_addr + size - 1) >> block_shift);
     for (auto [offset, length] : *normalized) {
+        NoteUse(device_addr + offset, length);
         EnsureResident(arena, (device_addr + offset) >> block_shift,
                        (device_addr + offset + length - 1) >> block_shift);
     }
@@ -507,6 +518,41 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
         return;
     }
     Gow3Stats::Timer timer{Gow3Stats::t_resident};
+
+    if (uses && idle_memory->Bytes() != 0) {
+        // gow3: memory of older copies first. What nobody has asked for since then is out of `resident_ranges`,
+        // so its old address gets memory again before it is used.
+        IntervalList missing;
+        for (const auto& range : bind_ranges) {
+            u64 at = range.start;
+            while (at < range.end) {
+                const auto piece = idle_memory->Take(range.end - at);
+                if (piece.blocks == 0) {
+                    missing.Add({at, range.end});
+                    break;
+                }
+                Backing backing;
+                backing.start = at;
+                backing.end = at + piece.blocks;
+                backing.memory = piece.memory;
+                backing.offset = piece.offset;
+                resident_ranges.Add(backing);
+                BindsForArena(arena)->binds.emplace_back(vk::SparseMemoryBind{
+                    .resourceOffset = (at << block_shift) - arena->cpu_addr,
+                    .size = piece.blocks << block_shift,
+                    .memory = piece.memory,
+                    .memoryOffset = piece.offset,
+                });
+                at += piece.blocks;
+                resident_blocks -= static_cast<u32>(piece.blocks);
+                reuse_bytes += piece.blocks << block_shift;
+            }
+        }
+        bind_ranges = std::move(missing);
+        if (bind_ranges.Empty()) {
+            return;
+        }
+    }
 
     const vk::MemoryAllocateInfo alloc_info = {
         .allocationSize = resident_blocks << block_shift,
@@ -725,6 +771,66 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
     auto& tile_manager = texture_cache.GetTileManager();
     tile_manager.TileImage(image, buffer_copies, arena, arena_offset);
     return true;
+}
+
+void BufferCache::NoteUnmapped(VAddr device_addr, u64 size) {
+    if (uses) {
+        uses->Gone(device_addr, size, reuse_now.load(std::memory_order_relaxed) + 1);
+    }
+}
+
+void BufferCache::TickReuse() {
+    if (!uses) {
+        return;
+    }
+    const u32 now = 1 + static_cast<u32>(std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::steady_clock::now() - reuse_start).count());
+    reuse_now.store(now, std::memory_order_relaxed);
+    if (now < reuse_looked + 5) {
+        return;
+    }
+    reuse_looked = now;
+    // Parts of the address space that have memory, whole chunks only.
+    boost::container::small_vector<std::pair<u64, u64>, 32> found;
+    const u64 chunk_blocks = std::max<u64>(Gow3Reuse::CHUNK >> block_shift, 1);
+    for (const Backing& backing : resident_ranges) {
+        for (u64 at = backing.start; at < backing.end;) {
+            const u64 end = std::min<u64>(backing.end, Common::AlignDownPow2<u64>(at, chunk_blocks) + chunk_blocks);
+            const u64 chunk = (at << block_shift) >> Gow3Reuse::CHUNK_BITS;
+            if (uses->Idle(chunk, now)) {
+                const VAddr address = at << block_shift;
+                const u64 size = (end - at) << block_shift;
+                const bool written = IsRegionGpuModified(address, size) || gpu_modified_ranges.Intersects(address, size);
+                // What the graphics chip wrote exists only here: it stays, unless the game has given the memory back.
+                if (!written || uses->Dead(chunk)) {
+                    if (!found.empty() && found.back().second == at) {
+                        found.back().second = end;
+                    } else {
+                        found.emplace_back(at, end);
+                    }
+                }
+            }
+            at = end;
+        }
+    }
+    for (const auto& [start, end] : found) {
+        const VAddr address = start << block_shift;
+        const u64 size = (end - start) << block_shift;
+        resident_ranges.ForEachInRange(start, end, [&](const Backing& backing) {
+            const u64 from = std::max(start, backing.start), to = std::min(end, backing.end);
+            idle_memory->Add(backing.memory, backing.offset + ((from - backing.start) << block_shift), to - from);
+        });
+        resident_ranges.Remove(start, end);
+        gpu_modified_ranges.Subtract(address, size);
+        memory_tracker->UnmarkRegionAsGpuModified(address, size);
+        memory_tracker->MarkRegionAsCpuModified(address, size); // copied again when it is needed again
+    }
+    if ((!found.empty() || now >= reuse_told + 60) && now >= reuse_told + 10 && (idle_memory->Bytes() || reuse_bytes)) {
+        reuse_told = now;
+        std::printf("Copies of game buffers: %llu MiB wait for their next use, %llu MiB used again so far\n",
+                    static_cast<unsigned long long>(idle_memory->Bytes() >> 20),
+                    static_cast<unsigned long long>(reuse_bytes >> 20));
+    }
 }
 
 void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {

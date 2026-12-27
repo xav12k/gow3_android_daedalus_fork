@@ -85,6 +85,25 @@ public:
         Coalesce(at, m);
     }
 
+    /// gow3: takes a range out of the set; what stays of the intervals at its ends keeps its value.
+    void Remove(u64 start, u64 end) {
+        List kept;
+        kept.reserve(intervals.size() + 1);
+        for (const IV& iv : intervals) {
+            if (iv.end <= start || iv.start >= end) {
+                kept.push_back(iv);
+                continue;
+            }
+            if (iv.start < start) {
+                kept.push_back(iv.SubRange(iv.start, start));
+            }
+            if (iv.end > end) {
+                kept.push_back(iv.SubRange(end, iv.end));
+            }
+        }
+        intervals.swap(kept);
+    }
+
     /// Returns immutable iterator to an interval that contains provided address.
     const_iterator Find(u64 addr) const {
         auto it = std::ranges::upper_bound(intervals, addr, {}, &IV::start);
@@ -173,7 +192,7 @@ protected:
             intervals.insert(first, src, src + m);
             return;
         }
-        const auto slots = std::distance(first, last);
+        const auto slots = static_cast<std::size_t>(std::distance(first, last));
         if (m <= slots) {
             std::copy(src, src + m, first);
             if (m < slots) {

@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <memory>
+#include <chrono>
+#include <atomic>
+#include "gow3_reuse.h"
 #include "gow3_copy.h"
 #include "video_core/buffer_cache/copy_ranges.h"
 
@@ -114,6 +118,12 @@ public:
     /// Synchronizes all buffers needed for DMA.
     void SynchronizeDmaBuffers();
 
+    /// gow3: once per submission: memory of copies that nobody uses any more waits for the next ones (gow3_reuse.h).
+    void TickReuse();
+
+    /// gow3: the game gave this memory back (any thread).
+    void NoteUnmapped(VAddr device_addr, u64 size);
+
     /// Commits pending sparse buffer memory binds. Must be called before every scheduler submit.
     void SubmitPendingArenaBinds(Vulkan::SubmitInfo& info);
 
@@ -191,6 +201,18 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+
+    void NoteUse(VAddr device_addr, u64 size) {
+        if (uses) {
+            uses->Use(device_addr, size, reuse_now.load(std::memory_order_relaxed));
+        }
+    }
+    std::unique_ptr<Gow3Reuse::Uses> uses; ///< null: not wanted on this phone
+    std::unique_ptr<Gow3Reuse::Pool<vk::DeviceMemory>> idle_memory;
+    std::chrono::steady_clock::time_point reuse_start{std::chrono::steady_clock::now()};
+    std::atomic<u32> reuse_now{1}; ///< seconds
+    u32 reuse_looked{}, reuse_told{};
+    u64 reuse_bytes{};
 
     u32 arena_memory_type_index{};
     u32 block_size{};
