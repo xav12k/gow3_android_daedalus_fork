@@ -857,6 +857,40 @@ static void report_memory_kinds(void) {
 }
 /* Every 10 seconds a line that tells a loading game from a waiting or a stuck one. When the game reads nothing for
  * a while, also where its threads are. */
+/* Once a second: a match that shows no picture for three seconds, and where its main thread is then. */
+static void look_for_freeze(void) {
+    static uint64_t shown; static int still, helped;
+    const uint64_t now=gow3gpu_flip_count();
+    if (now!=shown || !now || !runtime_wwe2k23_in_match()) {
+        if (helped && now!=shown) { printf("2K23 freeze: the game goes on\n"); fflush(stdout); }
+        shown=now; still=helped=0;
+        return;
+    }
+    if (++still<3 || still>60) return;
+    int main_thread=0;
+    DIR *tasks=opendir("/proc/self/task");
+    for (struct dirent *e; tasks && !main_thread && (e=readdir(tasks));) {
+        const int tid=(int)strtol(e->d_name,NULL,10);
+        char path[64], name[32]="";
+        if (tid<=0) continue;
+        snprintf(path,sizeof(path),"/proc/self/task/%d/comm",tid);
+        FILE *f=fopen(path,"r");
+        if (f) { if (!fgets(name,sizeof(name),f)) name[0]=0; fclose(f); }
+        name[strcspn(name,"\n")]=0;
+        if (!strcmp(name,"MainThread")) main_thread=tid;
+    }
+    if (tasks) closedir(tasks);
+    if (!main_thread) return;
+    memset(&thread_stacks[0],0,sizeof(thread_stacks[0]));
+    atomic_store(&thread_stack_count,0);
+    atomic_store(&short_stacks,1);
+    syscall(SYS_tgkill,getpid(),main_thread,SIGUSR2);
+    struct timespec pause={0,100000000}; nanosleep(&pause,NULL);
+    atomic_store(&short_stacks,0);
+    const ThreadStack *s=&thread_stacks[0];
+    if (!atomic_load(&s->ready) || s->tid!=main_thread || !s->function || s->depth<2 || gow3gpu_flip_count()!=now) return;
+    helped|=runtime_wwe2k23_stuck(s->frames[0],s->frames[1],s->args[0],s->args[1]);
+}
 static void *status_thread(void *unused) {
     (void)unused;
     prctl(PR_SET_NAME,(unsigned long)"StatusLines",0,0,0);
@@ -864,7 +898,10 @@ static void *status_thread(void *unused) {
     uint64_t last_frames=0, last_reads=0, last_bytes=0;
     unsigned quiet=0, reports=0, slow=0, frozen=0;
     for (unsigned seconds=STEP;;seconds+=STEP) {
-        for (struct timespec left={STEP,0}; nanosleep(&left,&left) && errno==EINTR;) {}
+        for (int second=0;second<STEP;++second) {
+            for (struct timespec left={1,0}; nanosleep(&left,&left) && errno==EINTR;) {}
+            look_for_freeze();
+        }
         uint64_t count, bytes; runtime_file_totals(&count,&bytes);
         const uint64_t frames=gow3gpu_flip_count();
         char pressed[160]; runtime_pad_presses(pressed,sizeof(pressed));

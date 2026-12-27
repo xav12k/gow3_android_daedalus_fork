@@ -960,20 +960,30 @@ public final class GameActivity extends Activity {
         main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Ahead-of-time code is not used this time: "+reason,
             android.widget.Toast.LENGTH_LONG).show(); });
     }
+    private volatile boolean saverTold;
     private String heat() {
-        int battery=0, level=-1; boolean charging=false;
+        int battery=0, level=-1; boolean charging=false; String power="";
         try {
             android.content.Intent state=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
             if (state!=null) {
                 battery=state.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,0);
                 charging=state.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED,0)!=0;
+                int charge=state.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,-1), full=state.getIntExtra(android.os.BatteryManager.EXTRA_SCALE,100);
+                if (charge>=0 && full>0) power=", battery "+charge*100/full+" % full";
+            }
+            boolean saving=((android.os.PowerManager)getSystemService(POWER_SERVICE)).isPowerSaveMode();
+            if (saving) power+=", battery saver on";
+            if (saving && !saverTold) {
+                saverTold=true;
+                main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,UiText.get(this,"Battery saver is on and makes the game slow. Turn it off."),
+                    android.widget.Toast.LENGTH_LONG).show(); });
             }
             if (Build.VERSION.SDK_INT>=29) level=((android.os.PowerManager)getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
         } catch (Exception ignored) { /* the line says "?" */ }
         if (battery>0) try (java.io.FileWriter w=new java.io.FileWriter(new File(BASE,"battery.state"))) { w.write(battery+"\n"); }
         catch (java.io.IOException ignored) { /* the meter shows no temperature */ }
         return GameLogs.heat(battery,charging,level,
-            GameLogs.clocks(new File("/sys/devices/system/cpu/cpufreq"),new File("/sys/class/kgsl/kgsl-3d0")));
+            GameLogs.clocks(new File("/sys/devices/system/cpu/cpufreq"),new File("/sys/class/kgsl/kgsl-3d0")))+power;
     }
     /** First lines of a log: when, which build, and how the app ended the last times. */
     private void startNotes(PrintWriter out) {

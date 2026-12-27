@@ -1497,6 +1497,31 @@ int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
     fflush(stdout);
     return 1;
 }
+/* A match that freezes with the music going on (log of 2026-12-26, 13:49): at the start of a picture the main thread calls the
+ * objects of its list (0x2dbf321), and one of them waits for an event (0xb06620) that nobody opened, together with the thread of the
+ * audience. The renderer, the workers and everybody else wait for the main thread, so it can never end by itself. The event is
+ * opened then: a flag at 0x18, 0x10 is the condition its waiters sleep on. When another waiter takes it, the next second tries again.
+ * Why it stayed closed is not known; the log gets the objects of the list with their code. */
+enum { EVENT_WAIT=0xb066e9, LIST_CALLED=0x2dbf334, EVENT_COND=0x10, EVENT_OPEN=0x18, LET_GO_MOST=60 };
+int runtime_wwe2k23_in_match(void) { return step_known && rate_state.is_match; }
+int runtime_wwe2k23_stuck(uint64_t place, uint64_t caller, uint64_t cond, uint64_t event) {
+    static uint64_t before; static int let_go, told;
+    const uint64_t last=before;
+    before=0;
+    if (!runtime_wwe2k23_in_match() || place!=EVENT_WAIT || caller!=LIST_CALLED || cond!=event+EVENT_COND) return 0;
+    unsigned char flags[2]; /* open; closes by itself behind the first waiter */
+    if (!copy_from(event+EVENT_OPEN,flags,sizeof(flags)) || flags[0]>1 || flags[1]>1) return 0;
+    before=event;
+    if (last!=event || let_go>=LET_GO_MOST) return 0; /* the same one for a second */
+    if (!told++) report_tasks("the main thread waits for an event",1);
+    ++let_go;
+    atomic_store((_Atomic unsigned char *)(uintptr_t)(event+EVENT_OPEN),1);
+    const unsigned woken=runtime_cond_wake_all();
+    printf("2K23 freeze: the main thread waited for an event nobody opened (%llx, %u %u): opened, %u threads woken\n",
+           (unsigned long long)event,flags[0],flags[1],woken);
+    fflush(stdout);
+    return 1;
+}
 int runtime_wwe2k23_status(void) {
     if (!step_known) return 0;
     static int alive;

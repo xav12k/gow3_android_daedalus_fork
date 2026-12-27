@@ -58,6 +58,23 @@ int main(void) {
     for (int i=0;i<4;++i) pthread_join(others[i],NULL);
     assert(!runtime_cond_wake_all()); /* nobody waits any more */
 
+    /* A frozen match: the event the main thread sleeps on is opened, but only that kind, after it was the same for a second. */
+    {
+        static unsigned char event[0x20]; const uint64_t at=(uintptr_t)event;
+        step_known=1; rate_state.is_match=1;
+        unsigned char *before=image; image=mmap(NULL,0x5200000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
+        assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        assert(!runtime_wwe2k23_stuck(EVENT_WAIT,0x2dbfa8b,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        assert(runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+EVENT_COND,at) && event[EVENT_OPEN]==1);
+        event[EVENT_OPEN]=0; rate_state.is_match=0;
+        assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        rate_state.is_match=1;
+        for (int i=0;i<2;++i) assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,0x5010,0x5000)); /* no memory there */
+        for (int i=0;i<2;++i) assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+8,at));
+        munmap(image,0x5200000); image=before; step_known=0; rate_state.is_match=0;
+    }
+
     /* The list: four objects, one switched off, one that is no object of the game, one node behind a bad address. */
     code_size=0x5120000; image=mmap(NULL,0x5200000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
     assert(image!=MAP_FAILED);

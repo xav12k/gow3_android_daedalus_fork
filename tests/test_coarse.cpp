@@ -104,6 +104,16 @@ int main() {
         assert(play(100, 28) == 0);
         assert(play(1, 34) == 0 && play(1, 28) == 0 && play(2, 34) == 1 && !extra.Allowed()); // it cost 12 ms
         assert(play(100, 22) == 0 && play(5, 17) == 1 && extra.Allowed());
+        // The phone slows the chip down for a while: that says nothing about their cost, they come back afterwards.
+        Gow3Coarse::Extra slowed;
+        double s = 0;
+        const auto chip = [&](int windows, double ms) {
+            int changes = 0;
+            for (int i = 0; i < windows; ++i) changes += slowed.Window(s += 1, ms, 33.3);
+            return changes;
+        };
+        assert(chip(30, 23) == 1 && slowed.Allowed() && chip(70, 27) == 0);
+        assert(chip(10, 61) == 1 && !slowed.Allowed() && chip(30, 24) == 1 && slowed.Allowed());
         // The game is late although the chip has room: a hitch is nothing, a hot phone ends them until it is even again.
         Gow3Coarse::Extra hot;
         double at = 1000;

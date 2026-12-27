@@ -443,7 +443,7 @@ internal fun GraphicsSettings(
             "gpu_mode", focus, "Graphics chip mode",
             listOf("auto" to "Auto", "tiles" to "Tiles", "direct" to "Direct"),
             iniOr(ini, "gpu_mode", "auto"),
-            "How the chip draws a picture. Auto lets the driver choose. Try the others in the same match and keep the one with the most FPS. Only with a Turnip driver.",
+            "How the chip draws a picture. Auto measures it in your first match (about 2 minutes) and keeps the fastest. Only with a Turnip driver.",
         ) { save("gpu_mode", it) }
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)

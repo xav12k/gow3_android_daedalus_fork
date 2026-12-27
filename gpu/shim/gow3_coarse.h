@@ -153,7 +153,8 @@ public:
                                               ///< 25 of 30, as VCFG 2.38 (vcfg-labs, MIT) has it: 50 shown are smoother than 28
     static constexpr int Slowly = 4;          ///< measurements: a single hitch does not end them
     static constexpr double Room = 0.93;      ///< of the time of a picture, with the pictures in between (Control::TooMuch)
-    static constexpr double Cost = 5.0, MostCost = 15.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
+    static constexpr double SlowedDown = 1.6;
+    static constexpr double Cost = 5.0, MostCost = 9.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
 
     /// Once per measurement of Control. `pace`: the game's own pictures, as part of the wanted ones. A hot phone slows
     /// the processor first: the chip still has room then, but the pictures in between are heat (the match of 2026-12-26:
@@ -175,7 +176,9 @@ public:
         if (late < Late && slow < Slowly * 2) {
             return false;
         }
-        if (late >= Late) {
+        // Far more than they can cost: the phone has slowed the chip down (23 ms became 60 on 2026-12-26, and with "they cost 15"
+        // the pictures in between stayed away for minutes after it was over).
+        if (late >= Late && ms < before * SlowedDown) {
             cost = std::clamp(ms - before, cost, MostCost);
         }
         rest = seconds - since > Good ? Rest : std::min(rest * 2, LongestRest);

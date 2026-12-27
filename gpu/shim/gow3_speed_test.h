@@ -205,6 +205,10 @@ public:
     [[nodiscard]] std::uint32_t Bits() const noexcept {
         return bits[turn];
     }
+    /// Done, and there was enough of a match to know.
+    [[nodiscard]] bool Decided() const noexcept {
+        return done && pairs == Pairs;
+    }
 
     /// Once per picture. Returns the setting for it.
     std::uint32_t Frame(const Counters& now) {
@@ -229,7 +233,7 @@ public:
         }
         const double draws = double(now.draws - from.draws), shown = double(now.shown - from.shown);
         const bool match = shown > 0 && draws / shown >= Heavy && passed < Measure * 2;
-        cost[turn] = match ? std::max(passed * 1e6 - double(now.free_ns - from.free_ns) / 1e3, 0.0) / draws : 0;
+        cost[turn] = match ? std::max(passed * 1e6 - double(static_cast<std::int64_t>(now.free_ns - from.free_ns)) / 1e3, 0.0) / draws : 0;
         measuring = false;
         from = now;
         // Old, new, new, old, ...: what changes slowly hits both the same.

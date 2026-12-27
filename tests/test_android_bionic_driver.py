@@ -75,18 +75,34 @@ extern "C" int vk_icdNegotiateLoaderICDInterfaceVersion(uint32_t* v) { return *v
         script = (ROOT/'tools/android/bionic/run-bionic.sh').read_text()
         setting = next(line for line in script.splitlines() if line.startswith('setting() {'))
         first = script.index('case "$(setting gpu_mode)"')
-        block = script[first:script.index('# "Steady FPS"', first)]
-        ini = self.tmp/'mode.ini'
-        for text, given, wanted in (('', None, ''), ('gpu_mode=auto\n', None, ''), ('gpu_mode=tiles\n', None, 'gmem'),
-                                    ('gpu_mode=direct\n', None, 'sysmem'), ('gpu_mode=tiles\n', 'nolrz', 'nolrz')):
-            ini.write_text(text)
+        block = script[first:script.index('# There only while the phone takes its first hint', first)]
+        out = self.tmp/'out'
+        out.mkdir()
+        state = out/'gpu-mode.state'
+
+        def start(text='', given=None, size='960x540'):
+            (self.tmp/'mode.ini').write_text(text)
             env = {key: value for key, value in os.environ.items() if key != 'TU_DEBUG'}
-            env['GOW3_CONFIG'] = str(ini)
+            env.update(GOW3_CONFIG=str(self.tmp/'mode.ini'), GOW3_GAME_RES=size, GOW3_VULKAN_DRIVER='/drivers/a b.so')
             if given:
                 env['TU_DEBUG'] = given
-            shown = subprocess.run(['sh', '-c', 'set -eu\n'+setting+'\n'+block+'\nsh -c \'echo "[${TU_DEBUG:-}]"\''],
-                                   env=env, capture_output=True, text=True, check=True).stdout
-            self.assertEqual(shown.splitlines()[-1], f'[{wanted}]', text)
+            show = '\nsh -c \'echo "[${TU_DEBUG:-}][${GOW3_GPU_MODE_TEST:-}][$(cat "${TU_DEBUG_FILE:-/dev/null}")]"\''
+            return subprocess.run(['sh', '-c', f'set -eu\nturnip=custom\nout="{out}"\n{setting}\n{block}{show}'],
+                                  env=env, capture_output=True, text=True, check=True).stdout.splitlines()[-1]
+
+        self.assertEqual(start('gpu_mode=tiles\n'), '[gmem][][]')
+        self.assertEqual(start('gpu_mode=direct\n'), '[sysmem][][]')
+        self.assertEqual(start('gpu_mode=tiles\n', 'nolrz'), '[nolrz][][]')
+        self.assertFalse(state.exists())
+        for _ in range(4):  # measured in the first match, unless four starts end before it is known
+            self.assertEqual(start(), '[][1][]')
+        self.assertEqual(start('gpu_mode=auto\n'), '[][][]')
+        key = 'custom /drivers/a b.so 960x540'
+        for word, now in (('sysmem', 'sysmem'), ('gmem', 'gmem'), ('auto', '')):
+            state.write_text(f'{key}\n{word}\n')
+            self.assertEqual(start(), f'[][][{now}]')
+        state.write_text(f'{key}\nsysmem\n')
+        self.assertEqual(start(size='1280x720'), '[][1][]')  # another picture size is measured again
 
     def run_library(self, code, name='driver.so', custom=True):
         source = self.tmp/'fixture.cpp'

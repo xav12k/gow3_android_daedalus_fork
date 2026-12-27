@@ -81,10 +81,6 @@ export GOW3_MIP_BIAS
 # (image_formats.h). Off in the settings: as before 2026-12-25.
 case "$(setting picture_storage)" in 0) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-0} ;; *) GOW3_FORMAT_LISTS=${GOW3_FORMAT_LISTS:-1} ;; esac
 export GOW3_FORMAT_LISTS
-# "Graphics chip mode": Turnip draws in tiles (in the chip's own small memory) or straight into the phone's memory. Auto: the
-# driver chooses for each pass. It reads this once, when it is loaded; other drivers do not know it.
-case "$(setting gpu_mode)" in tiles) TU_DEBUG=${TU_DEBUG:-gmem} ;; direct) TU_DEBUG=${TU_DEBUG:-sysmem} ;; esac
-[ -z "${TU_DEBUG:-}" ] || { export TU_DEBUG; echo "Graphics chip mode: $TU_DEBUG"; }
 # "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
 case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
 export GOW3_STEADY_FPS
@@ -98,6 +94,25 @@ probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
 mkdir -p "$out"
+# "Graphics chip mode": Turnip draws in tiles (in the chip's own small memory) or straight into the phone's memory; other drivers do
+# not know it. Auto: the first match finds out what is faster with this driver and picture size (gow3_gpu_mode.h), and it is kept. Starts
+# that ended before it was known are counted; after four the driver chooses for itself again.
+case "$(setting gpu_mode)" in tiles) TU_DEBUG=${TU_DEBUG:-gmem} ;; direct) TU_DEBUG=${TU_DEBUG:-sysmem} ;; esac
+if [ -n "${TU_DEBUG:-}" ]; then export TU_DEBUG; echo "Graphics chip mode: $TU_DEBUG"
+else
+ export TU_DEBUG_FILE="$out/gpu-mode.now" GOW3_GPU_MODE_STATE="$out/gpu-mode.state"
+ export GOW3_GPU_MODE_KEY="$turnip ${GOW3_VULKAN_DRIVER:-} $GOW3_GAME_RES"
+ mode=
+ [ "$(head -n 1 "$GOW3_GPU_MODE_STATE" 2>/dev/null)" != "$GOW3_GPU_MODE_KEY" ] || mode=$(sed -n 2p "$GOW3_GPU_MODE_STATE")
+ case "$mode" in
+  auto|sysmem|gmem) echo "Graphics chip mode: $mode, measured in an earlier match" ;;
+  'trying 4') mode=auto; echo "Graphics chip mode: auto, no match was long enough to measure it" ;;
+  *) case "$mode" in 'trying '[1-3]) next=$((${mode#trying }+1)) ;; *) next=1 ;; esac
+   printf '%s\ntrying %s\n' "$GOW3_GPU_MODE_KEY" "$next" > "$GOW3_GPU_MODE_STATE"
+   export GOW3_GPU_MODE_TEST=1; mode=auto; echo "Graphics chip mode: measured in the first match" ;;
+ esac
+ case "$mode" in sysmem|gmem) echo "$mode" > "$TU_DEBUG_FILE" ;; *) echo > "$TU_DEBUG_FILE" ;; esac
+fi
 # There only while the phone takes its first hint: the game ended in that moment the last time. Off and on in the settings tries again.
 export GOW3_POWER_HINT_TRYING="$out/power-hint.trying"
 if [ "$(setting power_hint)" = 0 ]; then rm -f "$GOW3_POWER_HINT_TRYING"

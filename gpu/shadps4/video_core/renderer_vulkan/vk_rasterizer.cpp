@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_coarse.h"
+#include "gow3_gpu_mode.h"
 #include "gow3_speed_test.h"
 #include "gow3_two_threads.h"
 #include "gow3_thread_profile.h"
@@ -3937,6 +3938,9 @@ void Rasterizer::OnGameFrame() {
         if (duel.Done()) {
             Gow3LabelTrial::Note(duel.Bits() == base ? "off" : "kept");
         }
+    } else {
+        Gow3GpuMode::Frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                           Gow3Stats::draws.load(), Gow3Stats::flips.load(), Gow3Stats::gpu_busy_ns.load());
     }
     static const SceneResolution::Size small = [] {
         SceneResolution::Size size{1280, 720};
