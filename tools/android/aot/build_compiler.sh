@@ -39,9 +39,10 @@ if [[ $(cat "$kept/.version" 2>/dev/null) != "$version" ]]; then
         tar -xf "$deps/mimalloc/mimalloc.tar.gz" -C "$deps/mimalloc"
     fi
     bash fetch-fex.sh
+    export BB_X86_DEPS=$deps BB_FEX_TREE=$work/out/recomp-fex
     export BB_JOBS=${GOW3_JOBS_COMPILER:-$(nproc)} BB_RECOMP_VERSION=1.3.0-wwe2k23.1
-    [[ -z ${GOW3_NDK:-} ]] || export BB_NDK=$GOW3_NDK
-    bash arm64/package-android.sh
+    if [[ -n ${GOW3_NDK:-} ]]; then export BB_NDK=$GOW3_NDK; else bash fetch-ndk.sh; fi
+    bash arm64/package-android.sh || { tail -n 40 out/*.log; exit 1; }
     # Marked as another version than the original (section 7 of its licence).
     echo "modified for WWE 2K23 for Android: tools/android/aot/compiler-patches, not an official release" >> out/android/VERSION
     rm -rf "$kept" && mkdir -p "$kept"
