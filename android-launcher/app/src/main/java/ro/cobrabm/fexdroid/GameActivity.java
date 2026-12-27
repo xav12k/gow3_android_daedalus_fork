@@ -992,9 +992,18 @@ public final class GameActivity extends Activity {
                 +new java.util.Date(getPackageManager().getPackageInfo(getPackageName(),0).lastUpdateTime));
             if (Build.VERSION.SDK_INT<30) return;
             android.app.ActivityManager manager=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
-            for (android.app.ApplicationExitInfo e : manager.getHistoricalProcessExitReasons(getPackageName(),0,3))
+            boolean told=false; int seen=0;
+            for (android.app.ApplicationExitInfo e : manager.getHistoricalProcessExitReasons(getPackageName(),0,8)) {
+                final boolean stuck=e.getReason()==android.app.ApplicationExitInfo.REASON_ANR && !told;
+                if (!stuck && seen++>=3) continue;
                 out.println("Earlier end: "+new java.util.Date(e.getTimestamp())+", because of "+GameLogs.reason(e.getReason())
                     +" (status "+e.getStatus()+", "+e.getRss()/1024+" MiB"+(e.getDescription()==null ? "" : ", "+e.getDescription())+")");
+                if (!stuck) continue;
+                told=true;
+                try (java.io.InputStream report=e.getTraceInputStream()) {
+                    if (report!=null) out.print(GameLogs.stuckAt(new BufferedReader(new InputStreamReader(report))));
+                }
+            }
         } catch (Exception ex) { out.println("Start notes: "+ex); }
     }
     private void error(String message) {
@@ -1007,7 +1016,7 @@ public final class GameActivity extends Activity {
         if (p!=null) { p.destroyForcibly(); try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } }
     }
     @Override protected void onDestroy() {
-        destroyed=true; pad.reset(); audio.stop(); rumble.stop(); main.removeCallbacksAndMessages(null);
+        destroyed=true; pad.reset(); pad.stop(); audio.stop(); rumble.stop(); main.removeCallbacksAndMessages(null);
         TranslationService.end(this);
         if (bionicRuntime()) Gow3Present.stop(); else DisplayBridge.stop(); stopGame(); if (xvfb!=null) xvfb.destroyForcibly();
         worker.shutdownNow(); super.onDestroy();

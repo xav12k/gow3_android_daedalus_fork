@@ -26,8 +26,11 @@ final class PadBridge {
     private final java.util.Map<String,Integer> presses=new java.util.TreeMap<>();
     private Set<String> down=new LinkedHashSet<>();
     private String written="";
+    private final Object lock=new Object();
+    private String next;
+    private final Thread writer=new Thread(this::publish,"2K23-pad");
 
-    PadBridge(File state) { this.state=state; reset(); }
+    PadBridge(File state) { this.state=state; writer.setDaemon(true); writer.setPriority(Thread.MAX_PRIORITY); writer.start(); reset(); }
 
     void setSwapFaceButtons(boolean enabled) { reset(); swapFaceButtons=enabled; }
 
@@ -136,14 +139,28 @@ final class PadBridge {
         presses.forEach((key,count) -> text.append(" +").append(key).append('=').append(count));
         text.append('\n');
         if (text.toString().equals(written)) return; // a finger that trembles on a button changes nothing
-        File temp=new File(state.getPath()+".tmp");
-        try {
-            state.getParentFile().mkdirs();
-            try (FileOutputStream out=new FileOutputStream(temp)) {
-                out.write(text.toString().getBytes(StandardCharsets.US_ASCII));
-            }
-            if (!temp.renameTo(state)) throw new java.io.IOException("Cannot publish controller state");
-            written=text.toString();
-        } catch (java.io.IOException ex) { android.util.Log.e("WWE 2K23", "Controller bridge",ex); }
+        written=text.toString();
+        synchronized (lock) { next=written; lock.notify(); }
     }
+
+    /** The phone's storage may keep a write waiting for seconds while the game loads, and the thread of the screen must not wait with
+     *  it: after five seconds Android calls the app "not responding". The counts in the text say what happened in between. */
+    private void publish() {
+        File temp=new File(state.getPath()+".tmp");
+        String done=null;
+        while (true) {
+            String text;
+            synchronized (lock) {
+                while (next==null || next.equals(done)) try { lock.wait(); } catch (InterruptedException stop) { return; }
+                text=next;
+            }
+            done=text;
+            try {
+                state.getParentFile().mkdirs();
+                try (FileOutputStream out=new FileOutputStream(temp)) { out.write(text.getBytes(StandardCharsets.US_ASCII)); }
+                if (!temp.renameTo(state)) throw new java.io.IOException("Cannot publish controller state");
+            } catch (java.io.IOException ex) { android.util.Log.e("WWE 2K23", "Controller bridge",ex); }
+        }
+    }
+    void stop() { writer.interrupt(); }
 }

@@ -69,6 +69,21 @@ public final class GameLogs {
             return line==null ? -1 : Long.parseLong(line.replaceAll("[^0-9]",""));
         } catch (Exception ignored) { return -1; }
     }
+    /** Where the app stood when Android called it "not responding": the threads of the screen out of the phone's own report. */
+    public static String stuckAt(BufferedReader report) throws java.io.IOException {
+        StringBuilder text=new StringBuilder();
+        int left=0;
+        for (String line; (line=report.readLine())!=null;) {
+            if (line.startsWith("\"")) {
+                String name=line.substring(1,Math.max(1,line.indexOf('"',1)));
+                left=name.equals("main") ? 40 : name.equals("RenderThread") || name.startsWith("2K23") || name.startsWith("WWE 2K23") ? 14 : 0;
+            } else if (line.trim().isEmpty()) left=0;
+            if (left<=0 || line.startsWith("  | ") && !line.contains("state=")) continue;
+            --left;
+            text.append("  stuck: ").append(line.length()>180 ? line.substring(0,180) : line).append('\n');
+        }
+        return text.toString();
+    }
     /** ApplicationExitInfo.REASON_* in words. */
     public static String reason(int reason) {
         String[] names={"unknown","it ended itself","a signal","low memory of the phone","a crash","a native crash","not responding",

@@ -880,6 +880,79 @@ static void muscle_move_hook(GuestRegs *regs) {
 static int same(uint64_t offset, const unsigned char *bytes, size_t size) {
     return offset+size<=code_size && !memcmp(image+offset,bytes,size);
 }
+/* A video of the game that does not open. The videos on the screens of the arena (Movies/titantron/...) and in the menus have a list
+ * of states; in state 2 the game waits for "open" and then takes the size of the picture out of the handle at VIDEO_HANDLE, without
+ * asking whether there is one: with a damaged video the entrance ended there (27 December, three times at 0x2dc6eef). Such a video is
+ * opened once more under the name of one from the same folder that did open, in this session or an earlier one (<user dir>/video.txt).
+ * Without one, or when that fails too, it counts as played to its end: the game asks for exactly that state itself (0x2dc644d).
+ *   0x2dc6e6e: cmp eax,3; jne VIDEO_WAIT; VIDEO_OPENED: mov eax,[rbx+VIDEO_ORDER]; mov [rbx+VIDEO_ORDER],0
+ * rbx is the video, rsi its state in the list; the thread of the videos does what stands in VIDEO_ORDER when VIDEO_STEP is 1, and puts
+ * 3 there when it is done. */
+enum { VIDEO_OPENED=0x2dc6e77, VIDEO_WAIT=0x2dc6f33, VIDEO_EVENT=0x2dc6f35,
+    VIDEO_HANDLE=0x10, VIDEO_ORDER=0x48, VIDEO_STEP=0x4c, VIDEO_GONE_ON=0x58, VIDEO_NAME=0x78, VIDEO_NAME_SIZE=128, VIDEO_PLAYED=10 };
+static const unsigned char video_opened_bytes[]={0x83,0xf8,0x03,0x0f,0x85,0xbc,0,0,0, 0x8b,0x43,0x48, 0xc7,0x43,0x48,0,0,0,0};
+static const unsigned char video_wait_bytes[]={0x31,0xc0,0x48,0x83,0xc4,0x08};
+static char video_well[VIDEO_NAME_SIZE]; /* the last one of the arena's screens that opened */
+static int video_known;
+static int arena_video(const char *name) {
+    static const char folder[]="movies/titantron/";
+    for (int i=0;folder[i];++i) if ((name[i]|0x20)!=(folder[i]|0x20)) return 0;
+    return 1;
+}
+static void video_file(char *path, size_t size) { snprintf(path,size,"%s/video.txt",runtime_file_user_dir()); }
+static void video_load(void) {
+    if (video_known++) return;
+    char path[1024], name[VIDEO_NAME_SIZE]; video_file(path,sizeof(path));
+    FILE *f=fopen(path,"r");
+    if (!f) return;
+    if (fgets(name,sizeof(name),f)) {
+        name[strcspn(name,"\r\n")]=0;
+        if (arena_video(name)) snprintf(video_well,sizeof(video_well),"%s",name);
+    }
+    fclose(f);
+}
+static void video_opened(const char *name) {
+    video_load();
+    if (!arena_video(name) || !strcmp(video_well,name)) return;
+    const int first=!*video_well;
+    snprintf(video_well,sizeof(video_well),"%s",name);
+    char path[1024]; video_file(path,sizeof(path));
+    FILE *f=first ? fopen(path,"w") : NULL; /* one is enough for the next start */
+    if (f) { fprintf(f,"%s\n",name); fclose(f); }
+}
+static void video_hook(GuestRegs *regs) {
+    unsigned char *const video=(unsigned char *)(uintptr_t)regs->gpr[GUEST_RBX];
+    uint64_t handle; char name[VIDEO_NAME_SIZE];
+    memcpy(&handle,video+VIDEO_HANDLE,8);
+    memcpy(name,video+VIDEO_NAME,sizeof(name)); name[sizeof(name)-1]=0;
+    if (handle) {
+        video_opened(name);
+        regs->gpr[GUEST_RAX]=word(video+VIDEO_ORDER); /* what stood here */
+        regs->rip=(uintptr_t)image+VIDEO_OPENED+3;
+        return;
+    }
+    static unsigned times;
+    const int other=(video_load(),arena_video(name)) && *video_well && strcmp(video_well,name);
+    if (++times<=30) {
+        printf("2K23 damaged data: video \"%s\" does not open, %s%s%s (order %u, %u so far)\n",name,other ? "\"" : "",
+               other ? video_well : "counts as played",other ? "\" instead" : "",word(video+VIDEO_ORDER),times);
+        fflush(stdout);
+    }
+    const uint32_t none=0, played=VIDEO_PLAYED;
+    memcpy(video+VIDEO_GONE_ON,&none,4);
+    if (other) {
+        memset(video+VIDEO_NAME,0,VIDEO_NAME_SIZE);
+        memcpy(video+VIDEO_NAME,video_well,strlen(video_well));
+        __atomic_store_n((uint32_t *)(void *)(video+VIDEO_STEP),1u,__ATOMIC_SEQ_CST); /* last: the other thread starts with it */
+        regs->rip=(uintptr_t)image+VIDEO_WAIT;
+        return;
+    }
+    runtime_allow_null(); /* what else looks at this video finds zeros */
+    memcpy(video+VIDEO_ORDER,&none,4); memcpy(video+VIDEO_STEP,&none,4);
+    memcpy((void *)(uintptr_t)regs->gpr[GUEST_RSI],&played,4);
+    regs->gpr[GUEST_RAX]=1;
+    regs->rip=(uintptr_t)image+VIDEO_EVENT;
+}
 /* The size of the picture the game draws, 1920x1080 on a PS4 and 3200x1800 on a PS4 Pro with a 4K screen (it stretches
  * that to the screen itself, with the menus on top). A phone spends 50 ms on one 1920x1080 picture of a match, so the
  * setting "Rendering resolution" (GOW3_GAME_RES=<width>x<height>) goes in here:
@@ -1562,4 +1635,7 @@ void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {
            same(0xe30e90,muscle_start_bytes,sizeof(muscle_start_bytes)) &&
            guest_cpu_hook((uintptr_t)base+MUSCLE_ORIGIN,7,muscle_origin_hook) &&
            guest_cpu_hook((uintptr_t)base+MUSCLE_MOVE,3,muscle_move_hook) ? "installed" : "not installed");
+    printf("2K23 fixes: videos that do not open %s\n",same(VIDEO_OPENED-9,video_opened_bytes,sizeof(video_opened_bytes)) &&
+           same(VIDEO_WAIT,video_wait_bytes,sizeof(video_wait_bytes)) &&
+           guest_cpu_hook((uintptr_t)base+VIDEO_OPENED,3,video_hook) ? "installed" : "not installed");
 }
