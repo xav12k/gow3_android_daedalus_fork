@@ -195,6 +195,27 @@ print('BBR-PROGRESS""" % self.folder, 1)
         self.assertEqual(jobs[1:], [max(1, jobs[0] - 1), max(1, jobs[0] - 2)])
         self.assertIn('it goes on with less', result.stderr)
 
+    def test_parts_of_an_earlier_start_count(self):
+        kept = native_code.kept_parts('reuse: 128 of 256 shards kept from an earlier run, 128 to recompile (30.8 of 61.6 MB of x86 code)')
+        self.assertEqual(kept, (128, 256))
+        self.assertAlmostEqual(native_code.percent('BBR-PROGRESS compile 0 3082455000', kept), 5 + 92 / 2)
+        self.assertAlmostEqual(native_code.percent('BBR-PROGRESS compile 3082455000 3082455000', kept), 97)
+        self.assertEqual(native_code.finished_parts('BBR-PROGRESS compile 0 3082455000', kept), (128, 256))
+        self.assertEqual(native_code.finished_parts('BBR-PROGRESS compile 1541227500 3082455000', kept), (192, 256))
+        self.assertIsNone(native_code.finished_parts('BBR-PROGRESS lift 1 2', kept))
+        self.assertIsNone(native_code.kept_parts('reused'))
+
+    def test_a_long_part_is_explained(self):
+        self.write('compiler', COMPILER.replace("print('BBR-PROGRESS compile 1 2')",
+                   "import time\nprint('reuse: 100 of 200 shards kept', flush=True)\nprint('BBR-PROGRESS compile 1 2', flush=True)\ntime.sleep(4)", 1)
+                   .encode()).chmod(0o755)
+        os.environ['GOW3_AOT_QUIET'] = '2'
+        self.addCleanup(os.environ.pop, 'GOW3_AOT_QUIET')
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('AOT parts: 150 200', result.stderr)
+        self.assertRegex(result.stderr, r'no new part for \d+ minutes; the compiler worked \d+ s since the last line and has \d+ MB')
+
     def test_memory_that_stays_short_ends_it_and_keeps_the_parts(self):
         self.write('compiler', ("#!%s\nimport time\nopen('%s/meminfo', 'w').write('MemAvailable: 300000 kB\\n')\ntime.sleep(30)\n"
                                 % (sys.executable, self.folder)).encode()).chmod(0o755)

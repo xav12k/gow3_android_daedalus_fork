@@ -10,7 +10,7 @@ ndk=${GOW3_NDK:-${ANDROID_NDK_HOME:-}}
 : "${ndk:?Set GOW3_NDK or ANDROID_NDK_HOME}"
 llvm=$ndk/toolchains/llvm/prebuilt/linux-x86_64
 target=--target=aarch64-linux-android${GOW3_BIONIC_API:-30}
-bash tools/android/aot/fetch_compiler.sh "$out"
+bash tools/android/aot/build_compiler.sh "$out"
 python3 tools/android/aot/make_catalog.py "$out/catalog.txt"
 mkdir -p "$out/lib" "$out/objects"
 flags=("$target" -O2 -g -fPIC -pthread -march=armv8.2-a -fno-strict-aliasing -Wall -Wextra -Werror -Isrc -Icpu/aot)

@@ -13,7 +13,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  compiler: # the program that translates the game on the phone; it changes rarely and takes long, so it is kept
+    if: github.ref == 'refs/heads/wwe2k23'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          key: aot-compiler-${{ hashFiles('tools/android/aot/build_compiler.sh', 'tools/android/aot/compiler-patches/*') }}
+          path: out/aot-compiler
+          lookup-only: true
+      - name: Build it
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/system-images /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get install -y -q ninja-build zstd
+          unset ANDROID_NDK_HOME
+          bash tools/android/aot/build_compiler.sh "$RUNNER_TEMP/compiler"
+          ls -lR "$RUNNER_TEMP/compiler" | head -30
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          key: aot-compiler-${{ hashFiles('tools/android/aot/build_compiler.sh', 'tools/android/aot/compiler-patches/*') }}
+          path: out/aot-compiler
   build:
+    needs: compiler
     if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/experimental-bionic' || github.ref == 'refs/heads/wwe2k23'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -66,6 +92,13 @@ jobs:
             .local-deps/android/bionic-src/*/LICENSE
             .local-deps/android/bionic-src/*/COPYING.LGPLv2.1
             .local-deps/android/orbis-pkg/LICENSE-*
+      - name: The translator that the first job built
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          key: aot-compiler-${{ hashFiles('tools/android/aot/build_compiler.sh', 'tools/android/aot/compiler-patches/*') }}
+          path: out/aot-compiler
+          fail-on-cache-miss: true
       - name: Build Android Python for existing patch validators
         if: steps.cache.outputs.cache-hit != 'true'
         run: GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash tools/android/bionic/build_python.sh

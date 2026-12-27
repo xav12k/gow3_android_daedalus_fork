@@ -1,0 +1,51 @@
+diff --git a/src/codegen.cpp b/src/codegen.cpp
+index dd4ad75..eddbf6d 100644
+--- a/src/codegen.cpp
++++ b/src/codegen.cpp
+@@ -6,6 +6,7 @@
+ #include <llvm/Analysis/LoopAnalysisManager.h>
+ #include <llvm/IR/LegacyPassManager.h>
+ #include <llvm/IR/Module.h>
++#include <llvm/IR/PassInstrumentation.h>
+ #include <llvm/IR/Verifier.h>
+ #include <llvm/MC/TargetRegistry.h>
+ #include <llvm/Passes/PassBuilder.h>
+@@ -74,7 +75,13 @@ void setModuleTarget(Module& m, TargetMachine& tm) {
+ 
+ void optimizeModule(Module& m, TargetMachine& tm, int level) {
+   if (level <= 0) return;
+-  PassBuilder pb(&tm);
++  // Units with very many entries are not optimised (lower_llvm.cpp, "plainFrom").
++  PassInstrumentationCallbacks pic;
++  pic.registerShouldRunOptionalPassCallback([](StringRef, Any ir) {
++    const auto* f = any_cast<const Function*>(&ir);
++    return !f || !(*f)->hasOptNone();
++  });
++  PassBuilder pb(&tm, PipelineTuningOptions(), std::nullopt, &pic);
+   LoopAnalysisManager lam; FunctionAnalysisManager fam; CGSCCAnalysisManager cgam; ModuleAnalysisManager mam;
+   pb.registerModuleAnalyses(mam); pb.registerCGSCCAnalyses(cgam); pb.registerFunctionAnalyses(fam);
+   pb.registerLoopAnalyses(lam); pb.crossRegisterProxies(lam, fam, cgam, mam);
+diff --git a/src/lower_llvm.cpp b/src/lower_llvm.cpp
+index e96b1d3..4800256 100644
+--- a/src/lower_llvm.cpp
++++ b/src/lower_llvm.cpp
+@@ -3,6 +3,7 @@
+ // lower_ops.cpp, vector and FP ops in lower_vector.cpp.
+ #include "lower_impl.h"
+ 
++#include <cstdlib>
+ #include <llvm/IR/MDBuilder.h>
+ #include <llvm/IR/Verifier.h>
+ 
+@@ -944,6 +945,11 @@ void Lower::run() {
+     B.CreateRetVoid();
+     res->resumeCases = cases.size() + bbCases.size();
+     if (granular) { res->granularUnits = 1; res->granularCases = cases.size() + bbCases.size(); }
++    // Modified for WWE 2K23 for Android (2026-12-27): every case is one more way into the unit, and the time of the optimiser and the code generator grows
++    // with the square of their number: 53 KB of x86 code with 14,700 of them took 159 s on a PC instead of 2 s, and phones stood still for an hour and more.
++    // Such a unit is left as it is lowered (codegen.cpp): its values stay in memory between the blocks.
++    static const size_t plainFrom = getenv("BBR_PLAIN_FROM") ? strtoull(getenv("BBR_PLAIN_FROM"), nullptr, 0) : 2000;
++    if (granular && cases.size() + bbCases.size() >= plainFrom) { F->addFnAttr(Attribute::OptimizeNone); F->addFnAttr(Attribute::NoInline); }
+   } else if (m.O.resumeEntries || granular) {
+     // No case here, but a probe (flag set, rip = the wanted address) must still be declined: returning at once with the flag set, so the dispatcher tries
+     // the next unit. Running the unit's own code from its entry would execute something the jump never targeted.

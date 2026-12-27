@@ -33,6 +33,7 @@ MOST_FAILURES = 2  # starts that ended at once with the translated code
 MB = 1 << 20
 # While it translates: with less free memory (MB) than this the phone soon ends the app, so one worker less goes on with the finished parts.
 SHORT, SHORT_ALONE, ENOUGH = 800, 450, 1200
+QUIET = float(os.environ.get('GOW3_AOT_QUIET', 600))  # seconds without a finished part until the log says what the compiler does
 PATIENCE = float(os.environ.get('GOW3_AOT_PATIENCE', 600))  # seconds until there is enough memory again
 
 
@@ -183,18 +184,46 @@ def missed_places(log):
     return sorted({int(x, 16) for x in re.findall(r'^miss \+(0x[0-9a-fA-F]+)', text, re.M)})
 
 
-def percent(line):
+def percent(line, kept=(0, 0)):
+    """`kept`: the parts that an earlier start finished, and all. The compiler leaves them out of what it counts, so every start began at
+    5 % again although half of the game was translated (2026-12-27)."""
     match = re.match(r'BBR-PROGRESS (\w+) (\d+) (\d+)', line)
     if not match or match[1] not in STAGES:
         return None
     start, weight = STAGES[match[1]]
-    return start + weight * min(1, int(match[2]) / max(1, int(match[3])))
+    done = min(1, int(match[2]) / max(1, int(match[3])))
+    if match[1] == 'compile' and kept[1]:
+        done = (kept[0] + (kept[1] - kept[0]) * done) / kept[1]
+    return start + weight * done
 
 
-def finished_parts(line):
-    """(done, all) of the long stage. One percent is three parts and can take minutes: the screen counts the parts."""
+def finished_parts(line, kept):
+    """(done, all) of the long stage. One percent is three parts and can take minutes: the screen counts the parts. The compiler counts bytes."""
     match = re.match(r'BBR-PROGRESS compile (\d+) (\d+)', line)
+    if not match or not kept[1]:
+        return None
+    return kept[0] + int((kept[1] - kept[0]) * min(1, int(match[1]) / max(1, int(match[2]))) + 1e-6), kept[1]
+
+
+def kept_parts(line):
+    match = re.match(r'reuse: (\d+) of (\d+) shards kept', line)
     return (int(match[1]), int(match[2])) if match else None
+
+
+def load(group):
+    """What the processes of a group have used: seconds of processor time and MB of memory. A part that takes long can be told from a phone
+    that has put the app to sleep."""
+    seconds = memory = 0
+    for process in Path('/proc').glob('[0-9]*'):
+        try:
+            if os.getpgid(int(process.name)) != group:
+                continue
+            fields = (process / 'stat').read_text().rpartition(')')[2].split()
+            seconds += (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+            memory += int((process / 'statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE') // MB
+        except (OSError, ValueError, IndexError):
+            pass
+    return seconds, memory
 
 
 def free_memory(meminfo):
@@ -207,10 +236,12 @@ def compile_library(command, log_path, parent, meminfo, least=0, cooling=None, p
     Returns its code, None when the memory ran short. parts['done']: how many parts were finished at most."""
     parts = {} if parts is None else parts
     started, last_said, first, short = time.monotonic(), None, None, []
+    kept, last_part, news = (0, PARTS), -1, [time.monotonic()]
     with open(log_path, 'w') as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
                                                       start_new_session=True) as compiler:
         def watch():
             seen = checked = 0
+            told, used = time.monotonic(), 0.0
             while compiler.poll() is None:
                 if cooling and time.monotonic() - checked >= 3:
                     checked = time.monotonic()
@@ -218,6 +249,11 @@ def compile_library(command, log_path, parent, meminfo, least=0, cooling=None, p
                         say(f'now on {cooling}')
                     cooling.apply(compiler.pid)  # children take it over, but a new thread may have begun before
                 free = free_memory(meminfo.read_text())
+                if time.monotonic() - max(told, news[0]) >= QUIET:
+                    seconds, memory = load(compiler.pid)
+                    say(f'no new part for {(time.monotonic() - news[0]) / 60:.0f} minutes; the compiler worked {seconds - used:.0f} s since the last line and '
+                        f'has {memory} MB, {free} MB of memory free' + (f', {cooling}' if cooling else ''))
+                    told, used = time.monotonic(), seconds
                 seen = seen + 1 if 0 <= free < least else 0
                 if seen == 3:
                     short.append(free)
@@ -229,18 +265,21 @@ def compile_library(command, log_path, parent, meminfo, least=0, cooling=None, p
                 time.sleep(0.5)
         threading.Thread(target=watch, daemon=True).start()
         for line in compiler.stdout:
-            done = percent(line)
+            kept = kept_parts(line) or kept
+            done = percent(line, kept)
             if done is None:
                 log.write(line)
                 log.flush()
                 continue
             now = time.monotonic()
-            if count := finished_parts(line):
+            if (count := finished_parts(line, kept)) and count[0] != last_part:
                 parts['done'] = max(count[0], parts.get('done', 0))
                 print(f'AOT parts: {count[0]} {count[1]}', file=sys.stderr, flush=True)
-                if count[0] in (1, 2, 4) or count[0] and count[0] % 8 == 0:
+                news[0] = now
+                if last_part < 0 or count[0] // 4 != last_part // 4:
                     say(f'part {count[0]} of {count[1]} after {(now - started) / 60:.1f} minutes, {free_memory(meminfo.read_text())} MB of memory free'
                         + (f', {cooling}' if cooling else ''))
+                last_part = count[0]
             if first is None and done >= STAGES['compile'][0]:
                 first = now, done
             if int(done) != last_said:
