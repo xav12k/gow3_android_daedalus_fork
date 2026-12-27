@@ -228,7 +228,7 @@
     <string name="wwe_ready">Pasta do jogo definida</string>
     <string name="wwe_missing">Escolha a pasta do jogo em Arquivos</string>
     <string name="wwe_audio_note">Por enquanto o jogo usa o volume do celular. As opções de áudio do 2K23 virão em outra versão.</string>
-    <string name="wwe_controls_note">Os controles de toque e o editor ficam dentro do jogo. O remapeamento virá em outra versão.</string>
+    <string name="wwe_controls_note">Toque em um; ele é salvo na hora. No jogo, o pequeno botão de controle no topo também troca. Lá você pode mover, redimensionar ou ocultar botões em Editar layout.</string>
     <string name="wwe_locked_note">Estas opções foram feitas para outro jogo. Ficam desligadas até o suporte ao 2K23 existir.</string>
     <string name="wwe_later">Depois</string>
     <string name="wwe_port_author">Este port</string>

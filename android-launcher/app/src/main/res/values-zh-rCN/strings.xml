@@ -177,7 +177,7 @@
     <string name="wwe_ready">已设置游戏目录</string>
     <string name="wwe_missing">请在“文件”中选择游戏目录</string>
     <string name="wwe_audio_note">目前游戏使用手机音量。2K23 音频选项将在后续版本提供。</string>
-    <string name="wwe_controls_note">触控布局与编辑器在游戏内打开。手柄映射将在后续版本提供。</string>
+    <string name="wwe_controls_note">点按即可选择并保存。游戏内顶部的小手柄按钮也可以切换；在菜单的布局编辑中可移动、缩放或隐藏按钮。</string>
     <string name="wwe_locked_note">这些选项为另一款游戏制作，在 2K23 支持完成前保持关闭。</string>
     <string name="wwe_later">稍后</string>
     <string name="wwe_port_author">本移植</string>

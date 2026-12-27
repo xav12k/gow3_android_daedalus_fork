@@ -16,15 +16,16 @@ import java.util.Set;
 
 /** The on-screen controller: a look to choose (ControlStyle), and a layout whose buttons can be moved and resized. */
 final class TouchControllerOverlay extends View {
+    private static final String STYLE="style"; // not a button of the game: it opens the choice of looks
     private static final String[] NAMES={
         "l2","l1","touchpad","options","r1","r2","dpad",
         "triangle","circle","cross","square",
-        "leftstick","l3","r3","rightstick"
+        "leftstick","l3","r3","rightstick",STYLE
     };
     private static final float[][] DEFAULT={
         {87,105},{213,105},{640,105},{773,105},{1067,105},{1193,105},{160,465},
         {1120,405},{1190,475},{1120,545},{1050,475},
-        {320,612},{420,614},{860,614},{960,612}
+        {320,612},{420,614},{860,614},{960,612},{507,105}
     };
     private static final String[] ARROWS={"up","left","right","down"};
     private static final int GOLD=0xffffc233, NIGHT=0xf20b1020, SOFT=0xffa9b0cc;
@@ -133,7 +134,7 @@ final class TouchControllerOverlay extends View {
             float dx=Math.abs(x-p.x)/k,dy=Math.abs(y-p.y)/k,far=distance(x,y,p)/k;
             boolean inside=rectangle(name) ? dx<62 && dy<38
                     : far<(name.equals("dpad") ? 112 : stick(name) ? 70 : name.equals("l3") || name.equals("r3") ? 39
-                                       : name.equals("touchpad") || name.equals("options") ? 40 : 48);
+                                       : name.equals("touchpad") || name.equals("options") || name.equals(STYLE) ? 40 : 48);
             // The large ones give way to a small one that lies on them.
             float rank=name.equals("dpad") ? far+1000 : far;
             if (inside && rank<best) { best=rank; winner=name; }
@@ -147,11 +148,12 @@ final class TouchControllerOverlay extends View {
     private void publish() {
         pressed.clear();
         int lx=128,ly=128,rx=128,ry=128,l2=0,r2=0;
-        boolean left=false,right=false,mouse=false;
+        boolean left=false,right=false,mouse=false; choosing=false;
         for (int i=0;i<controls.size();i++) {
             String control=controls.valueAt(i);
             PointF p=positions.get(controls.keyAt(i));
             if (p==null) continue;
+            if (control.equals(STYLE)) { choosing=true; continue; }
             if (control.equals("dpad")) {
                 PointF c=center(control); float dead=22*factor(control);
                 if (p.x<c.x-dead) pressed.add("left");
@@ -179,10 +181,11 @@ final class TouchControllerOverlay extends View {
         pad.virtual(pressed,lx,ly,rx,ry,left,right,l2,r2);
         // A picture of all controls costs the phone time that the game needs: only when something looks different.
         float x=(left ? lx : 128)+1000*(right ? rx : 128), y=(left ? ly : 128)+1000*(right ? ry : 128);
-        String shown=String.join(" ",pressed)+left+right;
+        String shown=String.join(" ",pressed)+left+right+choosing;
         if (x!=drawnX || y!=drawnY || !shown.equals(drawn)) { drawnX=x; drawnY=y; drawn=shown; invalidate(); }
     }
     private String drawn="";
+    private boolean choosing; // a finger is on the button for the looks
     void release() { controls.clear(); positions.clear(); publish(); invalidate(); }
     /** Buttons can be moved and resized until DONE. */
     void edit() { away=false; release(); mode=Mode.EDIT; chosen=null; invalidate(); }
@@ -279,7 +282,10 @@ final class TouchControllerOverlay extends View {
             controls.put(id,name==null ? "mouse" : name);
             positions.put(id,new PointF(x,y));
         } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) {
+            // The looks: only for a tap of one finger alone that ends on the button, not in the middle of a fight.
+            boolean open=STYLE.equals(controls.get(id)) && controls.size()==1 && STYLE.equals(hit(layoutX(e,at),layoutY(e,at)));
             controls.remove(id); positions.remove(id);
+            if (open) { UiSound.tap(getContext()); chooseStyle(); return true; }
         }
         if (action==MotionEvent.ACTION_MOVE) {
             for (int i=0;i<e.getPointerCount();i++) {
@@ -291,7 +297,7 @@ final class TouchControllerOverlay extends View {
     }
 
     private boolean lit(String name) {
-        return name.equals(dragged) || pressed.contains(name) || (name.equals("touchpad") && pressed.contains("touchpad_right"));
+        return name.equals(dragged) || pressed.contains(name) || (choosing && name.equals(STYLE)) || (name.equals("touchpad") && pressed.contains("touchpad_right"));
     }
     private void control(Canvas c,String name) {
         PointF p=home(name); boolean lit=lit(name);
@@ -300,6 +306,7 @@ final class TouchControllerOverlay extends View {
             case "l1": case "r1": case "l2": case "r2": style.shoulder(c,name.toUpperCase(java.util.Locale.ROOT),name.endsWith("2"),lit); break;
             case "touchpad": style.share(c,lit); break;
             case "options": style.menu(c,lit); break;
+            case STYLE: style.swap(c,lit); break;
             case "triangle": style.face(c,ControlStyle.TRIANGLE,lit); break;
             case "circle": style.face(c,ControlStyle.CIRCLE,lit); break;
             case "cross": style.face(c,ControlStyle.CROSS,lit); break;
@@ -352,7 +359,7 @@ final class TouchControllerOverlay extends View {
         }
         if (chosen!=null) { // a gold frame around the button that the bar changes
             PointF p=center(chosen); float k=factor(chosen);
-            float w=k*(rectangle(chosen) ? 66 : chosen.equals("dpad") ? 116 : stick(chosen) ? 66 : chosen.length()==2 ? 38 : chosen.equals("touchpad") || chosen.equals("options") ? 41 : 50);
+            float w=k*(rectangle(chosen) ? 66 : chosen.equals("dpad") ? 116 : stick(chosen) ? 66 : chosen.length()==2 ? 38 : chosen.equals("touchpad") || chosen.equals("options") || chosen.equals(STYLE) ? 41 : 50);
             float h=rectangle(chosen) ? k*34 : w;
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); paint.setColor(GOLD);
             c.drawRoundRect(p.x-w,p.y-h,p.x+w,p.y+h,14,14,paint);

@@ -267,7 +267,7 @@
     <string name="wwe_ready">Game folder set</string>
     <string name="wwe_missing">Choose your game folder in Files</string>
     <string name="wwe_audio_note">The game uses your phone volume for now. Audio options for 2K23 come in a later build.</string>
-    <string name="wwe_controls_note">Touch controls and their layout editor open inside the game. Controller remapping comes in a later build.</string>
+    <string name="wwe_controls_note">Tap one, it is saved at once. In the game, the small controller button at the top changes it too. You can move, resize or hide buttons there with Edit controller layout.</string>
     <string name="wwe_locked_note">These options were made for another game. They stay off until 2K23 support is written.</string>
     <string name="wwe_later">Later</string>
     <string name="wwe_port_author">This port</string>

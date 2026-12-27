@@ -17,6 +17,7 @@ import com.gow3.android.feature.home.SettingsPanel
 import com.gow3.android.feature.home.rememberRowFocus
 import androidx.compose.ui.platform.LocalContext
 import ro.cobrabm.fexdroid.UiSound
+import com.gow3.android.feature.home.ControlStyleCards
 import com.gow3.android.feature.home.SettingsFrame
 import com.gow3.android.feature.home.SettingsHeading
 import com.gow3.android.feature.home.SettingsList
@@ -143,7 +144,8 @@ internal fun LauncherScreen(
                         ) { sounds = it == "1"; UiSound.setEnabled(context, sounds) }
                     }
                     LauncherTab.CONTROLS -> SettingsList {
-                        SettingsHeading("Touch controls")
+                        SettingsHeading("Choose your touch controls")
+                        ControlStyleCards()
                         SettingsNote(stringResource(R.string.wwe_controls_note))
                     }
                     LauncherTab.DRIVER -> home(HomeSection.DRIVER)

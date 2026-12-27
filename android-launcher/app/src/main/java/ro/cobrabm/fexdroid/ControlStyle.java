@@ -155,6 +155,14 @@ final class ControlStyle {
         small(c,32,null,lit); stroke(text,3.5f);
         for (int i=-1;i<=1;i++) c.drawLine(-11,i*8,11,i*8,paint);
     }
+    /** A small controller: the button that opens the choice of styles. */
+    void swap(Canvas c,boolean lit) {
+        small(c,32,null,lit); path.reset();
+        path.moveTo(-9,-9); path.lineTo(9,-9); path.cubicTo(15,-9,17,-3,19,7); path.cubicTo(20,14,13,14,8,6); path.lineTo(-8,6);
+        path.cubicTo(-13,14,-20,14,-19,7); path.cubicTo(-17,-3,-15,-9,-9,-9); path.close();
+        stroke(text,3); c.drawPath(path,paint);
+        c.drawLine(-10,-2,-4,-2,paint); c.drawLine(-7,-5,-7,1,paint); c.drawPoint(6,-1,paint); c.drawPoint(10,-4,paint);
+    }
     /** lit: up, left, right, down. */
     void pad(Canvas c,boolean[] lit) {
         int[][] at={{0,-70},{-70,0},{70,0},{0,70}};
