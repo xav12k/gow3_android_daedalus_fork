@@ -32,7 +32,9 @@ open(a['--stats'], 'w').write('units with bbr_trap (unsupported ops): 0 (0.00%%)
 
 
 class Catalog(unittest.TestCase):
-    source = (ROOT / 'src/runtime_wwe2k23.c').read_text()
+    # Only 01.00 is translated: without the functions of 01.22 (..._122), and with the addresses of 01.00 for those of the version (spot.loop).
+    source = re.sub(r'\bspot\.(\w+)', lambda m: m[1].upper(), re.sub(
+        r'^static \w+ \w+_122\([^\n]*\{\n.*?^\}\n', '', (ROOT / 'src/runtime_wwe2k23.c').read_text(), flags=re.S | re.M))
 
     def test_every_hook_of_the_source_is_in_the_list(self):
         used = set(re.findall(r'guest_cpu_hook\(\(uintptr_t\)(?:base|image)\+(\w+),([\w-]+),', self.source))

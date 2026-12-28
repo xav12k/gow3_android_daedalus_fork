@@ -1114,7 +1114,28 @@ unsigned runtime_wwe2k23_steps(double passed, double step, double *behind, doubl
     if (*behind<-1.5*step) *behind=-1.5*step;
     return (unsigned)steps;
 }
+/* Where the clock is in the versions of the game that are known. 01.22 (with the update): read out of the code that the logs of
+ * 27 December hold. The main loop there adds 1 to its count and loads the step like 01.00, the ropes compare the frame rate with 30 and
+ * 25, the cloth (0x2bf77d8) loads the steps and the rate; all their numbers are 0x2178a0 behind those of 01.00. What lies between them
+ * was not seen in use, so it is looked at before anything is changed (numbers_fit). */
+typedef struct {
+    const char *version;
+    uint32_t loop, loop_next, loop_value;
+    uint32_t rate_number, rate_lock, step_value, rate_float, rate_ms, rate_whole_ms, ticks, per_tick, rate_limit, free_ticks;
+    uint32_t rope_next, rope_object, rope_done, rope_count, rope_count_next, numbers, numbers_end, code_end;
+    int first; /* 01.00: all other fixes too, copies of ours for cloth and renderer */
+} ClockPlaces;
+enum { MOVED_122=0x2178a0 };
+static const ClockPlaces clock_122={"01.22",0xace5d3,0xace5da,0x4505210,
+    RATE_NUMBER+MOVED_122,RATE_LOCK+MOVED_122,STEP_VALUE+MOVED_122,RATE_FLOAT+MOVED_122,RATE_MS+MOVED_122,RATE_WHOLE_MS+MOVED_122,
+    TICKS+MOVED_122,PER_TICK+MOVED_122,RATE_LIMIT+MOVED_122,FREE_TICKS+MOVED_122,
+    0x1432ea0,0x1432eae,0x1432e20,0x1432ee7,0x1432eed,0x5332c70,0x5332cc0,0x3260000,0};
+static ClockPlaces spot={"01.00",LOOP,LOOP_NEXT,LOOP_VALUE,
+    RATE_NUMBER,RATE_LOCK,STEP_VALUE,RATE_FLOAT,RATE_MS,RATE_WHOLE_MS,TICKS,PER_TICK,RATE_LIMIT,FREE_TICKS,
+    ROPE_NEXT,ROPE_OBJECT,ROPE_DONE,ROPE_COUNT,ROPE_COUNT_NEXT,0x511b3d0,0x511b41c,CODE_END,1};
 static atomic_uint loops, loop_steps, steps_seen[MOST_STEPS+1], rope_steps /* of this picture, 0: as the game says */;
+static int our_output;    /* 01.22: the frame rate that the picture output is told; 0: that of the game */
+static int numbers_known; /* the numbers of the clock are what they should be */
 static float float_at(uint64_t offset) { float v; memcpy(&v,image+offset,4); return v; }
 static int int_at(uint64_t offset) { int v; memcpy(&v,image+offset,4); return v; }
 static void set_float(uint64_t offset, float v) { memcpy(image+offset,&v,4); }
@@ -1125,15 +1146,29 @@ static float own_step; /* the length of a picture as the game has it; in a match
 static void set_rate(int number) {
     const int is_30=number==30;
     const float rate=(float)number;
-    set_int(RATE_NUMBER,number); set_float(RATE_FLOAT,rate);
-    set_float(TICKS,float_at(is_30 ? CONST_2 : CONST_1)); set_float(PER_TICK,float_at(is_30 ? CONST_HALF : CONST_1));
-    own_step=float_at(is_30 ? CONST_30TH : CONST_60TH); set_float(STEP_VALUE,own_step);
-    set_int(RATE_LIMIT,is_30 ? 30 : 0);
-    set_float(RATE_MS,1000/rate); set_int(RATE_WHOLE_MS,1000/number);
+    set_int(spot.rate_number,number); set_float(spot.rate_float,rate);
+    set_float(spot.ticks,is_30 ? 2 : 1); set_float(spot.per_tick,is_30 ? 0.5F : 1);
+    own_step=spot.first ? float_at(is_30 ? CONST_30TH : CONST_60TH) : is_30 ? 1/30.0F : 1/60.0F; set_float(spot.step_value,own_step);
+    set_int(spot.rate_limit,is_30 ? 30 : 0);
+    set_float(spot.rate_ms,1000/rate); set_int(spot.rate_whole_ms,1000/number);
 }
 static int rate_code_known(void) {
     return same(LOCK_CHECK,lock_bytes,sizeof(lock_bytes)) && near_to((double)float_at(CONST_1),1) && near_to((double)float_at(CONST_HALF),0.5) &&
         near_to((double)float_at(CONST_2),2) && near_to((double)float_at(CONST_60TH),1/60.0) && near_to((double)float_at(CONST_30TH),1/30.0);
+}
+/* 01.22: do the numbers belong together as set_rate leaves them? The game sets them itself, some time after its start. */
+static int numbers_fit(void) {
+    const int number=int_at(spot.rate_number), lock=int_at(spot.rate_lock), limit=int_at(spot.rate_limit);
+    const double number_f=number;
+    return (number==60 || number==30) && (lock==0 || lock==1) && (limit==0 || limit==30) && near_to((double)float_at(spot.step_value)*number_f,1) &&
+        near_to((double)float_at(spot.rate_float),number_f) && near_to((double)float_at(spot.rate_ms)*number_f,1000) &&
+        int_at(spot.rate_whole_ms)==1000/number && near_to((double)float_at(spot.ticks)*number_f,60) && near_to((double)float_at(spot.per_tick)*60,number_f) &&
+        int_at(spot.free_ticks)==0;
+}
+static void print_numbers(const char *what) {
+    printf("2K23 numbers: %s:",what);
+    for (uint32_t place=spot.numbers;place<spot.numbers_end;place+=4) printf(" %x",(unsigned)int_at(place));
+    printf("\n"); fflush(stdout);
 }
 /* What stands in the state file: "fine" (a match was loaded with 30 from the start) or "stuck". */
 static int stuck_before(void) {
@@ -1161,7 +1196,7 @@ static struct {
 static void say_rate(double now, const char *what) {
     if (rate_state.changes++<60)
         printf("2K23 rate: %s after %.0f s (%s, frame rate %d, limit %u)\n",what,now-rate_state.start,rate_state.is_match ? "a match" : "no match",
-               int_at(RATE_NUMBER),gow3gpu_frame_limit());
+               int_at(spot.rate_number),gow3gpu_frame_limit());
 }
 /* Is a match drawn? Looked at twice a second; on after two looks, off after one. */
 static int match_drawn(double now) {
@@ -1177,8 +1212,8 @@ static int match_drawn(double now) {
     }
     return rate_state.is_match;
 }
-static void take_30(void) { set_int(RATE_LOCK,1); set_rate(30); rate_state.ours=1; }
-static void give_back(void) { set_int(RATE_LOCK,0); if (int_at(RATE_NUMBER)==30) set_rate(60); rate_state.ours=0; }
+static void take_30(void) { set_int(spot.rate_lock,1); set_rate(30); rate_state.ours=1; }
+static void give_back(void) { set_int(spot.rate_lock,0); if (int_at(spot.rate_number)==30) set_rate(60); rate_state.ours=0; }
 /* ALWAYS_30 without a match: is this a loading that waits for 60? When little was read for a while, let go for 4 s and see. In a
  * menu nothing happens then, unless somebody goes on just now: that tells nothing for the next start. */
 static double patience(void) { return rate_state.proven ? 45 : 20; }
@@ -1202,7 +1237,7 @@ static void watch_loading(double now) {
     }
     if (bytes-rate_state.bytes>=1u<<20) { rate_state.quiet_since=now; rate_state.tries=0; rate_state.waited=patience(); }
     if (now-rate_state.window>=WINDOW || rate_state.quiet_since==now) { rate_state.window=now; rate_state.bytes=bytes; }
-    if (int_at(RATE_NUMBER)!=30 || bytes<(uint64_t)400<<20 || now-rate_state.quiet_since<rate_state.waited || rate_state.tries>=MOST_TRIES) return;
+    if (int_at(spot.rate_number)!=30 || bytes<(uint64_t)400<<20 || now-rate_state.quiet_since<rate_state.waited || rate_state.tries>=MOST_TRIES) return;
     ++rate_state.tries; rate_state.let_go=now; rate_state.let_go_bytes=bytes; rate_state.presses=runtime_pad_press_count(); rate_state.proven=0;
     note_loading("stuck"); /* until a match shows that it is not */
     give_back();
@@ -1218,7 +1253,7 @@ static void follow_plan(double now, int slow) {
         rate_state.plan=low_limit && before<=0 ? ALWAYS_30 : MATCH_30;
         printf("2K23 rate: plan \"%s\"%s\n",plan_names[rate_state.plan],before>0 ? " (the loading was stuck with 30 before)" : "");
     }
-    int number=int_at(RATE_NUMBER);
+    int number=int_at(spot.rate_number);
     if (rate_state.plan==ALWAYS_30 && !rate_state.started && number==60) { /* once; what the game chooses later in a menu stays */
         rate_state.started=1;
         take_30(); number=rate_state.seen=30;
@@ -1241,8 +1276,8 @@ static void follow_plan(double now, int slow) {
         if (rate_state.plan==MATCH_30 && rate_state.ours && now-rate_state.menu_since>2) { give_back(); say_rate(now,"60 again"); }
         if (rate_state.plan==ALWAYS_30) watch_loading(now);
     }
-    if (rate_state.plan==ALWAYS_30 && !(rate_state.let_go>0) && !int_at(RATE_LOCK)) set_int(RATE_LOCK,1);
-    number=int_at(RATE_NUMBER);
+    if (rate_state.plan==ALWAYS_30 && !(rate_state.let_go>0) && !int_at(spot.rate_lock)) set_int(spot.rate_lock,1);
+    number=int_at(spot.rate_number);
     rate_state.seen=number;
     const int cap=number==30 || number==25 ? number : 0; /* faster pictures would speed the game up */
     if (cap!=rate_state.capped) { rate_state.capped=cap; gow3gpu_cap_frame_rate((unsigned)cap); }
@@ -1256,12 +1291,12 @@ static void next_picture(double now) {
     if (passed>0 && passed<0.25) average+=(passed-average)*0.05;
     slow=average>(slow ? 1/52.0 : 1/43.0);
     const int match=match_drawn(now);
-    float step=float_at(STEP_VALUE);
+    float step=float_at(spot.step_value);
     if (memcmp(&step,&written,4)) own_step=step; /* the game has set it */
     if (rate_state.plan!=GAME_RATE) follow_plan(now,slow);
     step=own_step;
-    const int number=int_at(RATE_NUMBER);
-    const float rate=float_at(RATE_FLOAT);
+    const int number=int_at(spot.rate_number);
+    const float rate=float_at(spot.rate_float);
     int our_number=number, our_render=number;
     float our_rate=rate, ticks=0;
     unsigned steps=1;
@@ -1278,19 +1313,34 @@ static void next_picture(double now) {
         atomic_fetch_add(&steps_seen[steps],1);
     } else behind=pace=0;
     atomic_store(&rope_steps,(unsigned)ticks);
-    set_float(STEP_VALUE,step);
+    set_float(spot.step_value,step);
     written=step;
-    const float free_ticks=float_at(FREE_TICKS);
-    if (!memcmp(&free_ticks,&written_ticks,4)) { set_float(FREE_TICKS,ticks); written_ticks=ticks; } /* else it is the game's */
-    set_int(OUR_NUMBER,our_number); set_float(OUR_RATE,our_rate); set_int(OUR_RENDER,our_render);
-    set_int(OUR_OUTPUT,number==30 && rate_state.capped ? 60 : number);
+    const float free_ticks=float_at(spot.free_ticks);
+    if (!memcmp(&free_ticks,&written_ticks,4)) { set_float(spot.free_ticks,ticks); written_ticks=ticks; } /* else it is the game's */
+    our_output=number==30 && rate_state.capped ? 60 : number;
+    if (spot.first) {
+        set_int(OUR_NUMBER,our_number); set_float(OUR_RATE,our_rate); set_int(OUR_RENDER,our_render);
+        set_int(OUR_OUTPUT,our_output);
+    }
     atomic_fetch_add(&loops,1); atomic_fetch_add(&loop_steps,steps);
 }
 static void loop_hook(GuestRegs *regs) {
     uint64_t value;
-    memcpy(&value,image+LOOP_VALUE,8);
+    memcpy(&value,image+spot.loop_value,8);
     regs->gpr[GUEST_RAX]=value;
-    regs->rip=(uintptr_t)image+LOOP_NEXT;
+    regs->rip=(uintptr_t)image+spot.loop_next;
+    if (!numbers_known) { /* only 01.22 comes here */
+        enum { MOST_LOOKS=3000 };
+        static int looks;
+        if (looks>=MOST_LOOKS) return;
+        ++looks;
+        numbers_known=numbers_fit();
+        if (numbers_known) print_numbers("they fit, the clock of this version is known");
+        else {
+            if (looks==1 || looks==300 || looks==MOST_LOOKS) print_numbers(looks<MOST_LOOKS ? "not set yet" : "they do not fit, the game keeps its own clock");
+            return;
+        }
+    }
     struct timespec time;
     clock_gettime(CLOCK_MONOTONIC,&time);
     next_picture((double)time.tv_sec+(double)time.tv_nsec/1e9);
@@ -1304,11 +1354,11 @@ static uint64_t rope_portion(void) { /* what the game compares with 30 and 25 */
     return 60;
 }
 static void rope_count_hook(GuestRegs *regs) {
-    const int number=int_at(RATE_NUMBER);
+    const int number=int_at(spot.rate_number);
     const unsigned steps=atomic_load(&rope_steps);
     rope_left=steps ? steps : number==30 || number==25 ? 2 : 1;
     regs->gpr[GUEST_RAX]=rope_portion();
-    regs->rip=(uintptr_t)image+ROPE_COUNT_NEXT;
+    regs->rip=(uintptr_t)image+spot.rope_count_next;
 }
 static void rope_next_hook(GuestRegs *regs) {
     if (rope_left) {
@@ -1318,6 +1368,23 @@ static void rope_next_hook(GuestRegs *regs) {
     }
     regs->gpr[GUEST_R14]+=8; regs->gpr[GUEST_R12]-=8;
     if (regs->gpr[GUEST_R12]) regs->rip=(uintptr_t)image+ROPE_OBJECT; else regs->rip=(uintptr_t)image+ROPE_DONE;
+}
+/* 01.22: the object is in another register, and the way out is longer. */
+static void rope_next_hook_122(GuestRegs *regs) {
+    if (rope_left) {
+        regs->gpr[GUEST_RAX]=rope_portion();
+        regs->rip=(uintptr_t)image+spot.rope_count_next;
+        return;
+    }
+    regs->gpr[GUEST_R15]+=8; regs->gpr[GUEST_R12]-=8;
+    regs->rip=(uintptr_t)image+(regs->gpr[GUEST_R12] ? spot.rope_object : spot.rope_done);
+}
+static int install_ropes_122(void) {
+    static const unsigned char next[]={0x49,0x83,0xc7,0x08, 0x49,0x83,0xc4,0xf8, 0x0f,0x84,0x72,0xff,0xff,0xff}; /* add r15,8; add r12,-8; je rope_done */
+    static const unsigned char count[]={0x8b,0x05,0x8b,0xfd,0xef,0x03, 0x48,0x8d,0x5d,0xd4, 0x48,0x89,0xde,
+        0x83,0xf8,0x1e,0x0f,0x94,0xc1,0x83,0xf8,0x19,0x0f,0x94,0xc0};
+    return same(spot.rope_next,next,sizeof(next)) && same(spot.rope_count,count,sizeof(count)) &&
+        guest_cpu_hook((uintptr_t)image+spot.rope_next,sizeof(next),rope_next_hook_122) && guest_cpu_hook((uintptr_t)image+spot.rope_count,6,rope_count_hook);
 }
 static int install_ropes(void) {
     static const unsigned char next[]={0x49,0x83,0xc6,0x08, 0x49,0x83,0xc4,0xf8, 0x74,0x86}; /* add r14,8; add r12,-8; je ROPE_DONE */
@@ -1366,10 +1433,10 @@ static void print_code(uint64_t row) {
     printf("CODE64 %llx:%s\n",(unsigned long long)row,text);
 }
 /* The code is long and always the same: only in the logs of the first starts. */
-static int code_wanted(void) {
+static int count_code_start(void) {
     const char *state=getenv("GOW3_RATE_STATE");
     char path[1024];
-    if (!state || !*state || snprintf(path,sizeof(path),"%s.code-2",state)>=(int)sizeof(path)) return 1;
+    if (!state || !*state || snprintf(path,sizeof(path),spot.first ? "%s.code-2" : "%s.code-122",state)>=(int)sizeof(path)) return 1;
     int starts=0;
     FILE *f=fopen(path,"r");
     if (f) { if (fscanf(f,"%d",&starts)!=1) starts=0; fclose(f); }
@@ -1377,17 +1444,22 @@ static int code_wanted(void) {
     if ((f=fopen(path,"w"))) { fprintf(f,"%d\n",starts+1); fclose(f); }
     return 1;
 }
+static int code_wanted(void) { /* the same answer for all of this start */
+    static int wanted=-1;
+    if (wanted<0) wanted=count_code_start();
+    return wanted;
+}
 static void list_names(void);
 /* Every place of the game that uses its frame rate, for the full log, with the code around: first the switch and the steps per
  * picture, then what the renderer does, where the numbers are set, and the rest. */
 static void list_clock_users(void) {
-    enum { ROW=192, MOST=4000, MOST_ROWS=3400, FIRST=0x511b3d0, LAST=0x511b41c };
+    enum { ROW=192, MOST=4000, MOST_ROWS=3400, NUMBERS=(0x511b41c-0x511b3d0)/4+2 }; const uint32_t FIRST=spot.numbers, LAST=spot.numbers_end;
     typedef struct { uint32_t at, place; unsigned char op, order; } Use;
-    const uint64_t end=code_size<CODE_END ? code_size : CODE_END;
+    const uint64_t end=code_size<spot.code_end ? code_size : spot.code_end;
     unsigned char *const printed=calloc(end/ROW/8+2,1);
     Use *const uses=malloc(MOST*sizeof(*uses));
     if (!printed || !uses) { free(printed); free(uses); return; }
-    unsigned count=0, fields[(LAST-FIRST)/4]={0};
+    unsigned count=0, fields[NUMBERS]={0};
     for (uint64_t at=6;at+8<=end && count<MOST;++at) {
         if ((image[at-1] & 0xc7)!=0x05) continue; /* an address relative to the next instruction */
         int32_t distance; memcpy(&distance,image+at,4);
@@ -1397,7 +1469,7 @@ static void list_clock_users(void) {
             const unsigned op=image[at-2];
             const int store=op==0x89 || op==0x11 || op==0xc7 || op==0x88 || op==0xc6;
             uses[count++]=(Use){(uint32_t)(at-2),(uint32_t)place,(unsigned char)op,
-                (unsigned char)(place>=RATE_LOCK && place<STEP_VALUE ? 0 : place>=RATE_LIMIT ? 0 : at>=0x2bf0000 && at<0x2cc0000 ? 1 : store ? 2 : 3)};
+                (unsigned char)(place>=spot.rate_lock && place<spot.step_value ? 0 : place>=spot.rate_limit ? 0 : at>=0x2bf0000 && at<0x2cc0000 ? 1 : store ? 2 : 3)};
             ++fields[(place-FIRST)/4];
             break;
         }
@@ -1406,7 +1478,7 @@ static void list_clock_users(void) {
     for (unsigned i=0;i<sizeof(fields)/sizeof(*fields);++i) if (fields[i]) printf(" %x: %u",(unsigned)(FIRST+i*4)&0xfff,fields[i]);
     printf("\n");
     if (code_wanted()) {
-        list_names();
+        if (spot.first) list_names();
         for (unsigned i=0;i<count;++i) printf("Clock place: 0x%x op %02x uses 0x%x\n",uses[i].at,uses[i].op,uses[i].place);
         unsigned rows=0;
         for (unsigned order=0;order<4;++order) for (unsigned i=0;i<count;++i) {
@@ -1420,7 +1492,7 @@ static void list_clock_users(void) {
         /* start, console, picture output, and what reads missing data ten times per picture */
         static const uint32_t more[][2]={{0x1b30700,0x1b30c40},{0x1b36500,0x1b36800},{0x2c06b00,0x2c07040},
             {0x2dc5200,0x2dc5480},{0x2dc6c00,0x2dc7100},{0x2dbf880,0x2dbfa40}};
-        for (unsigned i=0;i<sizeof(more)/sizeof(*more);++i) for (uint64_t row=more[i][0]/ROW;row*ROW<more[i][1] && (row+1)*ROW<=end;++row) print_code(row*ROW);
+        for (unsigned i=0;spot.first && i<sizeof(more)/sizeof(*more);++i) for (uint64_t row=more[i][0]/ROW;row*ROW<more[i][1] && (row+1)*ROW<=end;++row) print_code(row*ROW);
     }
     free(printed); free(uses);
 }
@@ -1475,7 +1547,7 @@ static void list_names(void) {
 }
 static void follow_the_clock(void) {
     const char *wanted=getenv("GOW3_REAL_TIME");
-    step_known=same(LOOP,loop_bytes,sizeof(loop_bytes));
+    numbers_known=step_known=same(LOOP,loop_bytes,sizeof(loop_bytes));
     if (!step_known) { printf("2K23 time: another version of the game, it keeps its own clock\n"); return; }
     list_clock_users(); /* before anything is changed */
     if (wanted && *wanted=='0') { printf("2K23 time: off\n"); return; }
@@ -1576,12 +1648,13 @@ int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
  * opened then: a flag at 0x18, 0x10 is the condition its waiters sleep on. When another waiter takes it, the next second tries again.
  * Why it stayed closed is not known; the log gets the objects of the list with their code. */
 enum { EVENT_WAIT=0xb066e9, LIST_CALLED=0x2dbf334, EVENT_COND=0x10, EVENT_OPEN=0x18, LET_GO_MOST=60 };
+static unsigned char *other_game; static uint64_t other_size; /* a game that is not 01.00 */
 int runtime_wwe2k23_in_match(void) { return step_known && rate_state.is_match; }
 int runtime_wwe2k23_stuck(uint64_t place, uint64_t caller, uint64_t cond, uint64_t event) {
     static uint64_t before; static int let_go, told;
     const uint64_t last=before;
     before=0;
-    if (!runtime_wwe2k23_in_match() || place!=EVENT_WAIT || caller!=LIST_CALLED || cond!=event+EVENT_COND) return 0;
+    if (!runtime_wwe2k23_in_match() || !spot.first || place!=EVENT_WAIT || caller!=LIST_CALLED || cond!=event+EVENT_COND) return 0;
     unsigned char flags[2]; /* open; closes by itself behind the first waiter */
     if (!copy_from(event+EVENT_OPEN,flags,sizeof(flags)) || flags[0]>1 || flags[1]>1) return 0;
     before=event;
@@ -1596,10 +1669,20 @@ int runtime_wwe2k23_stuck(uint64_t place, uint64_t caller, uint64_t cond, uint64
     return 1;
 }
 int runtime_wwe2k23_status(void) {
-    if (!step_known) return 0;
     static int alive;
-    if (alive<3 && ++alive==3) note_size(NULL); /* half a minute: this size of the picture works */
+    if ((step_known || other_game) && alive<3 && ++alive==3) note_size(NULL); /* half a minute: this size of the picture works */
+    if (!step_known) return 0;
     static unsigned loops_before, steps_before;
+    if (!spot.first) {
+        const unsigned now=atomic_load(&loops), steps=atomic_load(&loop_steps);
+        printf("Status: game %s, %s, plan \"%s\"; its frame rate is %d%s, step %.1f ms; ropes %u; %u steps for %u pictures (1: %u, 2: %u, 3: %u)\n",spot.version,
+               !numbers_known ? "clock not known yet" : rate_state.is_match ? "a match" : "no match",plan_names[rate_state.plan],int_at(spot.rate_number),
+               int_at(spot.rate_lock) ? " (switch on)" : "",(double)float_at(spot.step_value)*1000,atomic_load(&rope_steps),steps-steps_before,now-loops_before,
+               atomic_exchange(&steps_seen[1],0),atomic_exchange(&steps_seen[2],0),atomic_exchange(&steps_seen[3],0));
+        print_numbers("now");
+        loops_before=now; steps_before=steps;
+        return 1;
+    }
     uint32_t raw[(0x511b418-0x511b3d0)/4];
     memcpy(raw,image+0x511b3d0,sizeof(raw));
     const unsigned now=atomic_load(&loops), steps=atomic_load(&loop_steps);
@@ -1607,7 +1690,7 @@ int runtime_wwe2k23_status(void) {
     int kind=0; if (scene) memcpy(&kind,(const void *)(uintptr_t)(scene+SCENE_KIND),4);
     printf("Status: %s, plan \"%s\", scene kind %d; the game measured %.1f ms for the last picture; its frame rate is %d%s, step %.1f ms; ropes %u, cloth %.0f, renderer %d; "
            "%u steps for %u pictures (1: %u, 2: %u, 3: %u); raw",rate_state.is_match ? "a match" : "no match",plan_names[rate_state.plan],kind,(double)float_at(0x4fa2e10)*1000,
-           int_at(RATE_NUMBER),int_at(RATE_LOCK) ? " (switch on)" : "",(double)float_at(STEP_VALUE)*1000,atomic_load(&rope_steps),(double)float_at(OUR_RATE),
+           int_at(spot.rate_number),int_at(spot.rate_lock) ? " (switch on)" : "",(double)float_at(spot.step_value)*1000,atomic_load(&rope_steps),(double)float_at(OUR_RATE),
            int_at(OUR_RENDER),steps-steps_before,now-loops_before,atomic_exchange(&steps_seen[1],0),atomic_exchange(&steps_seen[2],0),atomic_exchange(&steps_seen[3],0));
     for (unsigned i=0;i<sizeof(raw)/sizeof(*raw);++i) printf(" %x",raw[i]);
     printf("\n");
@@ -1656,34 +1739,166 @@ unsigned runtime_wwe2k23_find(const unsigned char *code, uint64_t size, const ch
     }
     return found;
 }
-static unsigned char *other_game; static uint64_t other_size;
+/* A place that changed a little has no exact hit: then the most similar ones, at most a quarter of the bytes different. */
+unsigned runtime_wwe2k23_similar(const unsigned char *code, uint64_t size, const char *pattern, uint64_t *hits, unsigned *different, unsigned most) {
+    int bytes[PLACE_BYTES]; const int count=place_bytes(pattern,bytes); int fixed=0; unsigned found=0;
+    for (int i=0;i<count;++i) fixed+=bytes[i]>=0;
+    if (size<(uint64_t)count || fixed<8) return 0;
+    unsigned worst=(unsigned)fixed/4;
+    for (uint64_t at=0;at+(uint64_t)count<=size;++at) {
+        unsigned wrong=0;
+        for (int i=0;i<count && wrong<=worst;++i) wrong+=bytes[i]>=0 && code[at+(uint64_t)i]!=bytes[i];
+        if (wrong>worst) continue;
+        unsigned k=found<most ? found++ : most-1; /* sorted, the best first */
+        while (k && different[k-1]>wrong) { hits[k]=hits[k-1]; different[k]=different[k-1]; --k; }
+        hits[k]=at; different[k]=wrong;
+        if (found==most) { if (!different[most-1]) break; worst=different[most-1]-1; }
+    }
+    return found;
+}
+static void print_around(uint64_t at) {
+    runtime_print_code(at>0x400 ? (at-0x400)&~UINT64_C(63) : 0,at+0x800<other_size ? at+0x800 : other_size-192);
+}
 static void *find_places(void *unused) {
     (void)unused;
     /* The code alone: what comes behind it is found by the code. */
     for (unsigned i=0;i<PLACE_COUNT;++i) {
-        uint64_t hits[PLACE_HITS]; const unsigned found=runtime_wwe2k23_find(other_game,other_size,places[i].code,hits,PLACE_HITS);
-        printf("2K23 place: %s, 0x%x in 01.00: found %u",places[i].name,places[i].at,found);
-        for (unsigned k=0;k<found && k<PLACE_HITS;++k) printf(" 0x%llx",(unsigned long long)hits[k]);
+        uint64_t hits[PLACE_HITS]; unsigned different[PLACE_HITS]={0};
+        unsigned found=runtime_wwe2k23_find(other_game,other_size,places[i].code,hits,PLACE_HITS);
+        const int exact=found>0;
+        if (!exact) found=runtime_wwe2k23_similar(other_game,other_size,places[i].code,hits,different,PLACE_HITS);
+        printf("2K23 place: %s, 0x%x in 01.00: %s %u",places[i].name,places[i].at,exact ? "found" : "similar",found);
+        for (unsigned k=0;k<found && k<PLACE_HITS;++k) printf(exact ? " 0x%llx" : " 0x%llx (%u)",(unsigned long long)hits[k],different[k]);
         printf("\n");
-        for (unsigned k=0;found<=PLACE_HITS && k<found;++k)
-            runtime_print_code(hits[k]>0x200 ? (hits[k]-0x200)&~UINT64_C(63) : 0,hits[k]+0x400<other_size ? hits[k]+0x400 : other_size-192);
+        for (unsigned k=0;found<=PLACE_HITS && k<found;++k) print_around(hits[k]);
+        fflush(stdout);
     }
-    fflush(stdout);
     return NULL;
 }
+/* The size of the picture in a version where the code in front of SIZE_CODE is not the same to the byte: the height of the screen is
+ * compared with 1081, and close behind it 1920 and 1080 are loaded, perhaps also 3200 and 1800. Only when there is exactly one such place. */
+typedef struct { uint32_t place; uint32_t value; } SizeNumber;
+enum { SIZE_NUMBERS=8, SIZE_NEAR=112 };
+unsigned runtime_wwe2k23_size_places(const unsigned char *code, uint64_t size, SizeNumber *numbers, uint64_t *compared) {
+    unsigned places_found=0, count=0;
+    for (uint64_t at=8;at+4+SIZE_NEAR+4<=size;++at) {
+        if (code[at]!=0x39 && code[at]!=0x38) continue;
+        const uint32_t height=word(code+at);
+        if (height!=1081 && height!=1080) continue;
+        int compare=code[at-1]==0x3d; /* cmp eax,1081 */
+        for (unsigned back=2;back<=6 && !compare;++back) compare=code[at-back]==0x81 && (code[at-back+1]&0x38)==0x38 && /* cmp register or memory */
+            back==((code[at-back+1]>>6)==3 ? 2u : (code[at-back+1]&0xc7)==5 ? 6u : (code[at-back+1]>>6)==1 ? ((code[at-back+1]&7)==4 ? 4u : 3u) :
+                   (code[at-back+1]>>6)==2 ? 6u : ((code[at-back+1]&7)==4 ? 3u : 2u));
+        if (!compare) continue;
+        SizeNumber here[SIZE_NUMBERS]; unsigned n=0; int width_seen=0, height_seen=0;
+        for (uint64_t k=at+4;k<at+4+SIZE_NEAR && n<SIZE_NUMBERS;++k) {
+            if ((code[k]&0xf8)!=0xb8) continue; /* mov register,number */
+            const uint32_t value=word(code+k+1);
+            if (value!=1920 && value!=1080 && value!=3200 && value!=1800 && value!=3840 && value!=2160) continue;
+            here[n++]=(SizeNumber){(uint32_t)(k+1),value}; width_seen|=value==1920; height_seen|=value==1080;
+            k+=4;
+        }
+        if (!width_seen || !height_seen) continue;
+        if (!places_found++) { memcpy(numbers,here,sizeof(here)); count=n; *compared=at; }
+    }
+    return places_found==1 ? count : 0;
+}
+static void set_size_elsewhere(const char *wanted) {
+    unsigned width, height;
+    SizeNumber numbers[SIZE_NUMBERS]; uint64_t compared=0;
+    const unsigned count=runtime_wwe2k23_size_places(other_game,other_size,numbers,&compared);
+    if (!count) printf("2K23 picture: the code of the size was not found\n");
+    else if (wanted && sscanf(wanted,"%ux%u",&width,&height)==2 && width>=640 && height>=360 && width<=3840 && height<=2160 && !(width%2) && !(height%2)) {
+        if (size_failed(wanted)) {
+            printf("2K23 picture: the last start with %s ended at once, the game keeps its own size this time\n",wanted);
+            note_size(NULL);
+            return;
+        }
+        note_size(wanted);
+        unsigned done=0;
+        for (unsigned i=0;i<count;++i) {
+            const uint32_t value=numbers[i].value==1920 || numbers[i].value==3200 || numbers[i].value==3840 ? width : height;
+            done+=guest_cpu_patch((uintptr_t)other_game+numbers[i].place,&value,4)!=0;
+        }
+        picture_width=width; picture_height=height;
+        printf("2K23 picture: %ux%u set at 0x%llx, %u of %u numbers\n",width,height,(unsigned long long)compared,done,count);
+    }
+    if (!code_wanted()) return;
+    if (count) { print_around(compared); return; }
+    /* For the next build: where 1920 and 1080 stand close together. */
+    unsigned shown=0; uint64_t last=0;
+    for (uint64_t at=1;at+200<=other_size && shown<24;++at) {
+        if (word(other_game+at)!=1920 || (last && at-last<0x400)) continue;
+        for (uint64_t k=at>64 ? at-64 : 0;k<at+64;++k) if (word(other_game+k)==1080) {
+            printf("2K23 picture: 1920 and 1080 at 0x%llx\n",(unsigned long long)at);
+            runtime_print_code(at>0x100 ? (at-0x100)&~UINT64_C(63) : 0,at+0x180<other_size ? at+0x180 : other_size-192);
+            ++shown; last=at;
+            break;
+        }
+    }
+}
+/* The picture output waits for a second refresh of the screen by itself when the frame rate is 30: the port spaces the pictures already. */
+static const char output_pattern[]="8b 05 ?? ?? ?? ?? 48 89 ?? ?? 4c 89 ?? ?? 83 f8 1e 74 ?? 83 f8 19 74";
+static uint64_t output_place;
+static void output_hook_122(GuestRegs *regs) {
+    regs->gpr[GUEST_RAX]=(uint32_t)(numbers_known && our_output ? our_output : int_at(spot.rate_number));
+    regs->rip=(uintptr_t)image+output_place+6;
+}
+static int install_output_122(void) {
+    uint64_t hits[8], good=0; unsigned count=0;
+    const unsigned found=runtime_wwe2k23_find(image,code_size,output_pattern,hits,8);
+    for (unsigned i=0;i<found && i<8;++i) if ((int64_t)hits[i]+6+int_at(hits[i]+2)==(int64_t)spot.rate_number) { good=hits[i]; ++count; }
+    if (count!=1) return 0;
+    output_place=good;
+    return guest_cpu_hook((uintptr_t)image+good,6,output_hook_122);
+}
+/* How many places ask for the switch to 30: cmp [lock],0 with a jump behind it. */
+static unsigned lock_users(void) {
+    unsigned count=0;
+    const uint64_t end=code_size<spot.code_end ? code_size : spot.code_end;
+    for (uint64_t at=0;at+9<=end;++at)
+        if (image[at]==0x83 && image[at+1]==0x3d && !image[at+6] && (int64_t)at+7+int_at(at+2)==(int64_t)spot.rate_lock &&
+            (image[at+7]==0x74 || image[at+7]==0x75 || image[at+7]==0x0f)) ++count;
+    return count;
+}
+static int clock_122_there(const unsigned char *base, uint64_t size) {
+    static const unsigned char loop[]={0x48,0x8b,0x05,0x36,0x6c,0xa3,0x03, 0xff,0x05,0xa8,0x27,0x64,0x03}; /* mov rax,[loop_value]; inc [..] */
+    static const unsigned char step[]={0xc5,0xfa,0x10,0x05,0x8b,0x46,0x86,0x04};                          /* vmovss xmm0,[step_value] */
+    return size>=clock_122.rope_count+64 && !memcmp(base+clock_122.loop,loop,sizeof(loop)) && !memcmp(base+0xace5ed,step,sizeof(step));
+}
+static void follow_the_clock_122(void) {
+    enum { FEWEST_LOCKS=8 };
+    const char *wanted=getenv("GOW3_REAL_TIME");
+    list_clock_users(); /* before anything is changed */
+    if (wanted && *wanted=='0') { printf("2K23 time: off\n"); return; }
+    const unsigned locks=lock_users();
+    printf("2K23 rate: %u places ask for the switch to 30\n",locks);
+    if (locks<FEWEST_LOCKS) { rate_state.plan=GAME_RATE; printf("2K23 rate: the switch of the game was not found\n"); }
+    step_known=guest_cpu_hook((uintptr_t)image+spot.loop,spot.loop_next-spot.loop,loop_hook);
+    printf("2K23 time: in a match the physics follow the clock from 20 pictures per second on: %s\n",step_known ? "installed" : "not installed");
+    if (!step_known) return;
+    printf("2K23 time: the ropes take as many steps as the match: %s\n",install_ropes_122() ? "installed" : "not installed");
+    printf("2K23 time: the picture output leaves the pace to the port: %s\n",install_output_122() ? "installed" : "not installed");
+}
+enum { GAME_CODE_LEAST=0x3000000 }; /* 2K23 has more than 50 MB of code; the other games of this runtime have less */
 static void other_version(unsigned char *base, uint64_t size) {
-#ifndef _WIN32
-    if (other_game || !memmem(base,size,size_bytes,sizeof(size_bytes))) return; /* another game */
+    if (other_game || size<GAME_CODE_LEAST) return; /* another game */
     other_game=base; other_size=size;
-    printf("2K23 version: NOT 01.00. The fixes of this port are made for 01.00; here only the size of the picture is set\n");
+    const int known=clock_122_there(base,size);
+    printf("2K23 version: NOT 01.00%s\n",known ? ", it is 01.22: size of the picture, clock and ropes are set for it; the checks for damaged files are only in 01.00" :
+           ". The fixes of this port are made for 01.00; here only the size of the picture is set");
     image=base; code_size=size;
-    set_picture_size(getenv("GOW3_GAME_RES"));
-    image=NULL; code_size=0;
+    if (known) spot=clock_122;
+    int exact=0;
+#ifndef _WIN32
+    exact=memmem(base,size,size_bytes,sizeof(size_bytes))!=NULL;
+#endif
+    if (exact) set_picture_size(getenv("GOW3_GAME_RES")); else set_size_elsewhere(getenv("GOW3_GAME_RES"));
+    if (known) follow_the_clock_122(); else image=NULL;
     fflush(stdout);
+#ifndef _WIN32
     pthread_t thread;
-    if (!pthread_create(&thread,NULL,find_places,NULL)) pthread_detach(thread);
-#else
-    (void)base; (void)size;
+    if (code_wanted() && !pthread_create(&thread,NULL,find_places,NULL)) pthread_detach(thread);
 #endif
 }
 void runtime_wwe2k23_install(unsigned char *base, uint64_t size) {

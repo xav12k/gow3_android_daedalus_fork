@@ -976,7 +976,8 @@ public final class GameActivity extends Activity {
                 versionTold=true;
                 String version=com.gow3.android.data.ParamSfoTitle.INSTANCE.readVersion(new File(gameDir,"sce_sys/param.sfo"));
                 if (version!=null && !version.equals("01.00"))
-                    main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,"Game version "+version+": this port is made for 1.00. Fixes are off and the FPS is lower.",
+                    main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,version.equals("01.22") ? "Game version 1.22: speed fixes are on (new). Some crash fixes only work with 1.00."
+                            : "Game version "+version+": this port is made for 1.00. Fixes are off and the FPS is lower.",
                         android.widget.Toast.LENGTH_LONG).show(); });
             }
             boolean saving=((android.os.PowerManager)getSystemService(POWER_SERVICE)).isPowerSaveMode();

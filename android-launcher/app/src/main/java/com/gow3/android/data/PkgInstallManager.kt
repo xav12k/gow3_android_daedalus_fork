@@ -67,14 +67,14 @@ internal class PkgInstallManager(
         if (LanguageManager.read(activity) == LanguageManager.PT) pt else en
 
     fun pickBasePkg() = pick(false)
-    /** The fixes and the speed-ups of this port know the places in version 1.00; with the update they stay off. */
+    /** The fixes and the speed-ups of this port know the places in version 1.00; with the update 1.22 it knows some of them, with others none. */
     fun pickUpdatePkg() {
         AlertDialog.Builder(activity)
             .setTitle(localized("The update makes the game slow", "A atualização deixa o jogo lento"))
             .setMessage(localized(
-                "This port is made for WWE 2K23 version 1.00. With a game update, its fixes and speed-ups do not work and the FPS is much lower. " +
+                "This port is made for WWE 2K23 version 1.00. With update 1.22 the speed fixes are new and some crash fixes are missing; with other updates no fix works and the FPS is much lower. " +
                     "To go back, you need the game's 1.00 PKG and Repair from PKG.",
-                "Este port foi feito para o WWE 2K23 versão 1.00. Com uma atualização, as correções e melhorias não funcionam e o FPS cai muito. " +
+                "Este port foi feito para o WWE 2K23 versão 1.00. Com a atualização 1.22, as correções de velocidade são novas e faltam algumas correções de travamento; com outras atualizações nenhuma correção funciona e o FPS cai muito. " +
                     "Para voltar, você precisa do PKG 1.00 do jogo e de Reparar pelo PKG."))
             .setPositiveButton(localized("Keep 1.00", "Manter 1.00"), null)
             .setNegativeButton(localized("Install anyway", "Instalar mesmo assim")) { _, _ -> pick(true) }
