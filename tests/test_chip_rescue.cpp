@@ -1,7 +1,7 @@
 // A graphics chip that got stuck at a low speed (gpu/shim/gow3_chip_rescue.h). The chip is made up: nothing here waits.
 #undef NDEBUG
 #include "gow3_chip_rescue.h"
-#include "chip_speed.h"
+#include "gow3_chip_speed.h"
 #include <cassert>
 #include <cstdio>
 #include <string>

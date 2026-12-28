@@ -228,7 +228,7 @@ case "${GOW3_NATIVE_CODE:-$(setting native_code)}" in
 esac
 echo "AOT progress: 100"
 started_at=$(date +%s)
-"$probe" --chip-normal || true # the wish for full speed holds for the whole phone (src/chip_speed.h)
+"$probe" --chip-normal || true # the wish for full speed holds for the whole phone (gpu/shim/gow3_chip_speed.h)
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" && code=0 || code=$?
 "$probe" --chip-normal || true

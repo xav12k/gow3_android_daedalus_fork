@@ -23,7 +23,7 @@
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_chip_rescue.h"
 #include "gow3_coarse.h"
-#include "chip_speed.h"
+#include "gow3_chip_speed.h"
 #include "gow3_gpu_mode.h"
 #include "gow3_speed_test.h"
 #include "gow3_two_threads.h"

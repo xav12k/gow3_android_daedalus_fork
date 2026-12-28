@@ -12,7 +12,7 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 #include "runtime.h"
-#include "chip_speed.h"
+#include "gpu/shim/gow3_chip_speed.h"
 #include "guest_cpu.h"
 #include "orb_hook.h"
 #include "cheat_hook.h"
