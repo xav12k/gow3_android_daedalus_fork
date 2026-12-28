@@ -81,7 +81,8 @@ int main(void) {
     unsigned char scene_place[16]; memcpy(scene_place,game+OUR_NUMBER,16);
     for (int i=0;i<16;++i) assert(!scene_place[i]); /* our numbers of 01.00 are something else here */
     /* Pictures of a match at 25 per second: after a few seconds the game runs at 30, and its steps follow the clock. */
-    double now=1000; for (int i=0;i<200;++i) { now+=0.04; draws+=900; next_picture(now); }
+    struct timespec time; clock_gettime(CLOCK_MONOTONIC,&time); /* the hook above used the real clock: time never goes back */
+    double now=(double)time.tv_sec+1; for (int i=0;i<200;++i) { now+=0.04; draws+=900; next_picture(now); }
     assert(rate_state.is_match && int_at(spot.rate_number)==30 && int_at(spot.rate_lock)==1 && cap==30 && near_to((double)float_at(spot.rate_ms),1000/30.0));
     assert(atomic_load(&steps_seen[2])>50 && atomic_load(&steps_seen[3])>50 && float_at(spot.free_ticks)>=2);
     assert(int_at(spot.our_render)==60 && int_at(spot.our_output)==60 && near_to((double)float_at(spot.our_rate),30));
