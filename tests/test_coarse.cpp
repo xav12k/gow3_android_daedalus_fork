@@ -101,9 +101,11 @@ int main() {
         assert(play(300, 35) == 0 && !extra.Allowed()); // the match that got slower
         assert(play(300, 27) == 0);                     // in time, but not with 5 ms more
         assert(play(4, 22) == 0 && play(1, 30) == 0 && play(4, 22) == 0 && play(1, 22) == 1 && extra.Allowed());
-        assert(play(100, 28) == 0);
-        assert(play(1, 34) == 0 && play(1, 28) == 0 && play(2, 34) == 1 && !extra.Allowed()); // it cost 12 ms
-        assert(play(100, 22) == 0 && play(5, 17) == 1 && extra.Allowed());
+        assert(play(100, 28) == 0);                     // they cost 6: learned when they started
+        assert(play(1, 34) == 0 && play(1, 28) == 0 && play(2, 34) == 1 && !extra.Allowed()); // a heavier scene
+        assert(extra.Reserve() > 5 && extra.Reserve() < 6);
+        assert(play(18, 25) == 0 && play(12, 25) == 1 && extra.Allowed()); // back as soon as it is over (2026-12-28: nine minutes)
+        assert(extra.Reserve() == 0);
         // The phone slows the chip down for a while: that says nothing about their cost, they come back afterwards.
         Gow3Coarse::Extra slowed;
         double s = 0;
@@ -127,7 +129,32 @@ int main() {
         assert(pace(60, 0.86) == 0 && hot.Allowed()); // 26 pictures of the game: 52 with them
         assert(pace(5, 0.8) == 1 && !hot.Allowed());
         assert(pace(300, 0.93) == 0 && pace(10, 1.0) == 1 && hot.Allowed());
-        assert(play(2, 34) == 1 && play(39, 5) == 0 && play(1, 5) == 1); // back too early: a longer rest
+        // While the arena can lose detail late is not the end, far too late is; and a new match begins at once.
+        Gow3Coarse::Extra kept;
+        double k = 0;
+        const auto keep = [&](int windows, double ms, bool gives) {
+            int changes = 0;
+            for (int i = 0; i < windows; ++i) changes += kept.Window(k += 1, ms, 33.3, 1.0, gives);
+            return changes;
+        };
+        assert(keep(30, 23, true) == 1 && keep(20, 37, true) == 0 && kept.Allowed() && keep(2, 37, false) == 1);
+        kept.NewMatch();
+        assert(keep(5, 20, true) == 1 && keep(2, 60, true) == 1 && !kept.Allowed());
+    }
+    { // 28 of 33.3 ms, but 5 more are wanted for the pictures in between: one step, and it stays while they are there.
+        Gow3Coarse::Control control; Gow3Coarse::Extra extra;
+        double seconds = 0; std::uint64_t gpu = 0; unsigned windows = 0; int changes = 0, on = 0;
+        const std::array<double, 5> share{1, 0.85, 0.75, 0.68, 0.58};
+        for (int i = 0; i < 30 * 120; ++i) {
+            seconds += 1 / 30.0;
+            gpu += std::uint64_t((28 * share[control.Level()] + (extra.Allowed() ? 3 : 0)) * 1e6);
+            changes += control.Frame(seconds, gpu, 30, extra.Reserve());
+            if (windows != control.Windows()) {
+                windows = control.Windows();
+                on += extra.Window(seconds, control.Milliseconds(), control.Budget(), 1.0, control.Level() < 3);
+            }
+        }
+        assert(extra.Allowed() && on == 1 && control.Level() == 1 && changes == 1);
     }
     std::puts("coarse shading: OK");
 }

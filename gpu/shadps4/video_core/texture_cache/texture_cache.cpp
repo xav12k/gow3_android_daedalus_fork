@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include <xxhash.h>
 #include "video_core/amdgpu/liverpool.h"
 
@@ -589,8 +590,9 @@ void TextureCache::InvalidateAlias(Image& image) {
 }
 
 void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
-    if (image.hash == 0) {
-        // Initialize hash
+    // gow3: this page was watched until now, so its memory still holds what the image was made of. An older hash
+    // would be of older contents.
+    if (False(image.flags & ImageFlagBits::MaybeCpuDirty)) {
         const u8* addr = std::bit_cast<u8*>(image.info.guest_address);
         image.hash = XXH3_64bits(addr, image.info.guest_size);
     }
@@ -1383,20 +1385,20 @@ void TextureCache::RefreshImage(Image& image) {
         False(image.flags & ImageFlagBits::CpuDirty)) {
         // The image size should be less than page size to be considered MaybeCpuDirty
         // So this calculation should be very uncommon and reasonably fast
-        // For now we'll just check up to 64 first pixels
-        const auto addr = std::bit_cast<u8*>(image.info.guest_address);
-        const u32 w = std::min(image.info.size.width, u32(8));
-        const u32 h = std::min(image.info.size.height, u32(8));
-
-        const u32 s_w = image.info.props.is_block ? Common::DivCeil(w, 4u) : w;
-        const u32 s_h = image.info.props.is_block ? Common::DivCeil(h, 4u) : h;
-        const u32 size = s_w * s_h * (image.info.num_bits / 8);
-        const u64 hash = XXH3_64bits(addr, size);
+        // gow3: all of it. Only the first 64 pixels were compared, and the picture of a word begins with empty ones:
+        // a new text in the memory of an old one was never seen (WWE 2K23, names and menus after the first match).
+        const auto addr = std::bit_cast<const u8*>(image.info.guest_address);
+        const u64 hash = XXH3_64bits(addr, image.info.guest_size);
         if (image.hash == hash) {
             image.flags &= ~ImageFlagBits::MaybeCpuDirty;
             return;
         }
         image.hash = hash;
+        static u64 found = 0;
+        if (++found == 1 || found == 100 || found == 10000) {
+            std::printf("Textures: small ones that changed beside others in one page: %llu, the last %ux%u\n",
+                        static_cast<unsigned long long>(found), image.info.size.width, image.info.size.height);
+        }
     }
 
     const u32 num_layers = image.info.resources.layers;
@@ -1581,6 +1583,7 @@ void TextureCache::TrackImageHead(ImageId image_id) {
     const auto size = image.track_addr - image_begin;
     image.track_addr = image_begin;
     tracker.UpdatePageWatchers<1>(image_begin, size);
+    CheckEdge(image, image.head_hash, image_begin, size);
 }
 
 void TextureCache::TrackImageTail(ImageId image_id) {
@@ -1597,10 +1600,12 @@ void TextureCache::TrackImageTail(ImageId image_id) {
     const auto size = image_end - image.track_addr_end;
     image.track_addr_end = image_end;
     tracker.UpdatePageWatchers<1>(addr, size);
+    CheckEdge(image, image.tail_hash, addr, size);
 }
 
 void TextureCache::UntrackImage(ImageId image_id) {
     auto& image = slot_images[image_id];
+    image.head_hash = image.tail_hash = 0;
     if (!image.IsTracked()) {
         return;
     }
@@ -1613,6 +1618,33 @@ void TextureCache::UntrackImage(ImageId image_id) {
     }
 }
 
+// gow3: something beside the image was written, in the page where it begins or ends. That page is not watched from now on,
+// and a write to the image's own part of it brings no message: what stands there is noted, and compared when the page is
+// watched again. Else a letter in the first or last lines of a sheet of letters stayed what it was.
+void TextureCache::NoteEdge(const Image& image, u64& hash, VAddr address, u64 size) {
+    constexpr u64 Most = 64 * 1024; // pages are 4 or 16 KiB
+    hash = True(image.flags & (ImageFlagBits::GpuModified | ImageFlagBits::CpuDirty)) || size > Most
+               ? 0
+               : XXH3_64bits(std::bit_cast<const u8*>(address), size) | 1;
+}
+
+void TextureCache::CheckEdge(Image& image, u64& hash, VAddr address, u64 size) {
+    const u64 before = std::exchange(hash, 0);
+    if (!before || True(image.flags & (ImageFlagBits::GpuModified | ImageFlagBits::CpuDirty))) {
+        return;
+    }
+    if ((XXH3_64bits(std::bit_cast<const u8*>(address), size) | 1) == before) {
+        return;
+    }
+    InvalidateAlias(image);
+    image.flags |= ImageFlagBits::CpuDirty;
+    static u64 found = 0;
+    if (++found == 1 || found == 100 || found == 10000) {
+        std::printf("Textures: changes at the edge of one: %llu, the last %ux%u\n",
+                    static_cast<unsigned long long>(found), image.info.size.width, image.info.size.height);
+    }
+}
+
 void TextureCache::UntrackImageHead(ImageId image_id) {
     auto& image = slot_images[image_id];
     const auto image_begin = image.info.guest_address;
@@ -1621,11 +1653,13 @@ void TextureCache::UntrackImageHead(ImageId image_id) {
     }
     const auto addr = tracker.GetNextPageAddr(image_begin);
     const auto size = addr - image_begin;
+    NoteEdge(image, image.head_hash, image_begin, size);
     image.track_addr = addr;
     if (image.track_addr == image.track_addr_end) {
         // This image spans only 2 pages and both are modified,
         // but the image itself was not directly affected.
         // Cehck its hash later.
+        CheckEdge(image, image.tail_hash, addr, image_begin + image.info.guest_size - addr);
         MarkAsMaybeDirty(image_id, image);
     }
     tracker.UpdatePageWatchers<false>(image_begin, size);
@@ -1640,11 +1674,13 @@ void TextureCache::UntrackImageTail(ImageId image_id) {
     ASSERT(image.track_addr_end != 0);
     const auto addr = tracker.GetPageAddr(image_end);
     const auto size = image_end - addr;
+    NoteEdge(image, image.tail_hash, addr, size);
     image.track_addr_end = addr;
     if (image.track_addr == image.track_addr_end) {
         // This image spans only 2 pages and both are modified,
         // but the image itself was not directly affected.
         // Cehck its hash later.
+        CheckEdge(image, image.head_hash, image.info.guest_address, addr - image.info.guest_address);
         MarkAsMaybeDirty(image_id, image);
     }
     tracker.UpdatePageWatchers<false>(addr, size);

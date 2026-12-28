@@ -1123,18 +1123,21 @@ typedef struct {
     uint32_t loop, loop_next, loop_value;
     uint32_t rate_number, rate_lock, step_value, rate_float, rate_ms, rate_whole_ms, ticks, per_tick, rate_limit, free_ticks;
     uint32_t rope_next, rope_object, rope_done, rope_count, rope_count_next, numbers, numbers_end, code_end;
-    int first; /* 01.00: all other fixes too, copies of ours for cloth and renderer */
+    int first; /* 01.00: all other fixes too */
+    uint32_t our_number, our_rate, our_render, our_output, data_end; /* copies of ours for cloth and renderer */
 } ClockPlaces;
 enum { MOVED_122=0x2178a0 };
 static const ClockPlaces clock_122={"01.22",0xace5d3,0xace5da,0x4505210,
     RATE_NUMBER+MOVED_122,RATE_LOCK+MOVED_122,STEP_VALUE+MOVED_122,RATE_FLOAT+MOVED_122,RATE_MS+MOVED_122,RATE_WHOLE_MS+MOVED_122,
     TICKS+MOVED_122,PER_TICK+MOVED_122,RATE_LIMIT+MOVED_122,FREE_TICKS+MOVED_122,
-    0x1432ea0,0x1432eae,0x1432e20,0x1432ee7,0x1432eed,0x5332c70,0x5332cc0,0x3260000,0};
+    0x1432ea0,0x1432eae,0x1432e20,0x1432ee7,0x1432eed,0x5332c70,0x5332cc0,0x3260000,0,
+    0x5336d80,0x5336d84,0x5336d88,0x5336d8c,0x5336d38};
 static ClockPlaces spot={"01.00",LOOP,LOOP_NEXT,LOOP_VALUE,
     RATE_NUMBER,RATE_LOCK,STEP_VALUE,RATE_FLOAT,RATE_MS,RATE_WHOLE_MS,TICKS,PER_TICK,RATE_LIMIT,FREE_TICKS,
-    ROPE_NEXT,ROPE_OBJECT,ROPE_DONE,ROPE_COUNT,ROPE_COUNT_NEXT,0x511b3d0,0x511b41c,CODE_END,1};
+    ROPE_NEXT,ROPE_OBJECT,ROPE_DONE,ROPE_COUNT,ROPE_COUNT_NEXT,0x511b3d0,0x511b41c,CODE_END,1,
+    OUR_NUMBER,OUR_RATE,OUR_RENDER,OUR_OUTPUT,DATA_END};
+static int ours_known; /* cloth and renderer read our copies */
 static atomic_uint loops, loop_steps, steps_seen[MOST_STEPS+1], rope_steps /* of this picture, 0: as the game says */;
-static int our_output;    /* 01.22: the frame rate that the picture output is told; 0: that of the game */
 static int numbers_known; /* the numbers of the clock are what they should be */
 static float float_at(uint64_t offset) { float v; memcpy(&v,image+offset,4); return v; }
 static int int_at(uint64_t offset) { int v; memcpy(&v,image+offset,4); return v; }
@@ -1317,10 +1320,10 @@ static void next_picture(double now) {
     written=step;
     const float free_ticks=float_at(spot.free_ticks);
     if (!memcmp(&free_ticks,&written_ticks,4)) { set_float(spot.free_ticks,ticks); written_ticks=ticks; } /* else it is the game's */
-    our_output=number==30 && rate_state.capped ? 60 : number;
-    if (spot.first) {
-        set_int(OUR_NUMBER,our_number); set_float(OUR_RATE,our_rate); set_int(OUR_RENDER,our_render);
-        set_int(OUR_OUTPUT,our_output);
+    const int our_output=number==30 && rate_state.capped ? 60 : number;
+    if (ours_known) {
+        set_int(spot.our_number,our_number); set_float(spot.our_rate,our_rate); set_int(spot.our_render,our_render);
+        set_int(spot.our_output,our_output);
     }
     atomic_fetch_add(&loops,1); atomic_fetch_add(&loop_steps,steps);
 }
@@ -1332,12 +1335,16 @@ static void loop_hook(GuestRegs *regs) {
     if (!numbers_known) { /* only 01.22 comes here */
         enum { MOST_LOOKS=3000 };
         static int looks;
-        if (looks>=MOST_LOOKS) return;
-        ++looks;
+        if (looks<MOST_LOOKS) ++looks;
         numbers_known=numbers_fit();
+        if (ours_known && !numbers_known) { /* cloth and renderer read them already */
+            set_int(spot.our_number,int_at(spot.rate_number)); set_int(spot.our_rate,int_at(spot.rate_float));
+            set_int(spot.our_render,int_at(spot.rate_number)); set_int(spot.our_output,int_at(spot.rate_number));
+        }
         if (numbers_known) print_numbers("they fit, the clock of this version is known");
         else {
-            if (looks==1 || looks==300 || looks==MOST_LOOKS) print_numbers(looks<MOST_LOOKS ? "not set yet" : "they do not fit, the game keeps its own clock");
+            static int told;
+            if (told<looks && (looks==1 || looks==300 || looks==MOST_LOOKS)) print_numbers((told=looks)<MOST_LOOKS ? "not set yet" : "they do not fit, the game keeps its own clock");
             return;
         }
     }
@@ -1402,24 +1409,40 @@ static const struct { uint32_t at; unsigned char op; uint32_t from, to; const ch
     {0x2c3a400,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c3a440,2,RATE_NUMBER,OUR_RENDER,"renderer"}, {0x2c4b913,2,RATE_NUMBER,OUR_RENDER,"renderer"},
     {0x2c72927,2,RATE_NUMBER,OUR_RENDER,"render thread"},
 };
+/* The same places in 01.22, out of the log of 28 December: the same instructions in the same order. The ninth and the tenth became one. */
+static const struct { uint32_t at; unsigned char op; uint32_t from, to; const char *what; } later_readers[]={
+    {0x2bf7820,4,RATE_FLOAT+MOVED_122,0x5336d84,"cloth"},
+    {0x2c6832e,2,RATE_NUMBER+MOVED_122,0x5336d8c,"picture output"},
+    {0x2c9669f,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"}, {0x2c97053,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"},
+    {0x2c97f9f,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"}, {0x2c980da,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"},
+    {0x2c98267,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"}, {0x2c99173,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"},
+    {0x2c99330,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"}, {0x2ca8dea,2,RATE_NUMBER+MOVED_122,0x5336d88,"renderer"},
+    {0x2ccacbc,2,RATE_NUMBER+MOVED_122,0x5336d88,"render thread"},
+};
+static int redirect_reader(uint64_t at, unsigned op, uint32_t from, uint32_t to, const char *what) {
+    const uint64_t address=at+op;
+    const unsigned char *code=image+at;
+    const int load=address+4<=code_size && (op==2 ? code[0]==0x8b && (code[1]&0xc7)==5 : !memcmp(code,"\xc5\xfa\x10",3) && (code[3]&0xc7)==5) &&
+        int_at(address)==(int)(from-(address+4));
+    const int32_t distance=(int32_t)(to-(address+4));
+    if (load && guest_cpu_patch((uintptr_t)image+address,&distance,4)) return 1;
+    printf("2K23 time: %s at 0x%llx keeps the numbers of the game\n",what,(unsigned long long)at);
+    return 0;
+}
 static void redirect_readers(void) {
     static const unsigned char nothing[32];
-    if (memcmp(image+DATA_END,nothing,16) || memcmp(image+OUR_NUMBER,nothing,16)) {
+    if (memcmp(image+spot.data_end,nothing,16) || memcmp(image+spot.our_number,nothing,16)) {
         printf("2K23 time: no place for our numbers, cloth and renderer keep those of the game\n");
         return;
     }
-    set_int(OUR_NUMBER,int_at(RATE_NUMBER)); set_int(OUR_RATE,int_at(RATE_FLOAT)); set_int(OUR_RENDER,int_at(RATE_NUMBER)); set_int(OUR_OUTPUT,int_at(RATE_NUMBER));
-    unsigned done=0;
-    for (unsigned i=0;i<sizeof(readers)/sizeof(*readers);++i) {
-        const uint64_t at=readers[i].at, address=at+readers[i].op;
-        const unsigned char *code=image+at;
-        const int load=address+4<=code_size && (readers[i].op==2 ? code[0]==0x8b && (code[1]&0xc7)==5 : !memcmp(code,"\xc5\xfa\x10\x05",4)) &&
-            int_at(address)==(int)(readers[i].from-(address+4));
-        const int32_t distance=(int32_t)(readers[i].to-(address+4));
-        if (load && guest_cpu_patch((uintptr_t)image+address,&distance,4)) ++done;
-        else printf("2K23 time: %s at 0x%llx keeps the numbers of the game\n",readers[i].what,(unsigned long long)at);
-    }
-    printf("2K23 time: cloth and renderer: %u of %u places follow us\n",done,(unsigned)(sizeof(readers)/sizeof(*readers)));
+    set_int(spot.our_number,int_at(spot.rate_number)); set_int(spot.our_rate,int_at(spot.rate_float));
+    set_int(spot.our_render,int_at(spot.rate_number)); set_int(spot.our_output,int_at(spot.rate_number));
+    ours_known=1;
+    unsigned done=0; const unsigned most=spot.first ? sizeof(readers)/sizeof(*readers) : sizeof(later_readers)/sizeof(*later_readers);
+    for (unsigned i=0;i<most;++i)
+        done+=(unsigned)(spot.first ? redirect_reader(readers[i].at,readers[i].op,readers[i].from,readers[i].to,readers[i].what) :
+                         redirect_reader(later_readers[i].at,later_readers[i].op,later_readers[i].from,later_readers[i].to,later_readers[i].what));
+    printf("2K23 time: cloth and renderer: %u of %u places follow us\n",done,most);
 }
 static int step_known;
 static void print_code(uint64_t row) {
@@ -1436,7 +1459,7 @@ static void print_code(uint64_t row) {
 static int count_code_start(void) {
     const char *state=getenv("GOW3_RATE_STATE");
     char path[1024];
-    if (!state || !*state || snprintf(path,sizeof(path),spot.first ? "%s.code-2" : "%s.code-122",state)>=(int)sizeof(path)) return 1;
+    if (!state || !*state || snprintf(path,sizeof(path),spot.first ? "%s.code-2" : "%s.code-122b",state)>=(int)sizeof(path)) return 1;
     int starts=0;
     FILE *f=fopen(path,"r");
     if (f) { if (fscanf(f,"%d",&starts)!=1) starts=0; fclose(f); }
@@ -1837,21 +1860,6 @@ static void set_size_elsewhere(const char *wanted) {
         }
     }
 }
-/* The picture output waits for a second refresh of the screen by itself when the frame rate is 30: the port spaces the pictures already. */
-static const char output_pattern[]="8b 05 ?? ?? ?? ?? 48 89 ?? ?? 4c 89 ?? ?? 83 f8 1e 74 ?? 83 f8 19 74";
-static uint64_t output_place;
-static void output_hook_122(GuestRegs *regs) {
-    regs->gpr[GUEST_RAX]=(uint32_t)(numbers_known && our_output ? our_output : int_at(spot.rate_number));
-    regs->rip=(uintptr_t)image+output_place+6;
-}
-static int install_output_122(void) {
-    uint64_t hits[8], good=0; unsigned count=0;
-    const unsigned found=runtime_wwe2k23_find(image,code_size,output_pattern,hits,8);
-    for (unsigned i=0;i<found && i<8;++i) if ((int64_t)hits[i]+6+int_at(hits[i]+2)==(int64_t)spot.rate_number) { good=hits[i]; ++count; }
-    if (count!=1) return 0;
-    output_place=good;
-    return guest_cpu_hook((uintptr_t)image+good,6,output_hook_122);
-}
 /* How many places ask for the switch to 30: cmp [lock],0 with a jump behind it. */
 static unsigned lock_users(void) {
     unsigned count=0;
@@ -1877,8 +1885,8 @@ static void follow_the_clock_122(void) {
     step_known=guest_cpu_hook((uintptr_t)image+spot.loop,spot.loop_next-spot.loop,loop_hook);
     printf("2K23 time: in a match the physics follow the clock from 20 pictures per second on: %s\n",step_known ? "installed" : "not installed");
     if (!step_known) return;
+    redirect_readers();
     printf("2K23 time: the ropes take as many steps as the match: %s\n",install_ropes_122() ? "installed" : "not installed");
-    printf("2K23 time: the picture output leaves the pace to the port: %s\n",install_output_122() ? "installed" : "not installed");
 }
 enum { GAME_CODE_LEAST=0x3000000 }; /* 2K23 has more than 50 MB of code; the other games of this runtime have less */
 static void other_version(unsigned char *base, uint64_t size) {

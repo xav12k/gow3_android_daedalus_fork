@@ -21,7 +21,9 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
+#include "gow3_chip_rescue.h"
 #include "gow3_coarse.h"
+#include "chip_speed.h"
 #include "gow3_gpu_mode.h"
 #include "gow3_speed_test.h"
 #include "gow3_two_threads.h"
@@ -3821,6 +3823,19 @@ u32 Rasterizer::CountPixels(PixelProfile& pixels, const GraphicsPipeline* pipeli
     });
 }
 
+static void RescueChip(Gow3Chip::Do what) {
+    if (what != Gow3Chip::Do::FullSpeed && what != Gow3Chip::Do::Normal) {
+        return;
+    }
+    const bool full = what == Gow3Chip::Do::FullSpeed;
+    if (const int error = gow3_chip_full_speed(full); error != 0) {
+        static bool told = false;
+        if (!std::exchange(told, true)) {
+            std::printf("Graphics chip: the driver does not take a wish for its speed (error %d)\n", error);
+        }
+    }
+}
+
 void Rasterizer::OnGameFrame() {
     // A game that finishes its picture in a compute shader draws nothing into the display buffer.
     if (Gow3Stats::gpu_frames.load(std::memory_order_relaxed) == frames_noted) {
@@ -3833,6 +3848,7 @@ void Rasterizer::OnGameFrame() {
     if ((instance.IsFragmentShadingRateSupported() || Gow3Coarse::extra_wanted) && Gow3Stats::enabled) {
         static Gow3Coarse::Control control;
         static Gow3Coarse::Extra extra;
+        static Gow3Chip::Rescue rescue;
         static unsigned windows = 0;
         static unsigned told = 0;
         unsigned rate = Gow3Rate::limit.load(std::memory_order_relaxed);
@@ -3841,10 +3857,40 @@ void Rasterizer::OnGameFrame() {
         }
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const bool changed = control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate);
-        if (Gow3Coarse::extra_wanted && std::exchange(windows, control.Windows()) != control.Windows() && rate && rate <= 31) {
+        const bool match = rate && rate <= 31;
+        static bool was_match = false;
+        if (std::exchange(was_match, match) != match) {
+            extra.NewMatch();
+            if (!match) {
+                RescueChip(rescue.Leave());
+            }
+        }
+        const bool changed = control.Frame(seconds, Gow3Stats::gpu_busy_ns.load(std::memory_order_relaxed), rate,
+                                           Gow3Coarse::extra_wanted && match ? extra.Reserve() : 0.0);
+        const bool measured = std::exchange(windows, control.Windows()) != control.Windows() && match;
+        static const bool rescue_wanted = [] {
+            const char* env = std::getenv("GOW3_POWER_HINT"); // "Smart power" in the settings
+            return env && env[0] == '1';
+        }();
+        if (measured && rescue_wanted) {
+            const auto what = rescue.Window(seconds, control.Milliseconds(), control.Budget());
+            if (*rescue.Said()) {
+                std::printf("Graphics chip: %s (%.1f ms a picture, usual %.1f)\n", rescue.Said(), control.Milliseconds(),
+                            rescue.Usual());
+            }
+            if (what == Gow3Chip::Do::Rest) {
+                RescueChip(Gow3Chip::Do::Normal);
+                DrainDrawPipe();
+                scheduler.Finish();
+                std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the driver sends the chip to sleep after 80
+            } else {
+                RescueChip(what);
+            }
+        }
+        if (Gow3Coarse::extra_wanted && measured) {
             static bool explained = false;
-            if (extra.Window(seconds, control.Milliseconds(), control.Budget(), control.Fps() / rate)) {
+            const bool gives = instance.IsFragmentShadingRateSupported() && control.Level() < 3;
+            if (extra.Window(seconds, control.Milliseconds(), control.Budget(), control.Fps() / rate, gives)) {
                 Gow3Coarse::extra_allowed.store(extra.Allowed(), std::memory_order_relaxed);
                 std::printf("Frame generation: %s (the graphics chip needs %.1f of %.1f ms, the game makes %.1f pictures)\n",
                             extra.Allowed() ? "on" : "off for a while", control.Milliseconds(), control.Budget(), control.Fps());
@@ -3856,7 +3902,7 @@ void Rasterizer::OnGameFrame() {
         }
         if (changed && instance.IsFragmentShadingRateSupported()) {
             Gow3Coarse::level.store(control.Level(), std::memory_order_relaxed);
-            if (++told <= 60) {
+            if (++told <= 200) {
                 std::printf("Steady FPS: arena at %s (the graphics chip needed %.1f of %.1f ms)\n",
                             Gow3Coarse::Names[control.Level()], control.Milliseconds(), control.Budget());
             }

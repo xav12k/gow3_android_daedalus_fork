@@ -410,6 +410,8 @@ private:
     void UntrackImageTail(ImageId image_id);
 
     void MarkAsMaybeDirty(ImageId image_id, Image& image);
+    static void NoteEdge(const Image& image, u64& hash, VAddr address, u64 size);
+    void CheckEdge(Image& image, u64& hash, VAddr address, u64 size);
 
     /// Removes the image and any views/surface metas that reference it.
     void DeleteImage(ImageId image_id);

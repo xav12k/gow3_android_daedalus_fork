@@ -197,6 +197,8 @@ public:
     boost::container::static_vector<u64, 16> mip_hashes{};
     u64 lru_id{};
     u64 hash{};
+    u64 head_hash{}; ///< gow3: of the part in the first page while that is not watched, 0: nothing noted
+    u64 tail_hash{}; ///< the same for the last page
 
 private:
     static Common::IncrementalIdProvider<u64> global_image_uid;

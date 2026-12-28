@@ -12,6 +12,7 @@
 #include <inttypes.h>
 #include <stdatomic.h>
 #include "runtime.h"
+#include "chip_speed.h"
 #include "guest_cpu.h"
 #include "orb_hook.h"
 #include "cheat_hook.h"
@@ -1293,6 +1294,7 @@ void runtime_restart(void) {
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc==2 && !strcmp(argv[1],"--chip-normal")) { gow3_chip_full_speed(0); return 0; } /* run-bionic.sh: whatever a game that crashed left behind */
 #ifdef __ANDROID__
     /* The launcher tracks the runner shell. Kill the native child too when the
        app stops/restarts that shell, including during an internal game restart. */

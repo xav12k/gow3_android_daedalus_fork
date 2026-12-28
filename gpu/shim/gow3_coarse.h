@@ -39,10 +39,12 @@ public:
     static constexpr double PlentyLast = 0.90; ///< the same for the last step: it looks worst and saves least, so it goes first
     static constexpr double Settle = 0.5;   ///< after a change the pictures in flight still have the old level
     static constexpr int Levels = 4;
+    static constexpr int LevelsForExtra = 2;     ///< so much detail may go for the pictures in between
 
     /// Once per picture. `gpu_ns`: a counter that only grows. `rate`: pictures per second that are wanted, 0: none.
-    /// Returns whether the level changed.
-    bool Frame(double seconds, std::uint64_t gpu_ns, unsigned rate) {
+    /// `reserve`: ms that the pictures in between (Extra) wait for, 0: they are there already or not wanted. A little less
+    /// detail in the arena is seen less than 30 instead of 60. Returns whether the level changed.
+    bool Frame(double seconds, std::uint64_t gpu_ns, unsigned rate, double reserve = 0) {
         if (!started || rate != last_rate || seconds < start) {
             started = true;
             last_rate = rate;
@@ -77,7 +79,8 @@ public:
         last_budget = budget;
         last_fps = measured > 0 ? pictures / measured : 0.0;
         since_drop += Window;
-        if (ms > budget * (level ? StillTooMuch : TooMuch)) {
+        const bool for_extra = reserve > 0 && level < LevelsForExtra && ms + reserve > budget * TooMuch && ms <= budget * TooMuch;
+        if (for_extra || ms > budget * (level ? StillTooMuch : TooMuch)) {
             quiet = 0;
             if (level == Levels || (level == Levels - 1 && ms <= budget * FarTooMuch)) {
                 return false;
@@ -90,7 +93,9 @@ public:
             settling = true;
             return true;
         }
-        if (level && ms < budget * (level == Levels ? PlentyLast : Plenty)) {
+        // With them on the way a step back must not take their room again: it costs up to a fifth.
+        if (level && ms < budget * (level == Levels ? PlentyLast : Plenty) &&
+            (reserve <= 0 || level > LevelsForExtra || ms * 1.2 + reserve < budget * TooMuch)) {
             quiet += Window;
             if (quiet >= patience) {
                 quiet = 0;
@@ -154,12 +159,16 @@ public:
     static constexpr int Slowly = 4;          ///< measurements: a single hitch does not end them
     static constexpr double Room = 0.93;      ///< of the time of a picture, with the pictures in between (Control::TooMuch)
     static constexpr double SlowedDown = 1.6;
-    static constexpr double Cost = 5.0, MostCost = 9.0, Rest = 20.0, LongestRest = 160.0, Good = 60.0;
+    static constexpr double FarTooLate = 1.4; ///< of the time of a picture: less detail does not help in time
+    static constexpr double Cost = 5.0, LeastCost = 3.0, MostCost = 7.0, Rest = 20.0, LongestRest = 40.0, Good = 60.0;
+    static constexpr int Learn = 3;           ///< measurements after they start: the same scene, so the difference is them
 
     /// Once per measurement of Control. `pace`: the game's own pictures, as part of the wanted ones. A hot phone slows
     /// the processor first: the chip still has room then, but the pictures in between are heat (the match of 2026-12-26:
-    /// 30 pictures, then 20 to 28 for minutes with them on). Returns whether it changed.
-    bool Window(double seconds, double ms, double budget, double pace = 1.0) {
+    /// 30 pictures, then 20 to 28 for minutes with them on). `gives`: the arena can still lose detail, so late is not the end yet.
+    /// What they cost was taken from the moment they ended, when the scene had got heavier: then they stayed away for up to
+    /// nine minutes at 25 of 33 ms (log of 2026-12-28). Now it is measured when they start. Returns whether it changed.
+    bool Window(double seconds, double ms, double budget, double pace = 1.0, bool gives = false) {
         if (!allowed) {
             ready = ms > 0 && ms + cost <= budget * Room && pace >= Even ? ready + 1 : 0;
             if (ready < Ready || seconds < until) {
@@ -168,18 +177,16 @@ public:
             allowed = true;
             since = seconds;
             before = ms;
-            late = slow = 0;
+            late = slow = learned = 0;
             return true;
         }
-        late = ms > budget ? late + 1 : 0;
+        if (learned < Learn && ++learned == Learn && ms < before * SlowedDown) {
+            cost = std::clamp((cost + ms - before) / 2, LeastCost, MostCost);
+        }
+        late = ms > budget * (gives ? FarTooLate : 1.0) ? late + 1 : 0;
         slow = pace < Slow ? std::min(slow + 2, Slowly * 2) : std::max(slow - 1, 0);
         if (late < Late && slow < Slowly * 2) {
             return false;
-        }
-        // Far more than they can cost: the phone has slowed the chip down (23 ms became 60 on 2026-12-26, and with "they cost 15"
-        // the pictures in between stayed away for minutes after it was over).
-        if (late >= Late && ms < before * SlowedDown) {
-            cost = std::clamp(ms - before, cost, MostCost);
         }
         rest = seconds - since > Good ? Rest : std::min(rest * 2, LongestRest);
         until = seconds + rest;
@@ -190,6 +197,16 @@ public:
     [[nodiscard]] bool Allowed() const noexcept {
         return allowed;
     }
+    /// What they need, while they are not there.
+    [[nodiscard]] double Reserve() const noexcept {
+        return allowed ? 0.0 : cost;
+    }
+    /// Another match: that the last one was too heavy says nothing about it.
+    void NewMatch() noexcept {
+        until = 0;
+        rest = Rest / 2;
+        ready = 0;
+    }
     /// What a picture may take at most for them to start.
     [[nodiscard]] double Needed(double budget) const noexcept {
         return budget * Room - cost;
@@ -197,7 +214,7 @@ public:
 
 private:
     bool allowed = false;
-    int late = 0, ready = 0, slow = 0;
+    int late = 0, ready = 0, slow = 0, learned = 0;
     double until = 0, since = 0, before = 0, cost = Cost, rest = Rest / 2;
 };
 

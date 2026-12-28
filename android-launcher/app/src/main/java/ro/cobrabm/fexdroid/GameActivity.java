@@ -988,6 +988,10 @@ public final class GameActivity extends Activity {
                     android.widget.Toast.LENGTH_LONG).show(); });
             }
             if (Build.VERSION.SDK_INT>=29) level=((android.os.PowerManager)getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
+            if (Build.VERSION.SDK_INT>=30) { // 1: the phone slows itself down
+                float room=((android.os.PowerManager)getSystemService(POWER_SERVICE)).getThermalHeadroom(0);
+                if (!Float.isNaN(room)) power+=String.format(java.util.Locale.ROOT,", heat %.2f of 1",room);
+            }
         } catch (Exception ignored) { /* the line says "?" */ }
         if (battery>0) try (java.io.FileWriter w=new java.io.FileWriter(new File(BASE,"battery.state"))) { w.write(battery+"\n"); }
         catch (java.io.IOException ignored) { /* the meter shows no temperature */ }

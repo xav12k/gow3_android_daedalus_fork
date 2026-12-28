@@ -53,19 +53,24 @@ int main(void) {
     /* made up: the size with other registers and order, the output, the switch */
     PUT(0x1b60000,0x81,0x7d,0x98,0x39,0x04,0,0, 0x41,0xb8,0x80,0x07,0,0, 0xb8,0x80,0x0c,0,0, 0x44,0x0f,0x43,0xc0, 0xba,0x38,0x04,0,0, 0xb8,0x08,0x07,0,0);
     PUT(0x1b70000,0x39,0x04,0,0, 0xb8,0x80,0x07,0,0, 0xba,0x38,0x04,0,0); /* no compare in front */
-    enum { NUMBERS=0x5332c78, OUTPUT=0x2c50000 };
-    PUT(OUTPUT,0x8b,0x05,0,0,0,0,0x48,0x89,0x55,0x80,0x4c,0x89,0x75,0x88,0x83,0xf8,0x1e,0x74,0x22,0x83,0xf8,0x19,0x74,0x1d);
-    int32_t away=NUMBERS-(OUTPUT+6); memcpy(game+OUTPUT+2,&away,4);
+    enum { NUMBERS=0x5332c78 };
+    int32_t away;
+    for (unsigned i=0;i<sizeof(later_readers)/sizeof(*later_readers);++i) {
+        const uint32_t at=later_readers[i].at;
+        if (later_readers[i].op==4) PUT(at,0xc5,0xfa,0x10,0x0d); else PUT(at,0x8b,0x05);
+        away=(int32_t)(later_readers[i].from-(at+later_readers[i].op+4)); memcpy(game+at+later_readers[i].op,&away,4);
+    }
     for (int i=0;i<40;++i) {
         const uint32_t at=0xe00000+(uint32_t)i*64; PUT(at,0x83,0x3d,0,0,0,0,0,0x74,0x37);
         away=(int32_t)(NUMBERS+4-(at+7)); memcpy(game+at+2,&away,4);
     }
     memcpy(game+0x4000,unpacked_bytes,sizeof(unpacked_bytes));
     runtime_wwe2k23_install(game,SIZE);
-    assert(other_game==game && image==game && !spot.first && step_known && !numbers_known && patches==4 && rate_state.plan==NO_PLAN);
+    assert(other_game==game && image==game && !spot.first && step_known && !numbers_known && patches==4+11 && ours_known && rate_state.plan==NO_PLAN);
     assert(word(game+0x1b60009)==960 && word(game+0x1b6000e)==960 && word(game+0x1b60017)==540 && word(game+0x1b6001c)==540 && word(game+0x1b70005)==1920);
-    assert(hook_count==4 && hooks[0].address==(uintptr_t)game+0xace5d3 && hooks[0].size==7 && hooks[1].address==(uintptr_t)game+0x1432ea0 &&
-           hooks[2].address==(uintptr_t)game+0x1432ee7 && hooks[3].address==(uintptr_t)game+OUTPUT);
+    assert(hook_count==3 && hooks[0].address==(uintptr_t)game+0xace5d3 && hooks[0].size==7 && hooks[1].address==(uintptr_t)game+0x1432ea0 &&
+           hooks[2].address==(uintptr_t)game+0x1432ee7);
+    away=int_at(0x2c9669f+2); assert(0x2c9669f+6+away==0x5336d88); /* the renderer reads our number */
     GuestRegs regs={0};
     const uint64_t value=0x1122334455; memcpy(game+0x4505210,&value,8);
     hooks[0].hook(&regs); /* the game has not set its numbers: the load, and nothing else */
@@ -79,7 +84,7 @@ int main(void) {
     double now=1000; for (int i=0;i<200;++i) { now+=0.04; draws+=900; next_picture(now); }
     assert(rate_state.is_match && int_at(spot.rate_number)==30 && int_at(spot.rate_lock)==1 && cap==30 && near_to((double)float_at(spot.rate_ms),1000/30.0));
     assert(atomic_load(&steps_seen[2])>50 && atomic_load(&steps_seen[3])>50 && float_at(spot.free_ticks)>=2);
-    hooks[3].hook(&regs); assert(regs.gpr[GUEST_RAX]==60 && regs.rip==(uintptr_t)game+OUTPUT+6);
+    assert(int_at(spot.our_render)==60 && int_at(spot.our_output)==60 && near_to((double)float_at(spot.our_rate),30));
     /* The ropes: 3 steps are 30 (two) and 60 (one), then the next object, at the end the way out. */
     atomic_store(&rope_steps,3); regs.gpr[GUEST_R15]=0x1000; regs.gpr[GUEST_R12]=16;
     hooks[2].hook(&regs); assert(regs.gpr[GUEST_RAX]==30 && regs.rip==(uintptr_t)game+0x1432eed);
