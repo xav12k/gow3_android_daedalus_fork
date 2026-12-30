@@ -25,6 +25,8 @@
 #include "video_core/host_shaders/tiling_micro_8_comp.h"
 #include "video_core/host_shaders/tiling_micro_96_comp.h"
 
+#include <algorithm>
+#include <numeric>
 #include <magic_enum/magic_enum.hpp>
 #include <vk_mem_alloc.h>
 
@@ -196,6 +198,21 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
     return handle;
 }
 
+// gow3 (Mali GPU detector): what each tiling job works on, so a log names the texture kind.
+static void NoteTiling(const char* what, const ImageInfo& info, u64 tiled_offset, u64 linear_offset) {
+    if (!Gow3GpuTrace::Enabled()) {
+        return;
+    }
+    const bool macro = AmdGpu::IsMacroTiled(info.array_mode);
+    Gow3GpuTrace::Note("%s %ubpp %s mode %u array %u %ux%u mips %u layers %u size %llu tiled@%llx linear@%llx block %d",
+                       what, info.num_bits, macro ? "macro" : "micro", u32(info.tile_mode),
+                       u32(info.array_mode), info.size.width, info.size.height,
+                       info.resources.levels, info.resources.layers,
+                       static_cast<unsigned long long>(info.guest_size),
+                       static_cast<unsigned long long>(tiled_offset),
+                       static_cast<unsigned long long>(linear_offset), int(info.props.is_block));
+}
+
 void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                                        const vk::DescriptorBufferInfo& linear,
                                        const vk::DescriptorBufferInfo& params, u32 dim_x) {
@@ -259,7 +276,12 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
         .range = sizeof(params),
     };
 
-    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal);
+    // gow3 (Mali): a storage buffer must start at a multiple of minStorageBufferOffsetAlignment
+    // (and a copy at a multiple of the texel size). Adreno forgives a packed offset; PanVK may not.
+    const u64 staging_align = std::lcm<u64>(std::max<u64>(instance.StorageMinAlignment(), 4),
+                                            std::max<u32>(info.num_bits / 8, 1));
+    const auto staging =
+        runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal, staging_align);
 
     scheduler.EndRendering();
     runtime.FlushBarriers();
@@ -275,6 +297,7 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
         .range = info.guest_size,
     };
     const auto dim_x = static_cast<u32>((info.guest_size / (info.num_bits / 8)) / 64);
+    NoteTiling("detile", info, in_offset, staging.offset);
     // gow3: recorded with copies of the descriptor infos (threaded recording).
     RecordTilingDispatch(GetTilingPipeline(info, false), tiled_buffer_info, linear_buffer_info,
                          params_buffer_info, dim_x);
@@ -316,7 +339,12 @@ void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buff
         .range = sizeof(params),
     };
 
-    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal);
+    // gow3 (Mali): a storage buffer must start at a multiple of minStorageBufferOffsetAlignment
+    // (and a copy at a multiple of the texel size). Adreno forgives a packed offset; PanVK may not.
+    const u64 staging_align = std::lcm<u64>(std::max<u64>(instance.StorageMinAlignment(), 4),
+                                            std::max<u32>(info.num_bits / 8, 1));
+    const auto staging =
+        runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal, staging_align);
     for (auto& copy : buffer_copies) {
         copy.bufferOffset += staging.offset;
     }
@@ -335,6 +363,7 @@ void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buff
         .range = info.guest_size,
     };
     const auto dim_x = static_cast<u32>((info.guest_size / (info.num_bits / 8)) / 64);
+    NoteTiling("tile", info, out_offset, staging.offset);
     // gow3: recorded with copies of the descriptor infos (threaded recording).
     RecordTilingDispatch(GetTilingPipeline(info, true), tiled_buffer_info, linear_buffer_info,
                          params_buffer_info, dim_x);
