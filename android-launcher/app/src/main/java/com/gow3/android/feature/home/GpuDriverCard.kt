@@ -58,12 +58,18 @@ internal fun GpuDriverCard() {
     var expanded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Mali test build: the Turnip choices only on an Adreno phone, the app's PanVK only on a Mali phone.
+    val adreno = GpuDriverManager.adrenoDevice()
+    val mali = GpuDriverManager.maliDevice()
     val choices = listOf(
         "auto" to stringResource(R.string.gpu_driver_auto),
         "system" to stringResource(R.string.gpu_driver_system),
+    ) + (if (mali) listOf("panvk-next" to stringResource(R.string.gpu_driver_panvk_next)) else emptyList()) +
+        (if (mali && GpuDriverManager.csfMali(GpuDriverManager.renderer(context)))
+            listOf("panvk" to stringResource(R.string.gpu_driver_panvk)) else emptyList()) + (if (adreno) listOf(
         "gen8" to stringResource(R.string.gpu_driver_bundled),
         "adreno7xx" to stringResource(R.string.gpu_driver_adreno7xx),
-    ) + installed.map { "custom:${it.id}" to "${it.name} (${it.id.take(8)})" }
+    ) else emptyList()) + installed.map { "custom:${it.id}" to "${it.name} (${it.id.take(8)})" }
     val label = choices.firstOrNull { it.first == selected }?.second
         ?: stringResource(R.string.gpu_driver_missing)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -102,6 +108,11 @@ internal fun GpuDriverCard() {
                     })
                 }
             }
+        }
+        if (mali) {
+            val chip = GpuDriverManager.renderer(context)
+            Text(stringResource(R.string.gpu_driver_mali_note, chip.ifEmpty { "Mali" }),
+                color = LauncherColors.textMuted, fontSize = 12.sp)
         }
         Text(stringResource(R.string.gpu_driver_hint), color = LauncherColors.textMuted, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

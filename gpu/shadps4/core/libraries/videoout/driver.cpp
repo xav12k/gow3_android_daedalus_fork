@@ -71,6 +71,8 @@ constexpr u32 PixelFormatBpp(PixelFormat pixel_format) {
 }
 
 VideoOutDriver::VideoOutDriver(u32 width, u32 height) {
+    const char* retire = std::getenv("GOW3_VIDEOOUT_LABEL_RETIRE");
+    main_port.retire_labels_on_vblank = retire && retire[0] == '1';
     main_port.resolution.full_width = width;
     main_port.resolution.full_height = height;
     main_port.resolution.pane_width = width;
@@ -135,6 +137,14 @@ void VideoOutDriver::Close(s32 handle) {
     main_port.is_open = false;
     main_port.flip_rate = 0;
     main_port.prev_index = -1;
+    {
+        std::scoped_lock port_lock{main_port.port_mutex};
+        main_port.flip_labels.ResetAll();
+    }
+    {
+        std::scoped_lock deferred_lock{deferred_flip_mutex};
+        deferred_flips.clear();
+    }
 
     // Clear port information
     std::memset(main_port.buffer_labels.data(), 0, sizeof(main_port.buffer_labels));
@@ -237,6 +247,10 @@ int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* co
 
         // Reset flip label also when registering buffer
         port->buffer_labels[startIndex + i] = 0;
+        if (port->retire_labels_on_vblank) {
+            std::scoped_lock lock{port->port_mutex};
+            port->flip_labels.ResetBuffer(static_cast<s32>(startIndex + i));
+        }
         port->SignalVoLabel();
 
         presenter->RegisterVideoOutSurface(group, address);
@@ -255,11 +269,16 @@ int VideoOutDriver::UnregisterBuffers(VideoOutPort* port, s32 attributeIndex) {
     auto& group = port->groups[attributeIndex];
     group.is_occupied = false;
 
-    for (auto& buffer : port->buffer_slots) {
-        if (buffer.group_index != attributeIndex) {
-            continue;
-        }
+    for (u32 i = 0; i < port->buffer_slots.size(); ++i) {
+        auto& buffer = port->buffer_slots[i];
+        if (buffer.group_index != attributeIndex) continue;
         buffer.group_index = -1;
+        if (port->retire_labels_on_vblank) {
+            std::scoped_lock lock{port->port_mutex};
+            port->flip_labels.ResetBuffer(static_cast<s32>(i));
+        }
+        port->buffer_labels[i] = 0;
+        port->SignalVoLabel();
     }
 
     return ORBIS_OK;
@@ -305,9 +324,23 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
 
 void VideoOutDriver::Flip(const Request& req) {
     // Update HDR status before presenting, then present the frame (gow3: on the swap thread).
-    RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
+    // Do not release the most recent scanout label just because the frame was
+    // queued: GoW3 presents on a separate swap thread. Only schedule retirement
+    // AFTER the Vulkan present call completes (as in the Bachata S4 core).
+    RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr, port = req.port,
+                  index = req.index, eop = req.eop, generation = req.lock_generation] {
         presenter->SetHDR(hdr);
         presenter->PresentInTime(frame);
+        if (port->retire_labels_on_vblank && eop && index >= 0 &&
+            generation != FlipLabelTracker::kInvalidGeneration) {
+            u64 vblank;
+            {
+                std::scoped_lock lock{port->vo_mutex};
+                vblank = port->vblank_status.count;
+            }
+            std::scoped_lock lock{port->port_mutex};
+            port->flip_labels.ScheduleRetirement(index, generation, vblank + 1);
+        }
     });
     Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
                                                 : 0);
@@ -592,13 +625,18 @@ void VideoOutDriver::Flip(const Request& req) {
         }
     }
 
-    // Reset prev flip label
+    // Reset the prior scanout label. For the final EOP buffer, the PanVK
+    // path also retires it on the NEXT vblank without needing another flip.
     if (port->prev_index != -1) {
         port->buffer_labels[port->prev_index] = 0;
+        if (port->retire_labels_on_vblank) {
+            std::scoped_lock lock{port->port_mutex};
+            port->flip_labels.CancelRetirementForIndex(port->prev_index);
+        }
         port->SignalVoLabel();
     }
-    // save to prev buf index
     port->prev_index = req.index;
+
 }
 
 void VideoOutDriver::DrawBlankFrame() {
@@ -618,7 +656,7 @@ void VideoOutDriver::DrawLastFrame() {
 }
 
 bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
-                                bool is_eop /*= false*/) {
+                                bool is_eop /*= false*/, u64 lock_generation) {
     {
         std::unique_lock lock{port->port_mutex};
         if (index != -1 && port->flip_status.flip_pending_num > 16) {
@@ -635,15 +673,24 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 
     if (!is_eop) {
         // Non EOP flips can arrive from any thread so ask GPU thread to perform them
-        liverpool->SendCommand([=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop); });
+        liverpool->SendCommand([=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop,
+                                                                lock_generation); });
     } else {
-        SubmitFlipInternal(port, index, flip_arg, is_eop);
+        SubmitFlipInternal(port, index, flip_arg, is_eop, lock_generation);
     }
 
     return true;
 }
 
-void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
+void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg,
+                                            bool is_eop, u64 lock_generation, bool is_retry) {
+    if (port->retire_labels_on_vblank && !is_retry) {
+        std::scoped_lock lock{deferred_flip_mutex};
+        if (!deferred_flips.empty()) {
+            deferred_flips.push_back({port, index, flip_arg, is_eop, lock_generation});
+            return;
+        }
+    }
     Vulkan::Frame* frame;
     if (index == -1) {
         frame = presenter->PrepareBlankFrame(false);
@@ -655,6 +702,20 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         presenter->GetRasterizer().OnGameFrame();
     }
 
+    if (!frame) {
+        // On PanVK the PM4 command processor is not permitted to wait for a
+        // present fence: the outstanding swap work needs that thread to run.
+        // Retry on a future vblank, never recursively in ProcessCommands().
+        if (port->retire_labels_on_vblank) {
+            std::scoped_lock lock{deferred_flip_mutex};
+            const DeferredFlip item{port, index, flip_arg, is_eop, lock_generation};
+            if (is_retry) deferred_flips.push_front(item);
+            else deferred_flips.push_back(item);
+            return;
+        }
+        ASSERT_MSG(frame, "VideoOut framebuffer unavailable");
+    }
+
     {
         std::scoped_lock lock{mutex};
         requests.push({
@@ -663,6 +724,7 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .flip_arg = flip_arg,
             .index = index,
             .eop = is_eop,
+            .lock_generation = lock_generation,
         });
     }
     request_cv.notify_one();
@@ -734,6 +796,12 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
         // Check if it's time to take a request.
         auto& vblank_status = main_port.vblank_status;
+        // The last GPU-locked framebuffer needs to retire at vblank even if
+        // a new EOP flip never arrives. Matches the Bachata S4 flip-label contract.
+        if (main_port.retire_labels_on_vblank) {
+            ApplyDueLabelRetirement();
+            RetryDeferredFlip();
+        }
         const auto now = std::chrono::steady_clock::now();
         const bool flip_slot = !frame_limit || now >= next_flip;
         if (flip_slot && vblank_status.count % (main_port.flip_rate + 1) == 0) {
@@ -825,4 +893,38 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     }
 }
 
+void VideoOutDriver::RetryDeferredFlip() {
+    DeferredFlip item;
+    {
+        std::scoped_lock lock{deferred_flip_mutex};
+        if (deferred_flips.empty()) return;
+        item = deferred_flips.front();
+        deferred_flips.pop_front();
+    }
+    liverpool->SendCommand([this, item]() {
+        SubmitFlipInternal(item.port, item.index, item.flip_arg, item.eop,
+                           item.generation, true);
+    });
+}
+
+void VideoOutDriver::ApplyDueLabelRetirement() {
+    std::optional<s32> retired;
+    {
+        std::scoped_lock lock{main_port.port_mutex};
+        retired = main_port.flip_labels.ConsumeDueRetirement(main_port.vblank_status.count);
+    }
+    if (!retired) return;
+    main_port.buffer_labels[*retired] = 0;
+    main_port.SignalVoLabel();
+    // Retire events can occur at the guest flip rate. Keep startup evidence but
+    // do not flood Android logging during long sessions.
+    static std::atomic<u32> reports{};
+    const u32 report = reports.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (report <= 12 || report % 1200 == 0) {
+        LOG_INFO(Lib_VideoOut, "PanVK: retired final VideoOut label at vblank, index={} count={}",
+                 *retired, report);
+    }
+}
+
 } // namespace Libraries::VideoOut
+

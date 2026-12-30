@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">WWE 2K23</string>
+    <string name="app_name">WWE 2K23 Mali</string>
 
     <!-- 品牌与关键动作按钮：双语同值，不翻译 -->
     <string name="title_god_of_war_iii">WWE 2K23</string>
@@ -97,7 +97,7 @@
     <!-- About 页 -->
     <string name="about_title">WWE 2K23 for Android</string>
     <string name="about_version_fmt">Version %1$s</string>
-    <string name="about_description">WWE 2K23 port for Android, made by Shadow Xavier. Still in development: the game does not run yet. Built on the Daedalus fork of the God of War III Android port by erickmendes22. Base project: zFitness and contributors.</string>
+    <string name="about_description">WWE 2K23 port for Android, made by Shadow Xavier. Still in development: the game does not run yet. Built on the Daedalus fork of the God of War III Android port by erickmendes22. Base project: zFitness and contributors. Mali test build: Mali support by erickmendes22 (God of War III Mali work) and the PanVK driver by the Mesa and PanVK developers, ducvd89 and zenithblue-oss.</string>
     <string name="about_third_party_licenses">Third-party licenses</string>
     <string name="language_setting">Language</string>
     <string name="language_follow_system">Follow system</string>
@@ -225,7 +225,7 @@
     <string name="param_option_8x">8×</string>
     <string name="param_option_16x">16×</string>
     <string name="gpu_driver_title">VULKAN DRIVER</string>
-    <string name="gpu_driver_auto">Automatic (R6 on Adreno 7xx; V37 on 8xx; system otherwise)</string>
+    <string name="gpu_driver_auto">Automatic (PanVK 26.3.1 on Mali with Android 15, Turnip on Adreno, system otherwise)</string>
     <string name="gpu_driver_system">System driver</string>
     <string name="gpu_driver_bundled">Bundled Turnip Gen8 V37 patched</string>
     <string name="gpu_driver_import">Import driver</string>
@@ -271,4 +271,7 @@
     <string name="wwe_locked_note">These options were made for another game. They stay off until 2K23 support is written.</string>
     <string name="wwe_later">Later</string>
     <string name="wwe_port_author">This port</string>
+    <string name="gpu_driver_panvk">PanVK 3.2 (Mali G610 and newer)</string>
+    <string name="gpu_driver_panvk_next">PanVK 26.3.1 (every Mali, Android 15)</string>
+    <string name="gpu_driver_mali_note">Mali test build, not yet tested on a Mali phone. Chip: %1$s. Automatic uses PanVK 26.3.1 on a Mali phone with Android 15 or newer, else the phone\'s own driver. If the game closes before its first picture, the phone\'s own driver is used next time.</string>
 </resources>

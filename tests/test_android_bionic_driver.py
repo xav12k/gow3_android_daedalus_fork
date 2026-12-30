@@ -74,22 +74,23 @@ extern "C" int vk_icdNegotiateLoaderICDInterfaceVersion(uint32_t* v) { return *v
     def test_the_graphics_chip_mode_reaches_the_driver(self):
         script = (ROOT/'tools/android/bionic/run-bionic.sh').read_text()
         setting = next(line for line in script.splitlines() if line.startswith('setting() {'))
-        first = script.index('case "$(setting gpu_mode)"')
+        first = script.index('if [ "$adreno" != 1 ]; then unset TU_DEBUG')  # Mali test build: Turnip only
         block = script[first:script.index('# There only while the phone takes its first hint', first)]
         out = self.tmp/'out'
         out.mkdir()
         state = out/'gpu-mode.state'
 
-        def start(text='', given=None, size='960x540'):
+        def start(text='', given=None, size='960x540', adreno=1):
             (self.tmp/'mode.ini').write_text(text)
             env = {key: value for key, value in os.environ.items() if key != 'TU_DEBUG'}
             env.update(GOW3_CONFIG=str(self.tmp/'mode.ini'), GOW3_GAME_RES=size, GOW3_VULKAN_DRIVER='/drivers/a b.so')
             if given:
                 env['TU_DEBUG'] = given
             show = '\nsh -c \'echo "[${TU_DEBUG:-}][${GOW3_GPU_MODE_TEST:-}][$(cat "${TU_DEBUG_FILE:-/dev/null}")]"\''
-            return subprocess.run(['sh', '-c', f'set -eu\nturnip=custom\nout="{out}"\n{setting}\n{block}{show}'],
+            return subprocess.run(['sh', '-c', f'set -eu\nturnip=custom\nadreno={adreno}\nout="{out}"\n{setting}\n{block}{show}'],
                                   env=env, capture_output=True, text=True, check=True).stdout.splitlines()[-1]
 
+        self.assertEqual(start('gpu_mode=tiles\n', 'gmem', adreno=0), '[][][]')  # no Turnip, no chip mode
         self.assertEqual(start('gpu_mode=tiles\n'), '[gmem][][]')
         self.assertEqual(start('gpu_mode=direct\n'), '[sysmem][][]')
         self.assertEqual(start('gpu_mode=tiles\n', 'nolrz'), '[nolrz][][]')

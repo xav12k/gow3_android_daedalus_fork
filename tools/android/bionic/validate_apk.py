@@ -47,7 +47,7 @@ def validate_payload(payload, expected_hash):
                     raise ValueError(f'Runtime executable bit missing: {name}')
         identity = json.load(archive.extractfile('runtime-manifest.json'))
         if (identity.get('schema'),identity.get('runtime_backend'),identity.get('application_id')) != (
-                1,'bionic','com.wwe2k23.volvisionmods'):
+                1,'bionic','com.wwe2k23mali.volvisionmods'):
             raise ValueError('Wrong Bionic runtime identity')
         for key, directory in [('driver', 'gen8'), ('adreno7xx_driver', 'adreno7xx')]:
             spec = identity[key]
@@ -56,6 +56,24 @@ def validate_payload(payload, expected_hash):
                 raise ValueError('Bundled driver differs from the exact pinned build: '+directory)
 
 
+# Mali test build: both PanVK packages are inside, unchanged (tools/android/bionic/fetch_panvk.sh), with the license note.
+PANVK = {'PanVK-android-v3.2-universal-2a9358a.zip': '68d4eccc1442cb0bef08228c90127388e68bf6087898abc492c717b9a06ca61f',
+         'Mesa-PanVK-Android-v26.3.1-795ca7ff.adpkg.zip': '0c61ef0cdd5c9314715c4a0cc34a5929dbd727ce7a30545b947577e83600b900'}
+
+
+def validate_panvk(apk):
+    apk.getinfo('assets/drivers/PanVK-Mesa-LICENSE-MIT.txt')
+    for name, sha in PANVK.items():
+        data = apk.read('assets/drivers/'+name)
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise ValueError('PanVK package differs from the pinned one: '+name)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            meta = json.loads(package.read('meta.json'))
+            library = package.read(meta['libraryName'])
+            if library[:4] != b'\x7fELF' or 'panfrost' not in meta['libraryName']:
+                raise ValueError('PanVK package without its Vulkan library: '+name)
+        print(f'PanVK in the APK: {name} ({meta["libraryName"]}, {len(library)>>20} MB)')
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -63,12 +81,13 @@ def main():
     p.add_argument('--aapt',required=True)
     a=p.parse_args()
     badging=subprocess.check_output([a.aapt,'dump','badging',str(a.apk)],text=True)
-    for expected in ["name='com.wwe2k23.volvisionmods'","sdkVersion:'30'","targetSdkVersion:'28'",
-                     "native-code: 'arm64-v8a'","versionName='0.1.0-wwe2k23'"]:
+    for expected in ["name='com.wwe2k23mali.volvisionmods'","sdkVersion:'30'","targetSdkVersion:'28'",
+                     "native-code: 'arm64-v8a'","versionName='0.1.0-wwe2k23mali'"]:
         if expected not in badging:raise ValueError('APK identity mismatch: '+expected)
     with zipfile.ZipFile(a.apk) as apk:
         apk.getinfo('lib/arm64-v8a/libgow3present.so')
         validate_payload(apk.read('assets/runtime.payload'),apk.read('assets/runtime.sha256').decode())
-    print('Validated separate ARM64 Bionic APK: identity, payload hash, driver pin and game-free contents')
+        validate_panvk(apk)
+    print('Validated separate ARM64 Bionic APK: identity, payload hash, driver pins, PanVK and game-free contents')
 
 if __name__=='__main__':main()

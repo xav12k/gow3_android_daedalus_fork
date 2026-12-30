@@ -12,5 +12,7 @@ if [[ ${1:-} != --package-only ]]; then
 fi
 python3 tools/android/bionic/verify_bionic.py --ndk "$ndk" --api "${GOW3_BIONIC_API:-30}" --root out/bionic --complete
 python3 tools/android/bionic/package_runtime.py --ndk "$ndk"
+# Mali test build: the SHA-pinned PanVK packages (erickmendes22), never chosen on Adreno.
+bash tools/android/bionic/fetch_panvk.sh
 "$root/android-launcher/gradlew" -p "$root/android-launcher" :app:assembleRelease -Pgow3Bionic=true --no-daemon --max-workers=2
 bash tools/android/bionic/sign_apk.sh

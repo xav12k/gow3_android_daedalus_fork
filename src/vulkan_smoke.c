@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #define CHECK(call) do { VkResult r = (call); if (r != VK_SUCCESS) { \
     fprintf(stderr, "Vulkan: %s returned %d\n", #call, r); exit(1); } } while (0)
 
@@ -42,11 +43,114 @@ static PFN_vkGetInstanceProcAddr get_instance_proc_addr;
 #define LOAD(instance, name) do { name = (PFN_##name)get_instance_proc_addr(instance, #name); \
     if (!name) { fprintf(stderr, "Vulkan: driver lacks %s\n", #name); exit(1); } } while (0)
 
+/* gow3 Mali test build: what the graphics chip and its driver offer, at the start of the log. A feature the
+ * renderer asks for (gpu/shadps4/video_core/renderer_vulkan/vk_instance.cpp) and the driver lacks is named, so
+ * one log shows why a Mali phone draws wrong or stops. Memory: the phone's RAM and the driver's heaps. */
+static PFN_vkGetPhysicalDeviceProperties2 report_properties2;
+static PFN_vkGetPhysicalDeviceFeatures2 report_features2;
+static PFN_vkEnumerateDeviceExtensionProperties report_extensions;
+
+static long meminfo_kb(const char *key) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return -1;
+    char line[256]; long value = -1;
+    const size_t n = strlen(key);
+    while (fgets(line, sizeof(line), f))
+        if (!strncmp(line, key, n) && line[n] == ':') { value = strtol(line + n + 1, NULL, 10); break; }
+    fclose(f);
+    return value;
+}
+
+static void gpu_report(VkInstance instance, VkPhysicalDevice physical, const VkPhysicalDeviceProperties *properties,
+                       const VkPhysicalDeviceMemoryProperties *memory) {
+    report_properties2 = (PFN_vkGetPhysicalDeviceProperties2)get_instance_proc_addr(instance, "vkGetPhysicalDeviceProperties2");
+    report_features2 = (PFN_vkGetPhysicalDeviceFeatures2)get_instance_proc_addr(instance, "vkGetPhysicalDeviceFeatures2");
+    report_extensions = (PFN_vkEnumerateDeviceExtensionProperties)get_instance_proc_addr(instance, "vkEnumerateDeviceExtensionProperties");
+    printf("=== GPU report (Mali test build) ===\n");
+    printf("GPU: %s (vendor 0x%04x, device 0x%08x)\n", properties->deviceName, properties->vendorID, properties->deviceID);
+    VkPhysicalDeviceDriverProperties driver = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    if (report_properties2 && properties->apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceProperties2 p2 = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext=&driver};
+        report_properties2(physical, &p2);
+    }
+    printf("Driver: %s %s (id %u, version 0x%08x), Vulkan %u.%u.%u, file %s\n",
+           driver.driverName[0] ? driver.driverName : "?", driver.driverInfo, (unsigned)driver.driverID,
+           properties->driverVersion, VK_API_VERSION_MAJOR(properties->apiVersion),
+           VK_API_VERSION_MINOR(properties->apiVersion), VK_API_VERSION_PATCH(properties->apiVersion),
+           getenv("GOW3_VULKAN_DRIVER") ? getenv("GOW3_VULKAN_DRIVER") : "system");
+
+    char missing[2048] = ""; size_t used = 0;
+#define MISSING(cond, name) do { if (!(cond)) used += (size_t)snprintf(missing + used, used < sizeof(missing) ? sizeof(missing) - used : 0, "%s%s", used ? ", " : "", name); } while (0)
+    VkPhysicalDeviceRobustness2FeaturesEXT robust = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    VkPhysicalDeviceVertexAttributeDivisorFeaturesKHR divisor = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_KHR, .pNext=&robust};
+    VkPhysicalDeviceVulkan13Features v13 = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext=&divisor};
+    VkPhysicalDeviceVulkan12Features v12 = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                            .pNext=properties->apiVersion >= VK_API_VERSION_1_3 ? (void *)&v13 : (void *)&divisor};
+    /* Structures of a newer Vulkan than the driver's are left out of the chain. */
+    VkPhysicalDeviceFeatures2 f2 = {.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                    .pNext=properties->apiVersion >= VK_API_VERSION_1_2 ? (void *)&v12 : (void *)&divisor};
+    if (report_features2) report_features2(physical, &f2);
+    const VkPhysicalDeviceFeatures *f = &f2.features;
+    MISSING(properties->apiVersion >= VK_API_VERSION_1_3, "Vulkan 1.3");
+    MISSING(f->sparseBinding && f->sparseResidencyBuffer, "sparse buffers (uses ordinary arenas: more memory)");
+    MISSING(f->textureCompressionBC, "BC textures");
+    MISSING(f->textureCompressionETC2, "ETC2 textures");
+    MISSING(f->robustBufferAccess, "robustBufferAccess");
+    MISSING(robust.robustBufferAccess2, "robustBufferAccess2");
+    MISSING(robust.robustImageAccess2, "robustImageAccess2");
+    MISSING(robust.nullDescriptor, "nullDescriptor");
+    MISSING(v13.robustImageAccess, "robustImageAccess");
+    MISSING(v13.dynamicRendering, "dynamicRendering");
+    MISSING(v13.synchronization2, "synchronization2");
+    MISSING(v12.timelineSemaphore, "timelineSemaphore");
+    MISSING(v12.bufferDeviceAddress, "bufferDeviceAddress");
+    MISSING(v12.shaderFloat16 && v12.shaderInt8, "shaderFloat16/Int8");
+    MISSING(divisor.vertexAttributeInstanceRateDivisor, "vertexAttributeInstanceRateDivisor");
+    MISSING(f->geometryShader, "geometryShader");
+    MISSING(f->shaderInt64, "shaderInt64");
+    MISSING(f->fragmentStoresAndAtomics, "fragmentStoresAndAtomics");
+    MISSING(f->independentBlend, "independentBlend");
+    MISSING(f->depthClamp, "depthClamp");
+    MISSING(f->logicOp, "logicOp");
+    uint32_t count = 0;
+    VkExtensionProperties *extensions = NULL;
+    if (report_extensions && report_extensions(physical, NULL, &count, NULL) == VK_SUCCESS && count) {
+        extensions = calloc(count, sizeof(*extensions));
+        if (extensions && report_extensions(physical, NULL, &count, extensions) != VK_SUCCESS) count = 0;
+    }
+    static const char *const wanted[] = {
+        VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+        "VK_ANDROID_external_memory_android_hardware_buffer", VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
+        VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME,
+        VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME,
+        VK_KHR_MAINTENANCE_5_EXTENSION_NAME, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME,
+        VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME, VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME,
+    };
+    for (size_t w = 0; w < sizeof(wanted) / sizeof(wanted[0]); ++w) {
+        int found = 0;
+        for (uint32_t e = 0; e < count && !found; ++e) found = !strcmp(extensions[e].extensionName, wanted[w]);
+        MISSING(found, wanted[w]);
+    }
+    free(extensions);
+#undef MISSING
+    printf("Missing Vulkan features: %s\n", used ? missing : "none of those checked");
+    long total = meminfo_kb("MemTotal"), available = meminfo_kb("MemAvailable"), swap = meminfo_kb("SwapFree");
+    printf("Memory: phone %ld MB, free now %ld MB, swap free %ld MB\n", total / 1024, available / 1024, swap / 1024);
+    for (uint32_t h = 0; h < memory->memoryHeapCount; ++h)
+        printf("Memory: Vulkan heap %u: %llu MB%s\n", h, (unsigned long long)(memory->memoryHeaps[h].size >> 20),
+               (memory->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? " (device local)" : "");
+    printf("Limits: max buffer range %u MB, max image 2D %u, max memory allocations %u\n",
+           properties->limits.maxStorageBufferRange >> 20, properties->limits.maxImageDimension2D,
+           properties->limits.maxMemoryAllocationCount);
+    printf("===================================\n");
+    fflush(stdout);
+}
+
 int vulkan_smoke(void) {
     get_instance_proc_addr = (PFN_vkGetInstanceProcAddr)gow3_vk_get_instance_proc_addr();
     if (!get_instance_proc_addr) { fprintf(stderr, "Vulkan: no driver\n"); return 1; }
     LOAD(NULL, vkCreateInstance);
-    VkApplicationInfo app = {.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName="Bloodborne native probe", .apiVersion=VK_API_VERSION_1_0};
+    VkApplicationInfo app = {.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName="Bloodborne native probe", .apiVersion=VK_API_VERSION_1_1};
     VkInstanceCreateInfo ici = {.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo=&app};
     VkInstance instance; CHECK(vkCreateInstance(&ici, NULL, &instance));
     LOAD(instance, vkAllocateCommandBuffers);
@@ -81,6 +185,8 @@ int vulkan_smoke(void) {
     CHECK(vkEnumeratePhysicalDevices(instance, &count, devices));
     VkPhysicalDevice physical = devices[0]; free(devices);
     VkPhysicalDeviceProperties properties; vkGetPhysicalDeviceProperties(physical, &properties);
+    { VkPhysicalDeviceMemoryProperties heaps; vkGetPhysicalDeviceMemoryProperties(physical, &heaps);
+      gpu_report(instance, physical, &properties, &heaps); }
     uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(physical, &nq, NULL);
     VkQueueFamilyProperties *families = calloc(nq, sizeof(*families));
     if (!families) exit(1);

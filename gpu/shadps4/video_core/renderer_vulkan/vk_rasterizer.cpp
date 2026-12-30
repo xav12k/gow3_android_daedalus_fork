@@ -3827,6 +3827,14 @@ static void RescueChip(Gow3Chip::Do what) {
     if (what != Gow3Chip::Do::FullSpeed && what != Gow3Chip::Do::Normal) {
         return;
     }
+    // Mali test build: KGSL is Adreno only (run-bionic.sh sets GOW3_KGSL_FULL_SPEED=0 elsewhere).
+    static const bool kgsl = [] {
+        const char* env = std::getenv("GOW3_KGSL_FULL_SPEED");
+        return !(env && env[0] == '0');
+    }();
+    if (!kgsl) {
+        return;
+    }
     const bool full = what == Gow3Chip::Do::FullSpeed;
     if (const int error = gow3_chip_full_speed(full); error != 0) {
         static bool told = false;

@@ -110,7 +110,7 @@ public final class GameActivity extends Activity {
         immersive();
     }
 
-    private boolean bionicRuntime() { return "com.wwe2k23.volvisionmods".equals(getPackageName()); }
+    private boolean bionicRuntime() { return "com.wwe2k23mali.volvisionmods".equals(getPackageName()); }
 
     private boolean runtimeReady;
 
@@ -587,6 +587,7 @@ public final class GameActivity extends Activity {
         if (gameDir!=null) env.put("GOW3_GAME_DIR",gameDir);
         if (updateDir!=null) env.put("GOW3_PATCH_DIR",updateDir);
         if (bionicRuntime()) {
+            MaliGpu.remember(this);
             GpuDriverManager.configureEnvironment(this,env);
             env.put("GOW3_SCREEN_W","1280"); env.put("GOW3_SCREEN_H","720");
             env.put("PATH","/system/bin"); env.put("TMPDIR",BASE+"/tmp"); env.put("XDG_RUNTIME_DIR",BASE+"/tmp");

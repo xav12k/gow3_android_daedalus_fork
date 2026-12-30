@@ -22,6 +22,11 @@ case "$turnip" in
  gen8|adreno7xx|system|custom) ;;
  *) echo "Invalid Bionic driver selection: $turnip" >&2; exit 2 ;;
 esac
+# Mali test build: the Adreno-only parts (Turnip's chip mode, KGSL full speed) only with a Turnip driver on an Adreno phone.
+adreno=0
+case "$turnip" in gen8|adreno7xx) adreno=1 ;; esac
+[ -e /dev/kgsl-3d0 ] || adreno=0
+export GOW3_KGSL_FULL_SPEED=$adreno
 unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_LAYER_PATH GOW3_LSFG LSFG_CONFIG GOW3_LSFG_STATE_FILE GOW3_LSFG_LIB
 if [ "$turnip" = gen8 ] || [ "$turnip" = adreno7xx ]; then
  export GOW3_VULKAN_DRIVER="$runtime/drivers/$turnip/libvulkan_freedreno.so"
@@ -35,6 +40,7 @@ elif [ "$turnip" = custom ]; then
  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${custom%/*}"
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
+[ -z "${GOW3_GPU_AUTO_REASON:-}" ] || echo "Driver choice: $GOW3_GPU_AUTO_REASON"
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_RUMBLE_FIFO="$base/rumble.fifo" # the vibration (Rumble.java)
 export GOW3_BATTERY_FILE="$base/battery.state" # for the performance meter (GameActivity.java, gow3_perf_stats.cpp)
@@ -63,7 +69,7 @@ export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-590}
 if [ -z "${GOW3_GAME_RES:-}" ]; then
  case "$(setting render_resolution)" in
   240p|360p|640x360) GOW3_GAME_RES=640x360 ;; 424p|752x424) GOW3_GAME_RES=704x396 ;; 480p|854x480) GOW3_GAME_RES=832x468 ;;
-  540p|960x540) GOW3_GAME_RES=960x540 ;; ''|720p|1280x720) GOW3_GAME_RES=1280x720 ;;
+  ''|540p|960x540) GOW3_GAME_RES=960x540 ;; 720p|1280x720) GOW3_GAME_RES=1280x720 ;;
   800p|900p|1600x900) GOW3_GAME_RES=1600x900 ;; *) GOW3_GAME_RES=1920x1080 ;;
  esac
 fi
@@ -90,7 +96,8 @@ export GOW3_STEADY_FPS
 case "$(setting power_hint)" in 0) GOW3_POWER_HINT=${GOW3_POWER_HINT:-0} ;; *) GOW3_POWER_HINT=${GOW3_POWER_HINT:-1} ;; esac
 export GOW3_POWER_HINT
 # "Frame generation": a made picture between two pictures of a match (motion_pass.h).
-case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
+# Mali test build: off unless switched on in the settings.
+case "$(setting frame_gen)" in 1) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; esac
 export GOW3_FRAME_GEN
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
@@ -99,6 +106,8 @@ mkdir -p "$out"
 # "Graphics chip mode": Turnip draws in tiles (in the chip's own small memory) or straight into the phone's memory; other drivers do
 # not know it. Auto: the first match finds out what is faster with this driver and picture size (gow3_gpu_mode.h), and it is kept. Starts
 # that ended before it was known are counted; after four the driver chooses for itself again.
+if [ "$adreno" != 1 ]; then unset TU_DEBUG TU_DEBUG_FILE GOW3_GPU_MODE_STATE GOW3_GPU_MODE_KEY GOW3_GPU_MODE_TEST; echo "Graphics chip mode: not used (no Turnip on this phone)"
+else
 case "$(setting gpu_mode)" in tiles) TU_DEBUG=${TU_DEBUG:-gmem} ;; direct) TU_DEBUG=${TU_DEBUG:-sysmem} ;; esac
 if [ -n "${TU_DEBUG:-}" ]; then export TU_DEBUG; echo "Graphics chip mode: $TU_DEBUG"
 else
@@ -114,6 +123,7 @@ else
    export GOW3_GPU_MODE_TEST=1; mode=auto; echo "Graphics chip mode: measured in the first match" ;;
  esac
  case "$mode" in sysmem|gmem) echo "$mode" > "$TU_DEBUG_FILE" ;; *) echo > "$TU_DEBUG_FILE" ;; esac
+fi
 fi
 # There only while the phone takes its first hint: the game ended in that moment the last time. Off and on in the settings tries again.
 export GOW3_POWER_HINT_TRYING="$out/power-hint.trying"
@@ -173,6 +183,24 @@ elif ! [ "$GOW3_DMEM_MB" -ge 5056 ] 2>/dev/null; then
 fi
 export GOW3_VBLANK_HZ=${GOW3_VBLANK_HZ:-0}; [ "${GOW3_VBLANK_HZ:-0}" -ge 1 ] 2>/dev/null || export GOW3_VBLANK_HZ=60
 echo "Texture integrity: title=${GOW3_GAME_TITLE:-unknown} version=${GOW3_GAME_VERSION:-unknown} patch=${GOW3_PATCH_STATUS:-unknown} shadows=${GOW3_SHADOWS_REQUESTED:-unknown}(${GOW3_SHADOWS_STATUS:-unknown}) readback_linear=${GOW3_READBACK_LINEAR:-1}(${GOW3_READBACK_LINEAR_SOURCE:-unknown}) deferred=${GOW3_DEFERRED_READBACK:-unknown} stale=${GOW3_STALE_READBACK:-unknown} dmem=${GOW3_DMEM_MB}MiB vblank=${GOW3_VBLANK_HZ}Hz turnip=${turnip}"
+# Mali PanVK safe profile (from erickmendes22's GoW3 Mali work, 2.1.8 to R17). Only for the PanVK driver
+# (libvulkan_panfrost.so); Snapdragon and the phone's own driver are not changed. Off: GOW3_MALI_SAFE_MODE=0.
+case "${GOW3_VULKAN_DRIVER:-}" in
+ */libvulkan_panfrost.so)
+  if [ "${GOW3_MALI_SAFE_MODE:-1}" != 0 ]; then
+   export GOW3_GPU_COMPILER_WORKERS=1 GOW3_BACKGROUND_WARMUP=0 GOW3_VK_MAX_IN_FLIGHT=2
+   export GOW3_VIDEOOUT_LABEL_RETIRE=1 GOW3_FRAMES_AHEAD=1 GOW3_DEFERRED_READBACK=0 GOW3_STALE_READBACK=0
+   # A guest picture is given back only after it was shown (Bachata S4).
+   export GOW3_PRESENT_THREAD=0
+   # PanVK can render into the screen's buffers, but the screen may stay black: the finished picture is copied by the
+   # processor into a plain buffer instead. 0 tries the direct way.
+   export GOW3_MALI_CPU_PRESENT=${GOW3_MALI_CPU_PRESENT:-1}
+   # PanVK V3 Mali CSF defaults (Bachata 0.2.5).
+   export PANVK_KBASE_GPU_SEMAPHORE_WAITS=${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0}
+   export PANVK_KBASE_SKIP_HEAP_OPS=${PANVK_KBASE_SKIP_HEAP_OPS:-0} PANVK_ZS_PRELOAD_ALWAYS=${PANVK_ZS_PRELOAD_ALWAYS:-0}
+   echo "PanVK Mali safety: compile=1 warmup=off gpu_submits=2 frames_ahead=1 deferred=off stale=off cpu_present=$GOW3_MALI_CPU_PRESENT"
+  fi ;;
+esac
 profile_file="$out/texture-profile.json"
 profile_supported=false
 [ "${GOW3_PATCH_STATUS:-}" = validated ] && profile_supported=true
@@ -228,10 +256,10 @@ case "${GOW3_NATIVE_CODE:-$(setting native_code)}" in
 esac
 echo "AOT progress: 100"
 started_at=$(date +%s)
-"$probe" --chip-normal || true # the wish for full speed holds for the whole phone (gpu/shim/gow3_chip_speed.h)
+[ "${adreno:-0}" != 1 ] || "$probe" --chip-normal || true # the wish for full speed holds for the whole phone (gpu/shim/gow3_chip_speed.h)
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \
  --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" && code=0 || code=$?
-"$probe" --chip-normal || true
+[ "${adreno:-0}" != 1 ] || "$probe" --chip-normal || true
 if [ -n "$native_library" ]; then
  "$python" "$base/scripts/native_code.py" --out "$native" --ended "$code" $(($(date +%s)-started_at)) || true
  [ "$code" != 22 ] || echo "AOT: a place of the game was not translated yet. The next start adds it."

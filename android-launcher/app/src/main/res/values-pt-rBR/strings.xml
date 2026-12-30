@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">WWE 2K23</string>
+    <string name="app_name">WWE 2K23 Mali</string>
     <string name="title_god_of_war_iii">WWE 2K23</string>
     <string name="title_remastered">REMASTERED</string>
     <string name="launch_button">INICIAR</string>
@@ -72,7 +72,7 @@
     <string name="param_desc_free_camera">Permite mover a câmera livremente pelo cenário para explorar e testar.</string>
     <string name="about_title">WWE 2K23 para Android</string>
     <string name="about_version_fmt">Versão %1$s</string>
-    <string name="about_description">Port de WWE 2K23 para Android, feito por Shadow Xavier. Em desenvolvimento: o jogo ainda não funciona. Baseado no fork Daedalus do port Android de God of War III, de erickmendes22. Projeto base: zFitness e colaboradores.</string>
+    <string name="about_description">Port de WWE 2K23 para Android, feito por Shadow Xavier. Em desenvolvimento: o jogo ainda não funciona. Baseado no fork Daedalus do port Android de God of War III, de erickmendes22. Projeto base: zFitness e colaboradores. Versão de teste para Mali: suporte a Mali de erickmendes22 (trabalho Mali do God of War III) e o driver PanVK dos desenvolvedores do Mesa e do PanVK, ducvd89 e zenithblue-oss.</string>
     <string name="about_third_party_licenses">Licenças de terceiros</string>
     <string name="language_setting">Idioma</string>
     <string name="language_follow_system">Seguir o sistema</string>
@@ -232,4 +232,7 @@
     <string name="wwe_locked_note">Estas opções foram feitas para outro jogo. Ficam desligadas até o suporte ao 2K23 existir.</string>
     <string name="wwe_later">Depois</string>
     <string name="wwe_port_author">Este port</string>
+    <string name="gpu_driver_panvk">PanVK 3.2 (Mali G610 e mais novos)</string>
+    <string name="gpu_driver_panvk_next">PanVK 26.3.1 (todo Mali, Android 15)</string>
+    <string name="gpu_driver_mali_note">Versão de teste para Mali, ainda não testada num telefone Mali. Chip: %1$s. O automático usa o PanVK 26.3.1 num telefone Mali com Android 15 ou mais novo; senão, o driver do telefone. Se o jogo fechar antes da primeira imagem, o driver do telefone é usado na próxima vez.</string>
 </resources>

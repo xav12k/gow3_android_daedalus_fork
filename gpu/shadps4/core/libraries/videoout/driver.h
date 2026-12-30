@@ -10,6 +10,7 @@
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
 #include "gow3_toggles.h"
+#include "core/libraries/videoout/flip_label_tracker.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -39,6 +40,13 @@ struct VideoOutPort {
     int prev_index = -1;
     bool is_open = false;
     bool is_hdr = false;
+    bool retire_labels_on_vblank = false; // PanVK-only opt-in, preserves Adreno timing.
+    FlipLabelTracker flip_labels;
+
+    s32 LabelIndex(const u64* address) const {
+        if (!IsVoLabel(address)) return -1;
+        return static_cast<s32>(address - buffer_labels.data());
+    }
 
     s32 FindFreeGroup() const {
         s32 index = 0;
@@ -95,7 +103,8 @@ public:
     int ChangeBufferAttribute(VideoOutPort* port, s32 bufferIndex,
                               const BufferAttribute* attribute);
 
-    bool SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false);
+    bool SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false,
+                    u64 lock_generation = FlipLabelTracker::kInvalidGeneration);
 
 private:
     struct Request {
@@ -104,6 +113,7 @@ private:
         s64 flip_arg;
         s32 index;
         bool eop;
+        u64 lock_generation;
 
         operator bool() const noexcept {
             return frame != nullptr;
@@ -113,7 +123,21 @@ private:
     void Flip(const Request& req);
     void DrawBlankFrame(); // Video port out not open
     void DrawLastFrame();  // Used when there is no flip request
-    void SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false);
+    void SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop,
+                            u64 lock_generation, bool is_retry = false);
+    void ApplyDueLabelRetirement();
+    // The PanVK renderer may have all presentation frames busy. Re-issue at
+    // most one postponed flip per vblank instead of blocking the GPU PM4 thread.
+    void RetryDeferredFlip();
+    struct DeferredFlip {
+        VideoOutPort* port{};
+        s32 index{};
+        s64 flip_arg{};
+        bool eop{};
+        u64 generation{};
+    };
+    std::mutex deferred_flip_mutex;
+    std::deque<DeferredFlip> deferred_flips;
     void PresentThread(std::stop_token token);
     /// gow3: runs presenter work (acquire, blit, vkQueuePresent) off the vblank thread, in
     /// order. Acquire and present block while the GPU is the bottleneck (much longer on NVIDIA);

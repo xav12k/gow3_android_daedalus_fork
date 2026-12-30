@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         fullScreen()
         ro.cobrabm.fexdroid.UiSound.prepare(this)
+        ro.cobrabm.fexdroid.MaliGpu.remember(this) // Mali test build: the chip's name, for the PanVK choice
 
         gameFolderManager = GameFolderManager(this)
         saveManager = SaveManager(this)

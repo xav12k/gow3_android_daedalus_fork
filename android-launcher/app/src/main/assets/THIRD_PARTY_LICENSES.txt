@@ -172,3 +172,13 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Mali test build:
+- Mali support (buffers without sparse memory, robust feature fallbacks, VideoOut label retirement, CPU
+  presentation, texture view checks, the PanVK choice): erickmendes22, God of War III Android Mali work (GPL-2.0)
+  https://github.com/erickmendes22/gow3_android_daedalus_fork
+- PanVK Vulkan driver for Mali: Mesa and PanVK contributors (MIT), https://gitlab.freedesktop.org/mesa/mesa
+  PanVK v3.2 Android build: ducvd89, https://github.com/ducvd89/Bloodborne-Android
+  Mesa PanVK 26.3.1 kbase build: zenithblue-oss, https://github.com/zenithblue-oss/panvk-kbase-android
+  The packages are included unchanged with their own license files (assets/drivers); Mesa's MIT license text:
+  assets/drivers/PanVK-Mesa-LICENSE-MIT.txt and gow3port/licenses/driver in the app's runtime.

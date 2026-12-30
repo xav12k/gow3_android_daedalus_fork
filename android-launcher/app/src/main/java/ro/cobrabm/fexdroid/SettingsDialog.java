@@ -189,7 +189,7 @@ final class SettingsDialog {
 
         heading(box,"Render resolution");
         final RadioGroup resolutions=choices(box,RESOLUTION_NAMES,
-            indexOf(RESOLUTION_VALUES,canonicalResolution(get("render_resolution","720p")),5));
+            indexOf(RESOLUTION_VALUES,canonicalResolution(get("render_resolution","540p")),5));
         final TextView nativeNote=new TextView(look);
         nativeNote.setText(UiText.get(activity, "Choose the game rendering resolution. Changes apply after restart."));
         nativeNote.setTextSize(13); nativeNote.setAlpha(0.7f); box.addView(nativeNote);

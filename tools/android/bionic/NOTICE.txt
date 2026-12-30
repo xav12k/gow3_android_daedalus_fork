@@ -44,3 +44,11 @@ Adreno 7xx automatic driver: Turnip v26.3.0-R6 by StevenMXZ.
 Source: https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/tag/v37
 Exact archive/library hashes: arm64/drivers/adreno7xx/PINNED-DRIVER.json.
 Adreno 8xx keeps the existing V37 patched driver; other GPU defaults are unchanged.
+
+Mali test build (com.wwe2k23mali.volvisionmods):
+Mali support taken from erickmendes22's God of War III Android Mali work (GPL-2.0):
+https://github.com/erickmendes22/gow3_android_daedalus_fork (branches work/gow3-mali-final-compat-20261031,
+fix/gow3-panvk-freeze-heavy-fps-20261120, perf/gow3-mali-piston-panvk-v4-20261125, fix/gow3-mali-r17-preflight-20261128):
+buffers without sparse memory, robust feature fallbacks, VideoOut label retirement, CPU presentation and texture
+view checks. PanVK drivers: Mesa (MIT), the PanVK v3.2 Android build of ducvd89/Bloodborne-Android and the
+Mesa PanVK 26.3.1 kbase build of zenithblue-oss/panvk-kbase-android. See driver/PanVK-Mesa-LICENSE-MIT.txt.

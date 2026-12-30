@@ -88,7 +88,7 @@ internal object LaunchParams {
                 LaunchOption("1800p", R.string.param_resolution_1800),
                 LaunchOption("4K", R.string.param_resolution_4k),
             ),
-            defaultValue = "720p",
+            defaultValue = "540p",
             descriptionRes = R.string.param_render_resolution_desc,
         ),
         LaunchParam(
@@ -112,9 +112,8 @@ internal object LaunchParams {
                 LaunchOption("240", R.string.param_option_240),
                 LaunchOption("0", R.string.param_option_unlimited),
             ),
-            // 移动端优化默认值：以 60 封顶，避免无限帧率导致发热与耗电。
-            // 与 tools/android/config/gow3-default.ini 保持一致。
-            defaultValue = "60",
+            // Mali test build: 30 FPS (tools/android/config/gow3-default.ini).
+            defaultValue = "30",
         ),
         LaunchParam(
             key = "engine_fps", labelRes = R.string.param_engine_fps, groupRes = R.string.param_group_performance,

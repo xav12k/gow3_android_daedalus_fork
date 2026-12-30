@@ -123,7 +123,7 @@ public:
     Frame* PrepareLastFrame();
 
 private:
-    Frame* GetRenderFrame();
+    Frame* GetRenderFrame(bool from_guest_flip = false);
     /// Whether a picture goes between this one and the one before: a match at 30, and room for it.
     bool WantsBetween(bool plain_picture);
 
@@ -152,6 +152,13 @@ private:
     std::deque<u64> recent_frame_ticks; ///< gow3: GOW3_FRAMES_AHEAD bound (PrepareFrame)
     Scheduler present_scheduler;
     Scheduler flip_scheduler;
+#ifdef __ANDROID__
+    // gow3 Mali (erickmendes22): staging buffer of the CPU presentation path (GOW3_MALI_CPU_PRESENT=1).
+    VkBuffer mali_cpu_readback{VK_NULL_HANDLE};
+    VmaAllocation mali_cpu_readback_allocation{};
+    void* mali_cpu_readback_mapped{};
+    VkDeviceSize mali_cpu_readback_size{};
+#endif
     Swapchain swapchain;
     Runtime runtime;
     std::unique_ptr<Rasterizer> rasterizer;

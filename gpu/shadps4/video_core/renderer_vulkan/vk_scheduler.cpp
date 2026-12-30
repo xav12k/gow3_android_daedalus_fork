@@ -464,6 +464,19 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     // Readback demand paths retain their own mandatory waits; no guest memory
     // becomes visible until its matching timeline tick is complete.
     constexpr u64 MaxAndroidInFlightSubmissions = 8;
+    // PanVK's experimental Mali path needs a shallower GPU queue to avoid
+    // building up driver allocations and unbounded outstanding work (erickmendes22,
+    // GoW3 2.1.8). GOW3_VK_MAX_IN_FLIGHT=1..8 wins over the speed test's deep queue.
+    static const u64 forced_in_flight = [] {
+        const char* value = std::getenv("GOW3_VK_MAX_IN_FLIGHT");
+        if (value && *value) {
+            const u64 requested = std::strtoull(value, nullptr, 10);
+            if (requested >= 1 && requested <= 8) {
+                return requested;
+            }
+        }
+        return u64{0};
+    }();
     // Cache the policy once: this is the hot path for thousands of submissions.
     // GOW3_VK_POLL_EACH_SUBMIT=1 re-enables the old path for device A/B testing.
     static const bool bounded_submit = [] {
@@ -473,7 +486,8 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     }();
     // DeepQueue: a frame of WWE 2K23 has more submissions than eight. Frames stay bounded
     // by frames_queued (Presenter::PrepareFrame).
-    const u64 in_flight = Gow3Tune::On(Gow3Tune::DeepQueue) ? 32 : MaxAndroidInFlightSubmissions;
+    const u64 in_flight = forced_in_flight ? forced_in_flight
+                          : Gow3Tune::On(Gow3Tune::DeepQueue) ? 32 : MaxAndroidInFlightSubmissions;
     if (bounded_submit && signal_value > in_flight &&
         !work_semaphore.IsFree(signal_value - in_flight)) {
         Gow3Stats::WaitTimer timer{Gow3Stats::submit_wait_ns};

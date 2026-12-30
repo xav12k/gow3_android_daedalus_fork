@@ -340,7 +340,7 @@ private fun iniOr(ini: Map<String, String>, key: String, fallback: String): Stri
 
 internal fun detectPreset(ini: Map<String, String>): String {
     val res = LaunchParams.all.first { it.key == "render_resolution" }.let { LaunchParams.valueOf(ini, it) }
-    val fps = iniOr(ini, "fps_limit", "60")
+    val fps = iniOr(ini, "fps_limit", "30")
     val queue = iniOr(ini, "frames_queued", "2")
     val upscale = currentUpscale(ini)
     return QuickPresets.firstOrNull {
@@ -388,7 +388,7 @@ internal fun GraphicsSettings(
         SegmentRow(
             "fps_limit", focus, "Frame rate limit",
             listOf("20" to "20", "30" to "30", "60" to "60"),
-            iniOr(ini, "fps_limit", "60"),
+            iniOr(ini, "fps_limit", "30"),
             "A lower limit runs cooler. Use 20 or 30 if the phone gets hot.",
         ) { saveKey("fps_limit", it) }
         SegmentRow(
@@ -410,7 +410,7 @@ internal fun GraphicsSettings(
         SegmentRow(
             "frame_gen", focus, "Frame generation",
             listOf("1" to "On", "0" to "Off"),
-            iniOr(ini, "frame_gen", "1"),
+            iniOr(ini, "frame_gen", "0"),
             "Makes a picture between every two in a match: 30 FPS look like 60. It starts by itself when the phone has room for it: a smaller picture size helps.",
         ) { save("frame_gen", it) }
         SettingsHeading("Processor")
@@ -439,12 +439,15 @@ internal fun GraphicsSettings(
             iniOr(ini, "picture_storage", "1"),
             "Less work for the graphics chip. Turn it off only if the picture is broken.",
         ) { save("picture_storage", it) }
-        SegmentRow(
-            "gpu_mode", focus, "Graphics chip mode",
-            listOf("auto" to "Auto", "tiles" to "Tiles", "direct" to "Direct"),
-            iniOr(ini, "gpu_mode", "auto"),
-            "How the chip draws a picture. Auto measures it in your first match (about 2 minutes) and keeps the fastest. Only with a Turnip driver.",
-        ) { save("gpu_mode", it) }
+        // Mali test build: Turnip only, so only on an Adreno phone.
+        if (ro.cobrabm.fexdroid.GpuDriverManager.adrenoDevice()) {
+            SegmentRow(
+                "gpu_mode", focus, "Graphics chip mode",
+                listOf("auto" to "Auto", "tiles" to "Tiles", "direct" to "Direct"),
+                iniOr(ini, "gpu_mode", "auto"),
+                "How the chip draws a picture. Auto measures it in your first match (about 2 minutes) and keeps the fastest. Only with a Turnip driver.",
+            ) { save("gpu_mode", it) }
+        }
         ParamSegmentRow("frames_queued", "Frames queued", ini, focus, save = saveKey)
         ParamSegmentRow("vsync", "V-Sync", ini, focus, save = saveKey)
         ParamSegmentRow("anisotropy", "Texture filtering", ini, focus, save = saveKey)
