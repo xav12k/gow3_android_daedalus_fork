@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <boost/container/small_vector.hpp>
+#include "gow3_gpu_trace.h"
 #include "gow3_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
@@ -173,8 +174,21 @@ void Runtime::FillBuffer(const VideoCore::Buffer* dst, u64 offset, u64 size, u32
         FlushBarriers();
     }
 
+    if (Gow3GpuTrace::Enabled()) {
+        Gow3GpuTrace::Note("fill buffer %llu bytes", static_cast<unsigned long long>(size));
+    }
+    // gow3 (Mali): one fill of a whole 128 MiB arena can run past PanVK's job limits, so a
+    // big fill is recorded as 16 MiB pieces. VK_WHOLE_SIZE and small fills stay as one.
     scheduler.Record([handle = dst->Handle(), offset, size, value](vk::CommandBuffer cmdbuf) {
-        cmdbuf.fillBuffer(handle, offset, size, value);
+        constexpr u64 piece = 16ULL << 20;
+        if (size == VK_WHOLE_SIZE || size <= piece) {
+            cmdbuf.fillBuffer(handle, offset, size, value);
+            return;
+        }
+        for (u64 done = 0; done < size; done += piece) {
+            const u64 chunk = std::min<u64>(piece, size - done);
+            cmdbuf.fillBuffer(handle, offset + done, chunk, value);
+        }
     });
 
     AccessBuffer(dst, offset, size, vk::PipelineStageFlagBits2::eClear,

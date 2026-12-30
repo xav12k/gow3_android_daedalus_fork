@@ -64,8 +64,8 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       memory_semaphore{instance} {
     non_sparse_arenas = !instance.HasSparseBuffers();
     if (non_sparse_arenas) {
-        // Ordinary dedicated buffers, capped at 128 MiB per page (256 MiB merged).
-        arena_page_bits = 27;
+        // Ordinary dedicated buffers, 32 MiB per page on PanVK (erick r17).
+        arena_page_bits = 25;
         while (arena_page_bits > MIN_BACKED_ARENA_PAGE_BITS &&
                (u64{2} << arena_page_bits) > instance.GetMaxBufferSize()) {
             --arena_page_bits;

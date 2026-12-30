@@ -14,6 +14,7 @@
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_ahb_acquire_wait.h"
+#include "gow3_gpu_trace.h"
 #include "gow3_overlay.h"
 #include "gow3_settings.h"
 #include "gow3_graphics.h"
@@ -981,6 +982,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         cpu_scheduler.Flush(cpu_info);
         // The CPU must not map the staging buffer before the GPU copy is done.
         const auto done = instance.GetDevice().waitIdle();
+        if (done != vk::Result::eSuccess) {
+            // The chip stopped in earlier game work; this wait is only where it shows.
+            Gow3GpuTrace::Dump("the frame readback found the graphics chip stopped");
+        } else if (Gow3GpuTrace::Enabled()) {
+            Gow3GpuTrace::Note("frame readback %ux%u", frame->width, frame->height);
+        }
         ASSERT_MSG(done == vk::Result::eSuccess,
                    "MALI_CPU_PRESENT readback GPU wait failed: {}", vk::to_string(done));
         const VkResult invalidate =

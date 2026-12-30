@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "gow3_dispatch_split.h"
+#include "gow3_gpu_trace.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -179,6 +181,7 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
         .pSpecializationInfo = &specialization,
     };
     const vk::ComputePipelineCreateInfo compute_pipeline_ci = {
+        .flags = vk::PipelineCreateFlagBits::eDispatchBase,
         .stage = shader_ci,
         .layout = *pl_layout,
     };
@@ -196,8 +199,15 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
 void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                                        const vk::DescriptorBufferInfo& linear,
                                        const vk::DescriptorBufferInfo& params, u32 dim_x) {
-    scheduler.Record([pipeline, layout = *pl_layout, tiled, linear, params,
-                      dim_x](vk::CommandBuffer cmdbuf) {
+    const auto max_groups = instance.GetMaxComputeWorkGroupCount();
+    if (!Gow3Dispatch::Fits(dim_x, 1, 1, max_groups)) {
+        Gow3Dispatch::WarnOversize("texture tiling", dim_x, 1, 1, max_groups);
+    }
+    if (Gow3GpuTrace::Enabled()) {
+        Gow3GpuTrace::Note("texture tiling %u groups", dim_x);
+    }
+    scheduler.Record([pipeline, layout = *pl_layout, tiled, linear, params, dim_x,
+                      max_groups](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
         const std::array<vk::WriteDescriptorSet, 3> set_writes = {{
             {
@@ -220,7 +230,7 @@ void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::Descript
             },
         }};
         cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, set_writes);
-        cmdbuf.dispatch(dim_x, 1, 1);
+        Gow3Dispatch::Record(cmdbuf, dim_x, 1, 1, max_groups);
     });
 }
 

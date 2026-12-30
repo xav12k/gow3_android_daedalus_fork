@@ -123,10 +123,15 @@ public final class GpuDriverManager {
         String selection=selected(context);
         environment.remove("GOW3_CUSTOM_VULKAN_DRIVER"); environment.remove("GOW3_VULKAN_DRIVER");
         environment.remove("GOW3_GPU_AUTO_REASON");
+        // Test build 2 changed the automatic PanVK (3.2 on CSF Mali): a "broken" mark from build 1 is tried again once.
+        final var prefs=context.getSharedPreferences("gow3",Context.MODE_PRIVATE);
+        if (!"2".equals(prefs.getString("auto_panvk_round","")))
+            prefs.edit().putString("auto_panvk_round","2").putString("auto_panvk_broken","0").commit();
         final boolean auto="auto".equals(selection) && autoPanvk(context);
         context.getSharedPreferences("gow3",Context.MODE_PRIVATE).edit().putString("last_auto_panvk",auto ? "1" : "0").commit();
         if (isPanvk(selection) || auto) {
-            final boolean next=!"panvk".equals(selection);
+            // Automatic: PanVK 3.2 on CSF Mali (G610 and newer), erick's tested default; 26.3.1 on older Mali.
+            final boolean next=auto ? !csfMali(renderer(context)) : !"panvk".equals(selection);
             try {
                 if (bundled==null) throw new IOException("The PanVK driver of the app is not available");
                 DriverArchive.Installed driver=bundled.install(context,next);

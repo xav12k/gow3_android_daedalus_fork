@@ -142,6 +142,11 @@ static void gpu_report(VkInstance instance, VkPhysicalDevice physical, const VkP
     printf("Limits: max buffer range %u MB, max image 2D %u, max memory allocations %u\n",
            properties->limits.maxStorageBufferRange >> 20, properties->limits.maxImageDimension2D,
            properties->limits.maxMemoryAllocationCount);
+    printf("Limits: max compute groups %ux%ux%u, max group size %ux%ux%u (%u threads), shared memory %u KB\n",
+           properties->limits.maxComputeWorkGroupCount[0], properties->limits.maxComputeWorkGroupCount[1],
+           properties->limits.maxComputeWorkGroupCount[2], properties->limits.maxComputeWorkGroupSize[0],
+           properties->limits.maxComputeWorkGroupSize[1], properties->limits.maxComputeWorkGroupSize[2],
+           properties->limits.maxComputeWorkGroupInvocations, properties->limits.maxComputeSharedMemorySize / 1024);
     printf("===================================\n");
     fflush(stdout);
 }

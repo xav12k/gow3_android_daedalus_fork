@@ -405,6 +405,13 @@ public:
         return properties.limits.maxComputeSharedMemorySize;
     }
 
+    /// gow3: largest number of work groups in one dispatch on each axis (65535 on Mali).
+    std::array<u32, 3> GetMaxComputeWorkGroupCount() const {
+        return {properties.limits.maxComputeWorkGroupCount[0],
+                properties.limits.maxComputeWorkGroupCount[1],
+                properties.limits.maxComputeWorkGroupCount[2]};
+    }
+
     /// Returns the maximum sampler LOD bias.
     float MaxSamplerLodBias() const {
         return properties.limits.maxSamplerLodBias;

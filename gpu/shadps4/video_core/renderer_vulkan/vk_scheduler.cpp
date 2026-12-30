@@ -14,6 +14,7 @@
 #include "gow3_copy.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "gow3_toggles.h"
+#include "gow3_gpu_trace.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "common/arch.h"
 #include "common/assert.h"
@@ -548,6 +549,29 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     ImGui::Core::TextureManager::Submit();
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
     ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
+    if (Gow3GpuTrace::Enabled()) {
+        // Mali test build: the detector. The first submissions can be waited for one by one, so that a chip that
+        // stops is caught at the submission (and the jobs in it) that did it.
+        Gow3GpuTrace::Note("submission %llu of queue user %p", static_cast<unsigned long long>(signal_value),
+                           static_cast<const void*>(this));
+        if (signal_value <= Gow3GpuTrace::SyncSubmissions()) {
+            const vk::SemaphoreWaitInfo wait{.semaphoreCount = 1, .pSemaphores = &timeline, .pValues = &signal_value};
+            const auto start = std::chrono::steady_clock::now();
+            const auto waited = instance.GetDevice().waitSemaphores(wait, 3'000'000'000ull);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (waited == vk::Result::eErrorDeviceLost) {
+                std::printf("Mali GPU detector: the graphics chip stopped (device lost) in submission %llu of %p\n",
+                            static_cast<unsigned long long>(signal_value), static_cast<const void*>(this));
+                Gow3GpuTrace::Dump("device lost");
+            } else if (waited == vk::Result::eTimeout) {
+                std::printf("Mali GPU detector: submission %llu not finished after 3 s (the chip may hang)\n",
+                            static_cast<unsigned long long>(signal_value));
+                Gow3GpuTrace::Dump("a submission did not finish");
+            } else if (ms > 200.0) {
+                std::printf("Mali GPU detector: submission %llu took %.0f ms\n", static_cast<unsigned long long>(signal_value), ms);
+            }
+        }
+    }
 
     // On Android, completion is cached and advanced by the bounded wait
     // above, explicit guest readback waits, or the deferred-ops poller (which

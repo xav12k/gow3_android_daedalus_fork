@@ -234,5 +234,5 @@
     <string name="wwe_port_author">Este port</string>
     <string name="gpu_driver_panvk">PanVK 3.2 (Mali G610 e mais novos)</string>
     <string name="gpu_driver_panvk_next">PanVK 26.3.1 (todo Mali, Android 15)</string>
-    <string name="gpu_driver_mali_note">Versão de teste para Mali, ainda não testada num telefone Mali. Chip: %1$s. O automático usa o PanVK 26.3.1 num telefone Mali com Android 15 ou mais novo; senão, o driver do telefone. Se o jogo fechar antes da primeira imagem, o driver do telefone é usado na próxima vez.</string>
+    <string name="gpu_driver_mali_note">Versão de teste para Mali, ainda não testada num telefone Mali. Chip: %1$s. O automático usa o PanVK 3.2 no Mali G610 e mais novos e o PanVK 26.3.1 nos Mali mais antigos, com Android 15 ou mais novo; senão, o driver do telefone. Se o jogo fechar antes da primeira imagem, o driver do telefone é usado na próxima vez.</string>
 </resources>

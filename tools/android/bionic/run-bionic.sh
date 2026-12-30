@@ -198,7 +198,10 @@ case "${GOW3_VULKAN_DRIVER:-}" in
    # PanVK V3 Mali CSF defaults (Bachata 0.2.5).
    export PANVK_KBASE_GPU_SEMAPHORE_WAITS=${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0}
    export PANVK_KBASE_SKIP_HEAP_OPS=${PANVK_KBASE_SKIP_HEAP_OPS:-0} PANVK_ZS_PRELOAD_ALWAYS=${PANVK_ZS_PRELOAD_ALWAYS:-0}
-   echo "PanVK Mali safety: compile=1 warmup=off gpu_submits=2 frames_ahead=1 deferred=off stale=off cpu_present=$GOW3_MALI_CPU_PRESENT"
+   # Mali GPU detector (test build): the last GPU jobs are printed when the chip stops, and the first submissions are
+   # waited for one by one so the log names the one that never finished. 0 turns either off.
+   export GOW3_MALI_GPU_TRACE=${GOW3_MALI_GPU_TRACE:-1} GOW3_MALI_SYNC_SUBMIT=${GOW3_MALI_SYNC_SUBMIT:-600}
+   echo "PanVK Mali safety: compile=1 warmup=off gpu_submits=2 frames_ahead=1 deferred=off stale=off cpu_present=$GOW3_MALI_CPU_PRESENT gpu_detector=$GOW3_MALI_GPU_TRACE sync_submits=$GOW3_MALI_SYNC_SUBMIT"
   fi ;;
 esac
 profile_file="$out/texture-profile.json"

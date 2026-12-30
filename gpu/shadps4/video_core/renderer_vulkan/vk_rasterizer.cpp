@@ -5,6 +5,8 @@
 #include <xxhash.h>
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "gow3_toggles.h"
+#include "gow3_dispatch_split.h"
+#include "gow3_gpu_trace.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
 #include "core/debug_state.h"
@@ -1420,10 +1422,18 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline, const DrawPredi
         FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
     }
     const auto predicate_state = predication.CapturePredicate();
+    const auto max_groups = instance.GetMaxComputeWorkGroupCount();
+    if (!Gow3Dispatch::Fits(dim_x, dim_y, dim_z, max_groups)) {
+        Gow3Dispatch::WarnOversize("game compute", dim_x, dim_y, dim_z, max_groups);
+    }
+    if (Gow3GpuTrace::Enabled()) {
+        Gow3GpuTrace::Note("dispatch %016llx %ux%ux%u", static_cast<unsigned long long>(cs.pgm_hash),
+                           dim_x, dim_y, dim_z);
+    }
     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
         predication.BeginDraw(cmdbuf, std::nullopt, pred.predicated, predicate_state);
-        cmdbuf.dispatch(dim_x, dim_y, dim_z);
+        Gow3Dispatch::Record(cmdbuf, dim_x, dim_y, dim_z, max_groups);
         predication.EndDraw(cmdbuf, std::nullopt, pred.predicated, predicate_state);
     });
     DebugState.IncDispatch();
@@ -1475,6 +1485,9 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     const vk::Buffer args = buffer->Handle();
     const u64 args_offset = base;
     const auto predicate_state = predication.CapturePredicate();
+    if (Gow3GpuTrace::Enabled()) {
+        Gow3GpuTrace::Note("indirect dispatch at %llx", static_cast<unsigned long long>(address));
+    }
     scheduler.Record([=, this](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
         predication.BeginDraw(cmdbuf, std::nullopt, pred.predicated, predicate_state);
