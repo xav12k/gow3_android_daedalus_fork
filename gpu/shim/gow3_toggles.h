@@ -170,6 +170,31 @@ inline std::atomic<std::uint64_t> extra_shown{0};
 inline std::atomic<std::uint64_t> screen_pass_ns{0}, screen_passes{0};
 } // namespace Gow3Coarse
 
+/// "Frame skip" (GOW3_FRAME_SKIP=1 or 2): of every 2 or 3 pictures of the game only one is drawn; the draws of the others
+/// are left out and their flips show nothing new (videoout driver), so the game keeps its speed when the graphics chip is
+/// late. Never with frame generation, which needs every picture.
+namespace Gow3Skip {
+inline const unsigned every = [] {
+    const char* env = std::getenv("GOW3_FRAME_SKIP");
+    const unsigned n = env ? static_cast<unsigned>(std::strtoul(env, nullptr, 10)) : 0u;
+    return Gow3Coarse::extra_wanted ? 0u : (n > 3 ? 3u : n);
+}();
+inline std::atomic<bool> now{false};               ///< the draws of this picture are left out
+inline std::atomic<std::uint64_t> draws{0}, pictures{0};
+/// At every flip of the game: whether the next picture is drawn.
+inline void NextPicture() {
+    if (!every) {
+        return;
+    }
+    static std::uint64_t count = 0;
+    const bool skip = (++count % (every + 1)) != 0;
+    now.store(skip, std::memory_order_relaxed);
+    if (skip) {
+        pictures.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+} // namespace Gow3Skip
+
 namespace Gow3Stats {
 /// Guest writes caught by page protection, and pages currently left unprotected as hot.
 inline std::atomic<std::uint64_t> tracker_faults{0};

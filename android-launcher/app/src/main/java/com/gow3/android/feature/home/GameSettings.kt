@@ -411,8 +411,14 @@ internal fun GraphicsSettings(
             "frame_gen", focus, "Frame generation",
             listOf("1" to "On", "0" to "Off"),
             iniOr(ini, "frame_gen", "1"),
-            "Makes a picture between every two in a match: 30 FPS look like 60. It starts by itself when the phone has room for it: a smaller picture size helps.",
-        ) { save("frame_gen", it) }
+            "Makes a picture between every two in a match: 30 FPS look like 60. It starts by itself when the phone has room for it: a smaller picture size helps. Turns frame skip off.",
+        ) { if (it == "1") saveAll(mapOf("frame_gen" to "1", "frame_skip" to "0")) else save("frame_gen", it) }
+        SegmentRow(
+            "frame_skip", focus, "Frame skip",
+            listOf("0" to "Off", "1" to "1", "2" to "2"),
+            iniOr(ini, "frame_skip", "0"),
+            "Leaves out drawing 1 or 2 pictures of every 2 or 3, so the game keeps its speed on a slow phone. Moves look less smooth. Turns frame generation off.",
+        ) { if (it == "0") save("frame_skip", it) else saveAll(mapOf("frame_skip" to it, "frame_gen" to "0")) }
         SettingsHeading("Processor")
         SegmentRow(
             "native_code", focus, "Ahead-of-time code",

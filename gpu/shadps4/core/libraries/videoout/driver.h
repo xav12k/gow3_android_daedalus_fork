@@ -107,9 +107,10 @@ private:
         s64 flip_arg;
         s32 index;
         bool eop;
+        bool skip = false; ///< gow3 "Frame skip": a flip of a picture that was not drawn shows nothing new
 
         operator bool() const noexcept {
-            return frame != nullptr;
+            return frame != nullptr || skip;
         }
     };
 

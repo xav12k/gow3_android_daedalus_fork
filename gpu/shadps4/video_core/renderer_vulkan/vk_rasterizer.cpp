@@ -943,6 +943,10 @@ bool Rasterizer::FilterDrawPasses() const {
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
     RENDERER_TRACE;
+    if (Gow3Skip::now.load(std::memory_order_relaxed) && !prepared) { // "Frame skip": this picture is not drawn
+        Gow3Skip::draws.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     Gow3Stats::draws.fetch_add(1, std::memory_order_relaxed);
 
     // gow3: with the draw pipeline this thread only selects the pipeline and hands the draw
@@ -1219,6 +1223,10 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
                               u32 max_count, VAddr count_address, u16 vertex_sgpr_offset,
                               u16 instance_sgpr_offset) {
     RENDERER_TRACE;
+    if (Gow3Skip::now.load(std::memory_order_relaxed)) { // "Frame skip": this picture is not drawn
+        Gow3Skip::draws.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     // gow3: like direct draws, handed to the recording thread after the pipeline selection
     // (else the GPU thread waited here for a whole frame of queued draws).
     const bool pipelined = UseDrawPipe() && FilterDrawPasses() &&

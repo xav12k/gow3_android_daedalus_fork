@@ -305,12 +305,14 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
 
 void VideoOutDriver::Flip(const Request& req) {
     // Update HDR status before presenting, then present the frame (gow3: on the swap thread).
-    RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
-        presenter->SetHDR(hdr);
-        presenter->PresentInTime(frame);
-    });
-    Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
-                                                : 0);
+    if (!req.skip) {
+        RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
+            presenter->SetHDR(hdr);
+            presenter->PresentInTime(frame);
+        });
+        Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
+                                                    : 0);
+    }
 
     // gow3: GOW3_FRAME_STATS=1 prints flip rate and frame time spread every 5 seconds.
     static const bool frame_stats = EmulatorSettingsImpl::Flag("GOW3_FRAME_STATS", false);
@@ -644,8 +646,12 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
-    Vulkan::Frame* frame;
-    if (index == -1) {
+    Vulkan::Frame* frame = nullptr;
+    // gow3 "Frame skip": the draws of this picture were left out, so its buffer holds an old picture: it is not shown.
+    const bool skip = index != -1 && Gow3Skip::now.load(std::memory_order_relaxed);
+    if (skip) {
+        presenter->GetRasterizer().OnGameFrame();
+    } else if (index == -1) {
         frame = presenter->PrepareBlankFrame(false);
     } else {
         const auto& buffer = port->buffer_slots[index];
@@ -663,7 +669,11 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .flip_arg = flip_arg,
             .index = index,
             .eop = is_eop,
+            .skip = skip,
         });
+    }
+    if (index != -1) {
+        Gow3Skip::NextPicture();
     }
     request_cv.notify_one();
 }
@@ -710,6 +720,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     auto next_flip = std::chrono::steady_clock::now();
     std::printf("VideoOut: vblank %u Hz, frame limit %u FPS\n",
                 EmulatorSettings.GetVblankFrequency(), frame_limit);
+    if (Gow3Skip::every) {
+        std::printf("Frame skip: 1 of every %u pictures is drawn\n", Gow3Skip::every + 1);
+    }
 
     const auto receive_request = [this] -> Request {
         std::scoped_lock lk{mutex};

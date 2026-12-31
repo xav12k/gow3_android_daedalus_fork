@@ -91,7 +91,11 @@ case "$(setting power_hint)" in 0) GOW3_POWER_HINT=${GOW3_POWER_HINT:-0} ;; *) G
 export GOW3_POWER_HINT
 # "Frame generation": a made picture between two pictures of a match (motion_pass.h).
 case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
-export GOW3_FRAME_GEN
+# "Frame skip": 1 or 2 of every 2 or 3 pictures are not drawn (rasterizer, videoout driver). Never together with frame generation.
+case "$(setting frame_skip)" in 1|2) GOW3_FRAME_SKIP=${GOW3_FRAME_SKIP:-$(setting frame_skip)} ;; *) GOW3_FRAME_SKIP=${GOW3_FRAME_SKIP:-0} ;; esac
+[ "$GOW3_FRAME_SKIP" = 0 ] || GOW3_FRAME_GEN=0
+echo "Frame skip: $GOW3_FRAME_SKIP, frame generation: $GOW3_FRAME_GEN"
+export GOW3_FRAME_GEN GOW3_FRAME_SKIP
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
