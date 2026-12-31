@@ -1928,6 +1928,12 @@ static int wwe2k19_picture(unsigned char *base, uint64_t size, const char *wante
         return 1;
     }
     if (width==1920 && height==1080) { printf("2K19 picture: 1920x1080, as the game draws by itself\n"); return 1; }
+    /* 2026-12-31: with 960x540 every match froze (the graphics chip needed 11 s a picture, then it was lost), twice; 1280x720 ran.
+     * 1920x1080 and 1280x720 ran at the same speed (12 to 15 FPS), so a smaller size gives nothing yet: 1280x720 at least. */
+    if (width<1280 || height<720) {
+        printf("2K19 picture: %ux%u froze matches, 1280x720 is used (smaller sizes were not faster)\n",width,height);
+        width=1280; height=720; wanted="1280x720";
+    }
     if (size_failed(wanted)) {
         printf("2K19 picture: the last start with %s ended at once, the game keeps 1920x1080 this time\n",wanted);
         note_size(NULL);

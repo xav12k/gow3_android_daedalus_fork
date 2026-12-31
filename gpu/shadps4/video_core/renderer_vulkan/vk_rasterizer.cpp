@@ -3997,6 +3997,38 @@ void Rasterizer::OnGameFrame() {
     } else {
         Gow3GpuMode::Frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
                            Gow3Stats::draws.load(), Gow3Stats::flips.load(), Gow3Stats::gpu_busy_ns.load());
+        // gow3 (WWE 2K19 0.3.4): a match that stays slow (more than 30 ms of the graphics chip a picture, at 1080p and 720p alike,
+        // the arena at an eighth too) is measured by itself once, pass by pass, for 6 s: the next log names the slow passes.
+        static struct {
+            double since = 0, started = 0;
+            u64 busy = 0, shown = 0, draws = 0;
+            int slow = 0;
+            bool done = false;
+        } slow_match;
+        const double now_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!slow_match.done && Gow3GpuMode::finished && GpuProfiler::Get() == nullptr && slow_match.started == 0) {
+            if (now_s - slow_match.since >= 2.0) {
+                const u64 busy = Gow3Stats::gpu_busy_ns.load(), shown = Gow3Stats::flips.load(), draws = Gow3Stats::draws.load();
+                const u64 pictures = shown - slow_match.shown;
+                const double ms = pictures ? (busy - slow_match.busy) / 1e6 / pictures : 0.0;
+                const bool match = pictures >= 10 && (draws - slow_match.draws) / pictures > 400;
+                slow_match.slow = slow_match.since != 0 && match && ms > 30.0 ? slow_match.slow + 1 : 0;
+                slow_match.since = now_s;
+                slow_match.busy = busy;
+                slow_match.shown = shown;
+                slow_match.draws = draws;
+                if (slow_match.slow >= 3) {
+                    std::printf("GPU profile: the match is slow (the graphics chip needs %.1f ms a picture), each pass is measured for 6 s\n", ms);
+                    std::fflush(stdout);
+                    GpuProfiler::Start(instance, scheduler);
+                    slow_match.started = now_s;
+                    slow_match.done = GpuProfiler::Get() == nullptr; // no timestamps on this chip
+                }
+            }
+        } else if (slow_match.started != 0 && !slow_match.done && now_s - slow_match.started >= 6.0) {
+            GpuProfiler::Stop();
+            slow_match.done = true;
+        }
     }
     static const SceneResolution::Size small = [] {
         SceneResolution::Size size{1280, 720};

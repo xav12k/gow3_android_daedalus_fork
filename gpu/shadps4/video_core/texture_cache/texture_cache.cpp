@@ -1412,43 +1412,6 @@ void TextureCache::RefreshImage(Image& image) {
     const bool is_gpu_dirty = True(image.flags & ImageFlagBits::GpuDirty);
 
     Gow3Stats::image_upload_bytes.fetch_add(image.info.guest_size, std::memory_order_relaxed);
-    {
-        // gow3 detector (WWE 2K19: about 30 MB of pictures were uploaded again every frame): every 10 s the pictures that were
-        // uploaded most often, with size, format and why (written by the game's processor, or written beside others in a page).
-        struct Count { u64 times = 0, bytes = 0; u32 width = 0, height = 0; vk::Format format{}; bool cpu = false, maybe = false, gpu = false; };
-        static std::mutex counts_mutex;
-        std::scoped_lock counts_lock{counts_mutex};
-        static std::unordered_map<VAddr, Count> counts;
-        static auto window = std::chrono::steady_clock::now();
-        auto& c = counts[image.info.guest_address];
-        ++c.times;
-        c.bytes += image.info.guest_size;
-        c.width = image.info.size.width;
-        c.height = image.info.size.height;
-        c.format = image.info.pixel_format;
-        c.cpu = True(image.flags & ImageFlagBits::CpuDirty);
-        c.maybe = True(image.flags & ImageFlagBits::MaybeCpuDirty);
-        c.gpu = True(image.flags & ImageFlagBits::GpuModified);
-        if (const auto now = std::chrono::steady_clock::now(); now - window > std::chrono::seconds(10)) {
-            window = now;
-            std::vector<std::pair<VAddr, Count>> top(counts.begin(), counts.end());
-            std::ranges::sort(top, [](const auto& a, const auto& b) { return a.second.bytes > b.second.bytes; });
-            u64 all = 0;
-            for (const auto& entry : top) {
-                all += entry.second.bytes;
-            }
-            std::printf("Uploads again: %.1f MB in 10 s from %zu pictures; most:\n", all / 1e6, top.size());
-            for (size_t i = 0; i < std::min<size_t>(top.size(), 8); ++i) {
-                const auto& [address, k] = top[i];
-                std::printf("  %llu times %.1f MB  %ux%u %s at %llx%s%s%s\n", static_cast<unsigned long long>(k.times),
-                            k.bytes / 1e6, k.width, k.height, vk::to_string(k.format).c_str(),
-                            static_cast<unsigned long long>(address), k.cpu ? " written by the game" : "",
-                            k.maybe ? " page shared" : "", k.gpu ? " also drawn into" : "");
-            }
-            std::fflush(stdout);
-            counts.clear();
-        }
-    }
     boost::container::small_vector<vk::BufferImageCopy, 14> image_copies;
     for (u32 m = 0; m < num_mips; m++) {
         const u32 width = std::max(image.info.size.width >> m, 1u);
@@ -1487,6 +1450,45 @@ void TextureCache::RefreshImage(Image& image) {
     if (image_copies.empty()) {
         image.flags &= ~ImageFlagBits::Dirty;
         return;
+    }
+    {
+        // gow3 detector (WWE 2K19: about 30 MB of pictures were uploaded again every frame): every 10 s the pictures that were
+        // really uploaded most often (0.3.4: after the check of unchanged contents), with size, format and why (written by the game's processor, or written beside others in a page).
+        struct Count { u64 times = 0, bytes = 0; u32 width = 0, height = 0; vk::Format format{}; bool cpu = false, maybe = false, gpu = false, shader = false; };
+        static std::mutex counts_mutex;
+        std::scoped_lock counts_lock{counts_mutex};
+        static std::unordered_map<VAddr, Count> counts;
+        static auto window = std::chrono::steady_clock::now();
+        auto& c = counts[image.info.guest_address];
+        ++c.times;
+        c.bytes += image.info.guest_size;
+        c.width = image.info.size.width;
+        c.height = image.info.size.height;
+        c.format = image.info.pixel_format;
+        c.cpu = True(image.flags & ImageFlagBits::CpuDirty);
+        c.maybe = True(image.flags & ImageFlagBits::MaybeCpuDirty);
+        c.gpu = True(image.flags & ImageFlagBits::GpuModified);
+        c.shader = is_gpu_dirty;
+        if (const auto now = std::chrono::steady_clock::now(); now - window > std::chrono::seconds(10)) {
+            window = now;
+            std::vector<std::pair<VAddr, Count>> top(counts.begin(), counts.end());
+            std::ranges::sort(top, [](const auto& a, const auto& b) { return a.second.bytes > b.second.bytes; });
+            u64 all = 0;
+            for (const auto& entry : top) {
+                all += entry.second.bytes;
+            }
+            std::printf("Uploads again: %.1f MB in 10 s from %zu pictures; most:\n", all / 1e6, top.size());
+            for (size_t i = 0; i < std::min<size_t>(top.size(), 8); ++i) {
+                const auto& [address, k] = top[i];
+                std::printf("  %llu times %.1f MB  %ux%u %s at %llx%s%s%s%s\n", static_cast<unsigned long long>(k.times),
+                            k.bytes / 1e6, k.width, k.height, vk::to_string(k.format).c_str(),
+                            static_cast<unsigned long long>(address), k.cpu ? " written by the game" : "",
+                            k.maybe ? " page shared" : "", k.gpu ? " also drawn into" : "",
+                            k.shader ? " written by a shader" : "");
+            }
+            std::fflush(stdout);
+            counts.clear();
+        }
     }
 
     scheduler.EndRendering();

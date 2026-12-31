@@ -59,6 +59,9 @@ inline void Write(const char* variable, const std::string& text) {
     }
 }
 
+/// Whether the measurement is over or not wanted (the GPU profile of a slow match waits for it).
+inline bool finished = false;
+
 /// Once per picture, on the command thread.
 inline void Frame(double seconds, std::uint64_t draws, std::uint64_t shown, std::uint64_t gpu_ns) {
     static Test test;
@@ -68,6 +71,7 @@ inline void Frame(double seconds, std::uint64_t draws, std::uint64_t shown, std:
     }();
     static std::uint32_t now = 0;
     if (!wanted || test.Done()) {
+        finished = true;
         return;
     }
     if (const std::uint32_t way = test.Frame(seconds, draws, shown, gpu_ns); way != now) {
