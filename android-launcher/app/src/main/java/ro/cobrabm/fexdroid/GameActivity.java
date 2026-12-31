@@ -975,9 +975,10 @@ public final class GameActivity extends Activity {
             if (!versionTold && gameDir!=null) {
                 versionTold=true;
                 String version=com.gow3.android.data.ParamSfoTitle.INSTANCE.readVersion(new File(gameDir,"sce_sys/param.sfo"));
-                if (version!=null && !version.equals("01.00"))
-                    main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,version.equals("01.22") ? "Game version 1.22: speed fixes are on (new). Some crash fixes only work with 1.00."
-                            : "Game version "+version+": this port is made for 1.00. Fixes are off and the FPS is lower.",
+                // WWE 2K19: tested with 1.00 and 1.04 (the picture size is found by its code in both).
+                if (version!=null && !version.equals("01.00") && !version.equals("01.04"))
+                    main.post(() -> { if (!destroyed) android.widget.Toast.makeText(this,
+                            "Game version "+version+" is not tested with this port yet. If something goes wrong, share the logs.",
                         android.widget.Toast.LENGTH_LONG).show(); });
             }
             boolean saving=((android.os.PowerManager)getSystemService(POWER_SERVICE)).isPowerSaveMode();

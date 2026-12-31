@@ -686,10 +686,18 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         u32 wanted = fixed_limit ? EmulatorSettings.GetFrameLimit()
                                  : u32(Gow3Graphics::PresentLimit(Gow3Settings::Get().fps_limit.load(),
                                                                   Gow3Settings::Get().applied_engine_fps.load()));
-        // WWE 2K19: no game code tells the port that a match runs at 30 (that is runtime_wwe2k23.c for 2K23 only).
-        // With frame generation on, the game is held at 30 so that a picture is made between every two: 60 shown.
-        if (Gow3Coarse::extra_wanted && !Gow3Rate::cap.load(std::memory_order_relaxed) && (!wanted || wanted > 31)) {
-            wanted = 30;
+        // WWE 2K19: runtime_wwe2k23.c (2K23 only) does not tell the port when a match runs at 30. The game's own flip rate
+        // does (sceVideoOutSetFlipRate: 1 = every second vblank). That rate counts as the limit, so frame generation and the
+        // detail control know it. A game that never sets a flip rate is held at 30 with frame generation on (60 shown).
+        if (!Gow3Rate::cap.load(std::memory_order_relaxed)) {
+            const int flip = main_port.flip_rate;
+            const u32 flip_cap = flip > 0 ? u32(60 / (flip + 1)) : 0;
+            if (flip_cap && (!wanted || wanted > flip_cap)) {
+                wanted = flip_cap;
+            } else if (Gow3Coarse::extra_wanted && !main_port.flip_rate_known.load(std::memory_order_relaxed) &&
+                       (!wanted || wanted > 31)) {
+                wanted = 30;
+            }
         }
         Gow3Rate::limit.store(wanted, std::memory_order_relaxed);
         // A game that counts with 30 pictures per second runs too fast with more (runtime_wwe2k23.c).

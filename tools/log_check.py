@@ -18,8 +18,8 @@ STOPS = [
     (r'^Missing object \d+: (.*)', 'Missing object'),
 ]
 KNOWN = {  # fixes that are already in this build, by the place that stopped
-    'vk_scheduler.h:769': 'too much command data for one recording block: recorded directly now (fixed in 0.3.0-wwe2k19)',
-    'ReserveRecordData': 'too much command data for one recording block: recorded directly now (fixed in 0.3.0-wwe2k19)',
+    'vk_scheduler.h:769': 'too much command data for one recording block: recorded directly now (fixed since 0.3.0-wwe2k19)',
+    'ReserveRecordData': 'too much command data for one recording block: recorded directly now (fixed since 0.3.0-wwe2k19)',
 }
 
 def read(path):

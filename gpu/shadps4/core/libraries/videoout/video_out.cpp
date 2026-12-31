@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -140,7 +141,13 @@ s32 PS4_SYSV_ABI sceVideoOutRegisterBuffers(s32 handle, s32 startIndex, void* co
 
 s32 PS4_SYSV_ABI sceVideoOutSetFlipRate(s32 handle, s32 rate) {
     LOG_TRACE(Lib_VideoOut, "called");
-    driver->GetPort(handle)->flip_rate = rate;
+    auto* port = driver->GetPort(handle);
+    // gow3: one line per change, so a log tells whether the game asks for 30 itself (WWE 2K19 matches).
+    if (!port->flip_rate_known.exchange(true) || port->flip_rate != rate) {
+        std::printf("VideoOut: the game asks for %d pictures per second (flip rate %d)\n", rate >= 0 ? 60 / (rate + 1) : 0, rate);
+        std::fflush(stdout);
+    }
+    port->flip_rate = rate;
     return ORBIS_OK;
 }
 

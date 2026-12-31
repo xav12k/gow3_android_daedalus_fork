@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include <deque>
 #include <functional>
 
@@ -36,6 +38,7 @@ struct VideoOutPort {
     std::condition_variable vo_cv;
     std::condition_variable vblank_cv;
     int flip_rate = 0;
+    std::atomic<bool> flip_rate_known{false}; ///< gow3: the game has called sceVideoOutSetFlipRate
     int prev_index = -1;
     bool is_open = false;
     bool is_hdr = false;

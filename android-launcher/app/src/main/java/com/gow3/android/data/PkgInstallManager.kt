@@ -72,9 +72,9 @@ internal class PkgInstallManager(
         AlertDialog.Builder(activity)
             .setTitle(localized("Updates are not tested", "Atualizações não foram testadas"))
             .setMessage(localized(
-                "This port is tested with WWE 2K19 version 1.00. An update may be slower or may not start. " +
+                "This port is tested with WWE 2K19 versions 1.00 and 1.04. Other updates may be slower or may not start. " +
                     "To go back, you need the game's 1.00 PKG and Repair from PKG.",
-                "Este port foi testado com o WWE 2K19 versão 1.00. Uma atualização pode ficar mais lenta ou não iniciar. " +
+                "Este port foi testado com o WWE 2K19 versões 1.00 e 1.04. Outras atualizações podem ficar mais lentas ou não iniciar. " +
                     "Para voltar, você precisa do PKG 1.00 do jogo e de Reparar pelo PKG."))
             .setPositiveButton(localized("Keep 1.00", "Manter 1.00"), null)
             .setNegativeButton(localized("Install anyway", "Instalar mesmo assim")) { _, _ -> pick(true) }

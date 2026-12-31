@@ -1889,6 +1889,56 @@ static void follow_the_clock_122(void) {
     printf("2K23 time: the ropes take as many steps as the match: %s\n",install_ropes_122() ? "installed" : "not installed");
 }
 enum { GAME_CODE_LEAST=0x3000000 }; /* 2K23 has more than 50 MB of code; the other games of this runtime have less */
+/* WWE 2K19 (CUSA12320, found in 01.04 on 2026-12-31; the same bytes are looked for in every version): the size the game
+ * draws at. As in 2K23, a phone spends about 40 ms on one 1920x1080 picture of a match (10 to 14 FPS), so the setting
+ * "Rendering resolution" goes in here. The screen keeps its 1920x1080 (the pair in rsi); only the drawing size changes:
+ *   mov edx,1920; mov ecx,3200; mov edi,1080; ...; cmove ecx,edx; mov edx,1800; ...; cmove edx,edi;
+ *   mov rsi,1080:1920; lea rdi,[rbx+0x974]; mov [rbx+0x980],ecx; mov [rbx+0x984],edx; mov [rbx+0x988],rsi */
+static const unsigned char k19_start[]={0xba,0x80,0x07,0,0, 0xb9,0x80,0x0c,0,0, 0xbf,0x38,0x04,0,0};
+static const unsigned char k19_pro_height[]={0xba,0x08,0x07,0,0};
+static const unsigned char k19_store[]={0x48,0xbe,0x80,0x07,0,0,0x38,0x04,0,0, 0x48,0x8d,0xbb,0x74,0x09,0,0,
+    0x89,0x8b,0x80,0x09,0,0, 0x89,0x93,0x84,0x09,0,0};
+enum { K19_PRO_HEIGHT=0x2f, K19_STORE=0x43, K19_REACH=0x60 };
+static int wwe2k19_picture(unsigned char *base, uint64_t size, const char *wanted) {
+#ifdef _WIN32
+    (void)base; (void)size; (void)wanted; return 0;
+#else
+    const unsigned char *found=NULL; unsigned hits=0;
+    for (const unsigned char *at=base; (at=memmem(at,(size_t)(base+size-at),k19_start,sizeof(k19_start)));++at) {
+        if ((uint64_t)(at-base)+K19_REACH>size || memcmp(at+K19_PRO_HEIGHT,k19_pro_height,sizeof(k19_pro_height)) ||
+            memcmp(at+K19_STORE,k19_store,sizeof(k19_store))) continue;
+        if (!hits++) found=at;
+    }
+    if (hits!=1) { if (hits) printf("2K19 picture: the size code is there %u times, the game keeps its own size\n",hits); return 0; }
+    const uint64_t place=(uint64_t)(found-base);
+    unsigned width, height;
+    if (!wanted || !*wanted || sscanf(wanted,"%ux%u",&width,&height)!=2 || width<640 || height<360 || width>3840 || height>2160 ||
+        width%2 || height%2) {
+        printf("2K19 picture: size code at 0x%llx, no size wanted (\"%s\"), the game keeps 1920x1080\n",(unsigned long long)place,
+               wanted ? wanted : "");
+        return 1;
+    }
+    if (width==1920 && height==1080) { printf("2K19 picture: 1920x1080, as the game draws by itself\n"); return 1; }
+    if (size_failed(wanted)) {
+        printf("2K19 picture: the last start with %s ended at once, the game keeps 1920x1080 this time\n",wanted);
+        note_size(NULL);
+        return 1;
+    }
+    if (guest_cpu_ahead()) {
+        printf("2K19 picture: ahead-of-time code is on, so the size cannot be set (the game draws at 1920x1080). Turn it off for %s\n",wanted);
+        return 1;
+    }
+    note_size(wanted);
+    const uint32_t w=width, h=height;
+    const int set=guest_cpu_patch((uintptr_t)found+1,&w,4) && guest_cpu_patch((uintptr_t)found+6,&w,4) &&
+        guest_cpu_patch((uintptr_t)found+11,&h,4) && guest_cpu_patch((uintptr_t)found+K19_PRO_HEIGHT+1,&h,4);
+    if (set) { picture_width=w; picture_height=h; }
+    printf("2K19 picture: %ux%u %s at 0x%llx (the screen stays 1920x1080)\n",width,height,set ? "set" : "could not be set",
+           (unsigned long long)place);
+    fflush(stdout);
+    return 1;
+#endif
+}
 static void other_version(unsigned char *base, uint64_t size) {
     if (other_game || size<GAME_CODE_LEAST) return; /* another game */
     other_game=base; other_size=size;
@@ -1901,7 +1951,9 @@ static void other_version(unsigned char *base, uint64_t size) {
 #ifndef _WIN32
     exact=memmem(base,size,size_bytes,sizeof(size_bytes))!=NULL;
 #endif
-    if (exact) set_picture_size(getenv("GOW3_GAME_RES")); else set_size_elsewhere(getenv("GOW3_GAME_RES"));
+    if (exact) set_picture_size(getenv("GOW3_GAME_RES"));
+    else if (!known && wwe2k19_picture(base,size,getenv("GOW3_GAME_RES"))) {} /* WWE 2K19: its own size code */
+    else set_size_elsewhere(getenv("GOW3_GAME_RES"));
     if (known) follow_the_clock_122(); else image=NULL;
     fflush(stdout);
 #ifndef _WIN32
