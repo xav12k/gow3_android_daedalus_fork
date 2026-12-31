@@ -31,8 +31,14 @@ public:
     /// The same for a while, between two frames (gow3_speed_test.h).
     static void Start(const Instance& instance, Scheduler& scheduler);
     static void Stop() noexcept {
+        // gow3: the speed test profiles for 4 s and Print() waited for 5: nothing was ever printed. What was measured is printed now.
+        if (instance_ptr) {
+            instance_ptr->Final();
+        }
         instance_ptr = nullptr; // the timestamps of the last frames may still be written: it stays
     }
+    /// Prints what was measured so far, whatever the time.
+    void Final() noexcept;
 
     /// Starts a segment labelled `key`; `describe` names it the first time the key is seen.
     template <typename Describe>

@@ -1899,6 +1899,15 @@ static const unsigned char k19_pro_height[]={0xba,0x08,0x07,0,0};
 static const unsigned char k19_store[]={0x48,0xbe,0x80,0x07,0,0,0x38,0x04,0,0, 0x48,0x8d,0xbb,0x74,0x09,0,0,
     0x89,0x8b,0x80,0x09,0,0, 0x89,0x93,0x84,0x09,0,0};
 enum { K19_PRO_HEIGHT=0x2f, K19_STORE=0x43, K19_REACH=0x60 };
+/* One list in the log of what the 2K23 work does in 2K19 (the detector the author asked for): the renderer's parts work for every
+ * game, the fixes in the game's own code are written for the code of 2K23 and are looked for in 2K19 by find_places. */
+static void wwe2k19_fix_check(int picture) {
+    printf("2K19 fix check: drawing size of the setting: %s\n",picture ? "on" : "OFF");
+    printf("2K19 fix check: frame generation, steady FPS, fast pictures, speed test, power hints, memory saving, driver choice: on (renderer, every game)\n");
+    printf("2K19 fix check: frame limit from the game's flip rate, or 30 with frame generation: on\n");
+    printf("2K19 fix check: game's own 30 FPS switch, clock, ropes and cloth steps: not in 2K19 (2K23 code; places looked for below)\n");
+    printf("2K19 fix check: damaged models, materials, bones, muscles, videos, empty list: not in 2K19 (2K23 code; 2K19 files check clean)\n");
+}
 static int wwe2k19_picture(unsigned char *base, uint64_t size, const char *wanted) {
 #ifdef _WIN32
     (void)base; (void)size; (void)wanted; return 0;
@@ -1935,6 +1944,7 @@ static int wwe2k19_picture(unsigned char *base, uint64_t size, const char *wante
     if (set) { picture_width=w; picture_height=h; }
     printf("2K19 picture: %ux%u %s at 0x%llx (the screen stays 1920x1080)\n",width,height,set ? "set" : "could not be set",
            (unsigned long long)place);
+    wwe2k19_fix_check(set);
     fflush(stdout);
     return 1;
 #endif

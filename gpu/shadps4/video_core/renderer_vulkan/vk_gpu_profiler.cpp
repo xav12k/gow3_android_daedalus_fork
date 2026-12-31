@@ -107,6 +107,11 @@ void GpuProfiler::Collect(u32 which) {
     ++frames;
 }
 
+void GpuProfiler::Final() noexcept {
+    window = {};
+    Print();
+}
+
 void GpuProfiler::Print() {
     const auto now = std::chrono::steady_clock::now();
     if (now - window < std::chrono::seconds(5) || frames == 0) {
