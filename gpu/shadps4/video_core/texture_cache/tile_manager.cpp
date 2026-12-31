@@ -195,20 +195,8 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
     return handle;
 }
 
-// gow3 (Mali GPU detector): what each tiling job works on, so a log names the texture kind.
-static void NoteTiling(const char* what, const ImageInfo& info, u64 tiled_offset, u64 linear_offset) {
-    if (!Gow3GpuTrace::Enabled()) {
-        return;
-    }
-    const bool macro = AmdGpu::IsMacroTiled(info.array_mode);
-    Gow3GpuTrace::Note("%s %ubpp %s mode %u array %u %ux%u mips %u layers %u size %llu tiled@%llx linear@%llx block %d",
-                       what, info.num_bits, macro ? "macro" : "micro", u32(info.tile_mode),
-                       u32(info.array_mode), info.size.width, info.size.height,
-                       info.resources.levels, info.resources.layers,
-                       static_cast<unsigned long long>(info.guest_size),
-                       static_cast<unsigned long long>(tiled_offset),
-                       static_cast<unsigned long long>(linear_offset), int(info.props.is_block));
-}
+// gow3: the Mali build's GPU detector notes each tiling job here; this build has no such detector.
+[[maybe_unused]] static void NoteTiling(const char*, const ImageInfo&, u64, u64) {}
 
 void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                                        const vk::DescriptorBufferInfo& linear,
