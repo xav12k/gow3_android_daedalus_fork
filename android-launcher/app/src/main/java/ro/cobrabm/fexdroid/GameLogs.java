@@ -76,7 +76,7 @@ public final class GameLogs {
         for (String line; (line=report.readLine())!=null;) {
             if (line.startsWith("\"")) {
                 String name=line.substring(1,Math.max(1,line.indexOf('"',1)));
-                left=name.equals("main") ? 40 : name.equals("RenderThread") || name.startsWith("2K23") || name.startsWith("WWE 2K23") ? 14 : 0;
+                left=name.equals("main") ? 40 : name.equals("RenderThread") || name.startsWith("2K23") || name.startsWith("WWE 2K19") ? 14 : 0;
             } else if (line.trim().isEmpty()) left=0;
             if (left<=0 || line.startsWith("  | ") && !line.contains("state=")) continue;
             --left;

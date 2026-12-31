@@ -159,7 +159,7 @@ final class PadBridge {
                 state.getParentFile().mkdirs();
                 try (FileOutputStream out=new FileOutputStream(temp)) { out.write(text.getBytes(StandardCharsets.US_ASCII)); }
                 if (!temp.renameTo(state)) throw new java.io.IOException("Cannot publish controller state");
-            } catch (java.io.IOException ex) { android.util.Log.e("WWE 2K23", "Controller bridge",ex); }
+            } catch (java.io.IOException ex) { android.util.Log.e("WWE 2K19", "Controller bridge",ex); }
         }
     }
     void stop() { writer.interrupt(); }

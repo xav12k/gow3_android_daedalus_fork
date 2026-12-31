@@ -28,7 +28,7 @@ final class TouchControllerOverlay extends View {
         {320,612},{420,614},{860,614},{960,612},{507,105}
     };
     private static final String[] ARROWS={"up","left","right","down"};
-    private static final int GOLD=0xffffc233, NIGHT=0xf20b1020, SOFT=0xffa9b0cc;
+    private static final int GOLD=0xffff2b2b, NIGHT=0xf20b1020, SOFT=0xffcdb8ba;
     // Percent: of all buttons together, of one button, and how much of the design shows.
     private static final int SIZE_LEAST=70, SIZE_MOST=115, OWN_LEAST=60, OWN_MOST=160, STRENGTH_LEAST=30;
     private enum Mode { PLAY, EDIT, STYLE }
@@ -343,7 +343,7 @@ final class TouchControllerOverlay extends View {
     }
     private String say(String text) { return UiText.get(getContext(),text); }
     private void key(Canvas c,float x,float y,float width,String text,boolean strong) {
-        box(c,x,y,x+width,y+44,10,strong ? GOLD : 0xff1b2444,strong ? GOLD : 0x66ffc233,1.5f);
+        box(c,x,y,x+width,y+44,10,strong ? GOLD : 0xff1b2444,strong ? GOLD : 0x66ff2b2b,1.5f);
         words(c,text,x+width/2,y+22,text.length()==1 ? 32 : 19,strong ? 0xff0b1020 : 0xffffffff,Paint.Align.CENTER,true);
     }
     private void drawEditBar(Canvas c) {
@@ -351,7 +351,7 @@ final class TouchControllerOverlay extends View {
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1);
             float left=-offsetX()/scale(),top=-offsetY()/scale();
             for (int i=-60;i<=60;i++) {
-                paint.setColor(i==0 ? 0x90ffc233 : 0x28ffffff);
+                paint.setColor(i==0 ? 0x90ff2b2b : 0x28ffffff);
                 float x=640+i*GRID,y=360+i*GRID;
                 if (x>left && x<1280-left) c.drawLine(x,top,x,720-top,paint);
                 if (y>top && y<720-top) c.drawLine(left,y,1280-left,y,paint);
@@ -380,7 +380,7 @@ final class TouchControllerOverlay extends View {
         words(c,value+" %",LEFT+plus-44.5f,ROW_Y+22,21,0xffffffff,Paint.Align.CENTER,true);
     }
     private void drawStylePanel(Canvas c) {
-        box(c,LEFT,TOP,RIGHT,BOTTOM,20,NIGHT,0x99ffc233,2);
+        box(c,LEFT,TOP,RIGHT,BOTTOM,20,NIGHT,0x99ff2b2b,2);
         words(c,say("CONTROL STYLE"),LEFT+20,TOP+27,25,0xffffffff,Paint.Align.LEFT,true);
         words(c,note!=null ? say(note) : say(style.name),RIGHT-20,TOP+27,17,GOLD,Paint.Align.RIGHT,note==null);
         for (int i=0;i<styles.length;i++) {

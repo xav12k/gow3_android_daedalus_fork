@@ -2,10 +2,10 @@
 <resources>
 
     <style name="Theme.Gow3Launcher" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#FFC233</item>
-        <item name="android:windowBackground">#0B0E1A</item>
-        <item name="android:statusBarColor">#0B0E1A</item>
-        <item name="android:navigationBarColor">#0B0E1A</item>
+        <item name="android:colorAccent">#FF2B2B</item>
+        <item name="android:windowBackground">#0E0A0B</item>
+        <item name="android:statusBarColor">#0E0A0B</item>
+        <item name="android:navigationBarColor">#0E0A0B</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:alertDialogTheme">@style/GameDialog</item>
     </style>

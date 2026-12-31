@@ -30,7 +30,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,14 +66,14 @@ import com.gow3.android.ui.components.soundClick
 import kotlinx.coroutines.delay
 import java.io.File
 
-/** The look of every launcher page: night blue, gold, white. */
+/** The look of every launcher page (WWE 2K19): black, red, white, slanted bars. */
 internal object HomeColors {
-    val night = Color(0xFF0B0E1A)
-    val rail = Color(0xD1090C18)
-    val card = Color(0xDB13182C)
-    val gold = Color(0xFFFFC233)
-    val onGold = Color(0xFF14100A)
-    val soft = Color(0xFFA9B0CC)
+    val night = Color(0xFF0E0A0B)
+    val rail = Color(0xD10D0809)
+    val card = Color(0xDB1E1214)
+    val gold = Color(0xFFFF2B2B)
+    val onGold = Color(0xFFFFFFFF)
+    val soft = Color(0xFFCDB8BA)
     val hairline = Color(0x1AFFFFFF)
 }
 
@@ -107,11 +107,11 @@ internal fun rememberHomeMetrics(width: Dp, height: Dp): HomeMetrics {
 internal fun HomeMetrics.text(design: Float, least: Float = 0f): TextUnit =
     with(LocalDensity.current) { maxOf(of(design), least.dp).toSp() }
 
-/** Cena on the dark gold wall. [dim] is for the pages with text on top. */
+/** AJ Styles on the red cover art, slanted red bars on the left. [dim] is for the pages with text on top. */
 @Composable
 internal fun BoxScope.HomeArt(dim: Boolean) {
     Image(
-        painter = painterResource(R.drawable.wwe2k23_home),
+        painter = painterResource(R.drawable.wwe2k19_home),
         contentDescription = null,
         modifier = Modifier.fillMaxSize(),
         contentScale = ContentScale.Crop,
@@ -120,7 +120,7 @@ internal fun BoxScope.HomeArt(dim: Boolean) {
     if (dim) {
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(0f to Color(0xF50B0E1A), 0.55f to Color(0xED0B0E1A), 1f to Color(0xCC0B0E1A)),
+                Brush.horizontalGradient(0f to Color(0xF50E0A0B), 0.55f to Color(0xED0E0A0B), 1f to Color(0xCC0E0A0B)),
             ),
         )
     }
@@ -129,7 +129,8 @@ internal fun BoxScope.HomeArt(dim: Boolean) {
 /** The side menu, the same on the home screen and on every page. */
 @Composable
 internal fun HomeRail(metrics: HomeMetrics, entries: List<HomeEntry>, active: Int = -1) {
-    val shape = RoundedCornerShape((32 * metrics.tall).dp)
+    // 2K19: the side menu is a slanted red-edged plate, not a rounded one.
+    val shape = CutCornerShape(topEnd = (46 * metrics.tall).dp, bottomStart = (46 * metrics.tall).dp)
     val size = with(LocalDensity.current) { maxOf((15.8f * metrics.tall).dp, 7.6.dp).toSp() }
     val spacing = with(LocalDensity.current) { (1.2f * metrics.tall).dp.toSp() }
     Column(
@@ -139,7 +140,7 @@ internal fun HomeRail(metrics: HomeMetrics, entries: List<HomeEntry>, active: In
             .fillMaxHeight()
             .clip(shape)
             .background(HomeColors.rail)
-            .border(1.dp, HomeColors.gold.copy(alpha = 0.45f), shape),
+            .border(2.dp, HomeColors.gold.copy(alpha = 0.8f), shape),
     ) {
         entries.forEachIndexed { index, entry ->
             val touches = remember { MutableInteractionSource() }
@@ -169,7 +170,7 @@ internal fun HomeRail(metrics: HomeMetrics, entries: List<HomeEntry>, active: In
     }
 }
 
-/** A gold line that fades out to the right. */
+/** A red line that fades out to the right. */
 @Composable
 internal fun GoldLine(modifier: Modifier) {
     Box(modifier.background(Brush.horizontalGradient(0f to HomeColors.gold, 1f to HomeColors.gold.copy(alpha = 0f))))
@@ -177,7 +178,7 @@ internal fun GoldLine(modifier: Modifier) {
 
 private fun clockText(): String = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
 
-/** The home screen: side menu, logo, the big PLAY, Cena on the right. */
+/** The home screen: side menu, the name, the big PLAY, AJ Styles on the right. */
 @Composable
 internal fun HomeStart(ready: Boolean, ini: Map<String, String>, entries: List<HomeEntry>, onStartGame: () -> Unit) {
     val context = LocalContext.current
@@ -197,7 +198,7 @@ internal fun HomeStart(ready: Boolean, ini: Map<String, String>, entries: List<H
         HomeArt(dim = false)
         HomeRail(m, entries)
         Image(
-            painterResource(R.drawable.wwe2k23_logo), null,
+            painterResource(R.drawable.wwe2k19_logo), null,
             Modifier.offset(x = left - m.of(14f), y = down + m.of(93f)).width(m.of(702f)),
             contentScale = ContentScale.FillWidth,
         )
@@ -214,7 +215,7 @@ internal fun HomeStart(ready: Boolean, ini: Map<String, String>, entries: List<H
             val word = stringResource(R.string.wwe_play).uppercase()
             Row {
                 Text(
-                    word, color = if (lit) Color(0xFFFFE7A8) else Color.White, fontFamily = TitleFont,
+                    word, color = if (lit) Color(0xFFFFC9C4) else Color.White, fontFamily = TitleFont,
                     fontSize = m.text(if (word.length > 4) 1000f / word.length else 250f), lineHeight = 1.506.em, maxLines = 1, softWrap = false,
                     modifier = Modifier.paddingFromBaseline(top = m.of(300f)),
                 )
@@ -240,12 +241,12 @@ internal fun HomeStart(ready: Boolean, ini: Map<String, String>, entries: List<H
                     if (option != null) stringResource(option.labelRes) else LaunchParams.valueOf(ini, param)
                 }.joinToString("  ·  ").uppercase()
             } else stringResource(R.string.wwe_missing),
-            color = if (ready) Color(0xFFFFD36B) else Color(0xFFFF8A80), fontSize = m.text(22f, 9f), lineHeight = m.text(26f, 10.5f),
+            color = if (ready) Color(0xFFFFB3AD) else Color(0xFFFF8A80), fontSize = m.text(22f, 9f), lineHeight = m.text(26f, 10.5f),
             fontWeight = FontWeight.ExtraBold, letterSpacing = m.text(if (ready) 3.2f else 0.8f), maxLines = 1,
             modifier = Modifier.at(673f),
         )
         Text(
-            "ANDROID PORT BY SHADOW XAVIER", color = Color(0xFFA9B0DC), fontSize = m.text(18f, 7.5f), lineHeight = m.text(22f, 9f),
+            "ANDROID PORT BY SHADOW XAVIER", color = Color(0xFFCDB8BA), fontSize = m.text(18f, 7.5f), lineHeight = m.text(22f, 9f),
             fontWeight = FontWeight.ExtraBold, letterSpacing = m.text(3.6f), maxLines = 1, modifier = Modifier.at(724f),
         )
         Row(Modifier.at(765f), horizontalArrangement = Arrangement.spacedBy(m.of(13f))) {
@@ -264,7 +265,7 @@ internal fun HomeStart(ready: Boolean, ini: Map<String, String>, entries: List<H
 private fun StatusChip(m: HomeMetrics, label: String, ok: Boolean) {
     val color = if (ok) LauncherColors.ready else Color(0xFFFF4D5E)
     Row(
-        Modifier.clip(RoundedCornerShape(m.of(9f))).background(Color(0xBF05070E)).height(m.of(45f)).padding(horizontal = m.of(20f)),
+        Modifier.clip(CutCornerShape(topStart = m.of(14f), bottomEnd = m.of(14f))).background(Color(0xBF0A0506)).height(m.of(45f)).padding(horizontal = m.of(20f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(m.of(11f)),
     ) {

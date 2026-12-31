@@ -159,6 +159,23 @@ void Scheduler::EndRendering() {
     Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
 }
 
+void Scheduler::RecordOversized(size_t bytes, void* caller) {
+    SyncRecording();
+    direct_mode = true;
+    direct_recordings.fetch_add(1, std::memory_order_relaxed);
+    const u64 count = oversized_records.fetch_add(1, std::memory_order_relaxed) + 1;
+    // Every caller once, then every 100th: one log shows all the places (the detector).
+    static std::mutex mutex;
+    static std::unordered_map<void*, u64> callers;
+    std::scoped_lock lk{mutex};
+    if (callers[caller]++ == 0 || count % 100 == 0) {
+        std::printf("GPU: %zu bytes of command data do not fit a recording block (%zu): recorded directly "
+                    "instead of stopping the game (caller %p, %llu times)\n",
+                    bytes, RecordChunk::Capacity, caller, static_cast<unsigned long long>(count));
+        std::fflush(stdout);
+    }
+}
+
 void Scheduler::TraceDirectRecording(void* caller) {
     static const bool enabled = [] {
         const char* env = std::getenv("GOW3_RECORDER_TRACE");

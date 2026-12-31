@@ -44,7 +44,7 @@ if [[ $(cat "$kept/.version" 2>/dev/null) != "$version" ]]; then
     if [[ -n ${GOW3_NDK:-} ]]; then export BB_NDK=$GOW3_NDK; else bash fetch-ndk.sh; fi
     bash arm64/package-android.sh || { tail -n 40 out/*.log; exit 1; }
     # Marked as another version than the original (section 7 of its licence).
-    echo "modified for WWE 2K23 for Android: tools/android/aot/compiler-patches, not an official release" >> out/android/VERSION
+    echo "modified for WWE 2K19 for Android: tools/android/aot/compiler-patches, not an official release" >> out/android/VERSION
     rm -rf "$kept" && mkdir -p "$kept"
     cp -r out/android/{libbbrecomp.so,bundle,licenses,VERSION} "$kept/"
     cp "$root"/tools/android/aot/compiler-patches/*.patch "$kept/licenses/"

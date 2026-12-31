@@ -683,9 +683,14 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // and the uncapped presets keep their fixed limit.
     const bool fixed_limit = std::getenv("GOW3_FPS_LIMIT") || EmulatorSettings.GetVblankFrequency() == 480;
     const auto current_limit = [&] {
-        const u32 wanted = fixed_limit ? EmulatorSettings.GetFrameLimit()
-                                       : u32(Gow3Graphics::PresentLimit(Gow3Settings::Get().fps_limit.load(),
-                                                                        Gow3Settings::Get().applied_engine_fps.load()));
+        u32 wanted = fixed_limit ? EmulatorSettings.GetFrameLimit()
+                                 : u32(Gow3Graphics::PresentLimit(Gow3Settings::Get().fps_limit.load(),
+                                                                  Gow3Settings::Get().applied_engine_fps.load()));
+        // WWE 2K19: no game code tells the port that a match runs at 30 (that is runtime_wwe2k23.c for 2K23 only).
+        // With frame generation on, the game is held at 30 so that a picture is made between every two: 60 shown.
+        if (Gow3Coarse::extra_wanted && !Gow3Rate::cap.load(std::memory_order_relaxed) && (!wanted || wanted > 31)) {
+            wanted = 30;
+        }
         Gow3Rate::limit.store(wanted, std::memory_order_relaxed);
         // A game that counts with 30 pictures per second runs too fast with more (runtime_wwe2k23.c).
         const u32 cap = Gow3Rate::cap.load(std::memory_order_relaxed);

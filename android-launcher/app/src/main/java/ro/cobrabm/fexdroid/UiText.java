@@ -16,7 +16,7 @@ final class UiText {
         PT.put("Resume game", "Continuar jogo");
         PT.put("Restart game", "Reiniciar jogo");
         PT.put("Unsaved progress is lost", "O progresso não salvo será perdido");
-        PT.put("Restart WWE 2K23?", "Reiniciar WWE 2K23?");
+        PT.put("Restart WWE 2K19?", "Reiniciar WWE 2K19?");
         PT.put("Any unsaved progress will be lost.", "Todo progresso não salvo será perdido.");
         PT.put("Cancel", "Cancelar");
         PT.put("Restart", "Reiniciar");
@@ -54,11 +54,11 @@ final class UiText {
         PT.put("Some game files on this phone are damaged, and the game needs them here.\n\nTo fix it: close the game, open FILES, tap Check PKG, then Repair from PKG.", "Alguns arquivos do jogo neste celular estão danificados, e o jogo precisa deles aqui.\n\nPara corrigir: feche o jogo, abra FILES, toque em Check PKG e depois em Repair from PKG.");
         PT.put("There was no new picture for 30 seconds. You can wait or restart. If it happens again, share the logs.", "Nenhuma imagem nova por 30 segundos. Você pode esperar ou reiniciar. Se acontecer de novo, compartilhe os logs.");
         PT.put("Quit game", "Sair do jogo");
-        PT.put("Quit WWE 2K23?", "Sair de WWE 2K23?");
+        PT.put("Quit WWE 2K19?", "Sair de WWE 2K19?");
         PT.put("Quit", "Sair");
-        PT.put("WWE 2K23 for Android", "WWE 2K23 para Android");
-        PT.put("Restarting WWE 2K23…", "Reiniciando WWE 2K23…");
-        PT.put("Starting WWE 2K23…", "Iniciando WWE 2K23…");
+        PT.put("WWE 2K19 for Android", "WWE 2K19 para Android");
+        PT.put("Restarting WWE 2K19…", "Reiniciando WWE 2K19…");
+        PT.put("Starting WWE 2K19…", "Iniciando WWE 2K19…");
         PT.put("No upscaling", "Sem ampliação");
         PT.put("no FPS limit", "sem limite de FPS");
         PT.put(" FPS limit", " FPS de limite");
@@ -125,7 +125,7 @@ final class UiText {
                 return entry.getValue().toUpperCase(new Locale("pt", "BR"));
         }
         // Dynamic subtitles retain their numbers and version identifiers.
-        for (String key : new String[]{"WWE 2K23 for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: "})
+        for (String key : new String[]{"WWE 2K19 for Android", "No upscaling", "no FPS limit", " FPS limit", "Sharpness: "})
             text = text.replace(key, PT.get(key));
         return text;
     }

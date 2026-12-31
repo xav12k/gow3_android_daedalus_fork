@@ -17,17 +17,17 @@ final class ControlStyle {
     static final int TRIANGLE=0, CIRCLE=1, CROSS=2, SQUARE=3;
     private static final int WHITE=0xfff2f2f2;
 
-    /** The first one is what a new player gets. */
+    /** The first one is what a new player gets (WWE 2K19: Red Corner, slanted keys). */
     static ControlStyle[] all() {
         return new ControlStyle[]{
-            new ControlStyle("darkgold","Dark Gold",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xffffc233),
+            new ControlStyle("red","Red Corner",Shape.DIAMOND,Pad.KEYS).body(0xf0e3202c,0xf07c0710,0xffff8a8a,2.5f).ink(0xffffffff).accent(0xffff2d3b)
+                .press(0xffff8087).slant().title(),
+            new ControlStyle("darkred","Dark Red",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xffff2b2b),
             new ControlStyle("dark","Dark Purple",Shape.ROUND,Pad.BOARD).body(0xdd0c0c0f,0xdd0c0c0f,0xff3a3a42,3).ink(WHITE).accent(0xff9a4dff),
             new ControlStyle("gold","Gold Edition",Shape.ROUND,Pad.CROSS).body(0xfff9d878,0xffb07a1c,0xffffeeb0,2.5f).ink(0xff1c1405).accent(0xffffc233)
                 .press(0xfffff3c4).title(),
             new ControlStyle("champion","Championship",Shape.OCTAGON,Pad.BOARD).body(0xf01d1a18,0xf0070606,0xffe2ad3b,5).ink(0xffffd97a).accent(0xffe2ad3b)
                 .press(0xff6b4a10).studs().title(),
-            new ControlStyle("red","Red Corner",Shape.DIAMOND,Pad.KEYS).body(0xf0e3202c,0xf07c0710,0xffff8a8a,2.5f).ink(0xffffffff).accent(0xffff2d3b)
-                .press(0xffff8087).slant().title(),
             new ControlStyle("blue","Blue Corner",Shape.TILE,Pad.KEYS).body(0xf01f6fe8,0xf0072468,0xff9cc8ff,2.5f).ink(0xffffffff).accent(0xff3f97ff)
                 .press(0xff8cc0ff).slant().title(),
             new ControlStyle("neon","Arena Neon",Shape.ROUND,Pad.CROSS).body(0xb0060812,0xb0060812,0xff35e0ff,3).accent(0xffff3fd0)

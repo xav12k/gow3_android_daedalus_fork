@@ -203,14 +203,14 @@ internal class GameFolderManager(private val activity: Activity) {
         val panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(22), dp(24), dp(24))
-            background = roundedBackground(0xff12172c.toInt(), 0xffffc233.toInt(), 18)
+            background = roundedBackground(0xff12172c.toInt(), 0xffff2b2b.toInt(), 18)
         }
         val eyebrow = TextView(activity).apply {
             text = if (isUpdate) activity.getString(R.string.folder_eyebrow_update)
             else activity.getString(R.string.folder_eyebrow_game)
             textSize = 11f
             letterSpacing = 0.18f
-            setTextColor(0xffffc233.toInt())
+            setTextColor(0xffff2b2b.toInt())
         }
         val title = TextView(activity).apply {
             text = if (isUpdate) activity.getString(R.string.folder_title_update)
@@ -228,7 +228,7 @@ internal class GameFolderManager(private val activity: Activity) {
                 activity.getString(R.string.folder_message_game) +
                     (if (current != null) activity.getString(R.string.folder_current_selection_fmt, current) else "")
             textSize = 14f
-            setTextColor(0xffa9b0cc.toInt())
+            setTextColor(0xffcdb8ba.toInt())
             setLineSpacing(0f, 1.15f)
             setPadding(0, dp(12), 0, dp(20))
         }
@@ -239,8 +239,8 @@ internal class GameFolderManager(private val activity: Activity) {
             textSize = 13f
             letterSpacing = 0.08f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xff14100a.toInt())
-            background = roundedBackground(0xffffc233.toInt(), 0xffffc233.toInt(), 10)
+            setTextColor(0xffffffff.toInt())
+            background = roundedBackground(0xffff2b2b.toInt(), 0xffff2b2b.toInt(), 10)
             setPadding(0, dp(15), 0, dp(15))
             isFocusable = true
         }

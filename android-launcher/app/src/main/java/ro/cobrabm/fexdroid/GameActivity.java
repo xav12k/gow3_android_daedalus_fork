@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** WWE 2K23-only Android player. Keeps the game surface alive beneath its sliding drawer. */
+/** WWE 2K19-only Android player. Keeps the game surface alive beneath its sliding drawer. */
 public final class GameActivity extends Activity {
     /** The app's files (application id com.gow3.android), its Linux rootfs and gow3port runtime.
      *  Rootfs programs are launched through the in-tree loader when their PT_INTERP slot cannot
@@ -110,7 +110,7 @@ public final class GameActivity extends Activity {
         immersive();
     }
 
-    private boolean bionicRuntime() { return "com.wwe2k23.volvisionmods".equals(getPackageName()); }
+    private boolean bionicRuntime() { return "com.wwe2k19.volvisionmods".equals(getPackageName()); }
 
     private boolean runtimeReady;
 
@@ -129,7 +129,7 @@ public final class GameActivity extends Activity {
             try {
                 boolean installed=RuntimeInstaller.ensure(GameActivity.this, new File(FILES),
                     message -> main.post(() -> status.setText(UiText.get(GameActivity.this, message))));
-                android.util.Log.i("WWE 2K23","runtime installed="+installed);
+                android.util.Log.i("WWE 2K19","runtime installed="+installed);
                 main.post(() -> {
                     startingX=false;
                     if (destroyed) return;
@@ -212,7 +212,7 @@ public final class GameActivity extends Activity {
                 XInput.button(1,false);
             return true;
         });
-        status=text("Starting WWE 2K23…",18,0xffffc233); status.setGravity(Gravity.CENTER);
+        status=text("Starting WWE 2K19…",18,0xffff2b2b); status.setGravity(Gravity.CENTER);
         screen.addView(status,frame(-1,-1,Gravity.CENTER));
         status.setClickable(false);
         screen.addView(translation=translationScreen(),frame(-1,-1,Gravity.CENTER));
@@ -222,7 +222,7 @@ public final class GameActivity extends Activity {
         screen.addView(controllerOverlay,frame(-1,-1,Gravity.CENTER));
 
         handle=new View(this);
-        GradientDrawable grip=new GradientDrawable(); grip.setColor(0x99ffc233); grip.setCornerRadius(dp(4));
+        GradientDrawable grip=new GradientDrawable(); grip.setColor(0x99ff2b2b); grip.setCornerRadius(dp(4));
         handle.setBackground(grip); handle.setContentDescription("Open game menu");
         screen.addView(handle,frame(dp(4),dp(44),Gravity.LEFT|Gravity.CENTER_VERTICAL));
         handle.setOnClickListener(v -> openDrawer());
@@ -237,7 +237,7 @@ public final class GameActivity extends Activity {
             new int[]{0xff141a32,0xff0a0d18});
         float round=dp(22);
         panel.setCornerRadii(new float[]{0,0,round,round,round,round,0,0});
-        panel.setStroke(dp(1),0x73ffc233);
+        panel.setStroke(dp(1),0x73ff2b2b);
         drawer.setBackground(panel);
         drawer.setElevation(dp(16)); drawer.setVisibility(View.GONE);
         drawerItems=new LinearLayout(this); drawerItems.setOrientation(LinearLayout.VERTICAL);
@@ -248,12 +248,12 @@ public final class GameActivity extends Activity {
         drawer.addView(drawerScroll,new LinearLayout.LayoutParams(-1,0,1));
 
         android.widget.ImageView logo=new android.widget.ImageView(this);
-        logo.setImageResource(com.gow3.android.R.drawable.wwe2k23_logo);
+        logo.setImageResource(com.gow3.android.R.drawable.wwe2k19_logo);
         logo.setAdjustViewBounds(true);
         LinearLayout.LayoutParams logoAt=new LinearLayout.LayoutParams(dp(180),-2); logoAt.leftMargin=dp(8);
         drawerItems.addView(logo,logoAt);
         View line=new View(this);
-        line.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffffc233,0x00ffc233}));
+        line.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xffff2b2b,0x00ff2b2b}));
         LinearLayout.LayoutParams lineAt=new LinearLayout.LayoutParams(-1,dp(3));
         lineAt.leftMargin=dp(10); lineAt.topMargin=dp(12);
         drawerItems.addView(line,lineAt);
@@ -274,7 +274,7 @@ public final class GameActivity extends Activity {
         });
          */
         menuItem("ic_refresh","Restart game","Unsaved progress is lost",() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Restart WWE 2K23?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
+            .setTitle(UiText.get(this, "Restart WWE 2K19?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Restart"),(dialog,which) -> restartGame()).show());
 
         section("Graphics");
@@ -324,7 +324,7 @@ public final class GameActivity extends Activity {
         });
 
         menuItem("ic_exit","Quit game",null,() -> new AlertDialog.Builder(this)
-            .setTitle(UiText.get(this, "Quit WWE 2K23?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
+            .setTitle(UiText.get(this, "Quit WWE 2K19?")).setMessage(UiText.get(this, "Any unsaved progress will be lost."))
             .setNegativeButton(UiText.get(this, "Cancel"),null).setPositiveButton(UiText.get(this, "Quit"),(dialog,which) -> finish()).show());
 
         // The version, pinned under the scrolling menu.
@@ -335,8 +335,8 @@ public final class GameActivity extends Activity {
         drawer.addView(rule,new LinearLayout.LayoutParams(-1,dp(1)));
         LinearLayout foot=new LinearLayout(this); foot.setGravity(Gravity.CENTER_VERTICAL);
         foot.setPadding(dp(24),dp(8),dp(20),dp(12));
-        foot.addView(text(getString(com.gow3.android.R.string.app_name)+version,11,0xffa9b0cc),new LinearLayout.LayoutParams(0,-2,1));
-        foot.addView(text("Swipe left or press A to return",11,0xffa9b0cc));
+        foot.addView(text(getString(com.gow3.android.R.string.app_name)+version,11,0xffcdb8ba),new LinearLayout.LayoutParams(0,-2,1));
+        foot.addView(text("Swipe left or press A to return",11,0xffcdb8ba));
         drawer.addView(foot,new LinearLayout.LayoutParams(-1,-2));
         screen.addView(drawer,frame(dp(340),-1,Gravity.LEFT));
         setContentView(screen);
@@ -352,7 +352,7 @@ public final class GameActivity extends Activity {
     }
     private void restartGame() {
         closedFromOutside=false;
-        closeDrawer(); showTranslation(false); status.setText(UiText.get(this, "Restarting WWE 2K23…")); status.setVisibility(View.VISIBLE);
+        closeDrawer(); showTranslation(false); status.setText(UiText.get(this, "Restarting WWE 2K19…")); status.setVisibility(View.VISIBLE);
         if (!runtimeReady) { startPending(); return; }
         worker.execute(() -> { stopGame(); startGame(); });
     }
@@ -360,7 +360,7 @@ public final class GameActivity extends Activity {
     /** A small gold heading above a group of menu rows. */
     private String stickText() { return controllerOverlay.floatingStick() ? "Starts where your thumb lands" : "Stays in its place"; }
     private void section(String name) {
-        TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffffc233);
+        TextView t=text(name.toUpperCase(java.util.Locale.ROOT),11,0xffff2b2b);
         t.setLetterSpacing(0.15f); t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(10),dp(16),0,dp(6));
         drawerItems.addView(t,new LinearLayout.LayoutParams(-1,-2));
@@ -374,9 +374,9 @@ public final class GameActivity extends Activity {
         row.setFocusable(true); row.setClickable(true); row.setTag(action); row.setSoundEffectsEnabled(false);
         row.setOnClickListener(v -> { UiSound.tap(this); ((Runnable)row.getTag()).run(); });
         android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
-        GradientDrawable lit=new GradientDrawable(); lit.setColor(0x29ffc233); lit.setCornerRadius(dp(10));
-        lit.setStroke(dp(1),0xffffc233);
-        GradientDrawable pressed=new GradientDrawable(); pressed.setColor(0x4dffc233); pressed.setCornerRadius(dp(10));
+        GradientDrawable lit=new GradientDrawable(); lit.setColor(0x29ff2b2b); lit.setCornerRadius(dp(10));
+        lit.setStroke(dp(1),0xffff2b2b);
+        GradientDrawable pressed=new GradientDrawable(); pressed.setColor(0x4dff2b2b); pressed.setCornerRadius(dp(10));
         states.addState(new int[]{android.R.attr.state_pressed},pressed);
         states.addState(new int[]{android.R.attr.state_focused},lit);
         states.addState(new int[]{},new android.graphics.drawable.ColorDrawable(0));
@@ -392,7 +392,7 @@ public final class GameActivity extends Activity {
         TextView name=text(title,15,0xffffffff); name.setTypeface(Typeface.DEFAULT_BOLD);
         texts.addView(name);
         if (detail!=null) {
-            TextView second=text(detail,12,0xffa9b0cc); second.setTag("detail");
+            TextView second=text(detail,12,0xffcdb8ba); second.setTag("detail");
             texts.addView(second);
         }
         row.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
@@ -614,13 +614,13 @@ public final class GameActivity extends Activity {
             if (!new File(ROOT,"usr/bin/Xvfb").canExecute() ||
                     !new File(BASE,"arm64/bin/gow3-probe").canExecute() ||
                     !new File(BASE,"run-gow3.sh").isFile())
-                throw new java.io.IOException("The WWE 2K23 runtime is missing. Install the runtime bundle.");
+                throw new java.io.IOException("The WWE 2K19 runtime is missing. Install the runtime bundle.");
             new File(FILES,"home/gow3port").mkdirs();
             try (PrintWriter passwd=new PrintWriter(new File(ROOT,"etc/passwd"));
                  PrintWriter group=new PrintWriter(new File(ROOT,"etc/group"))) {
                 int uid=android.os.Process.myUid();
                 passwd.println("root:x:0:0:root:/root:/bin/sh");
-                passwd.println("user:x:"+uid+":"+uid+":WWE 2K23:"+FILES+"/home/gow3port:"+ROOT+"/bin/sh");
+                passwd.println("user:x:"+uid+":"+uid+":WWE 2K19:"+FILES+"/home/gow3port:"+ROOT+"/bin/sh");
                 group.println("root:x:0:"); group.println("user:x:"+uid+":");
             }
             new File(ROOT,"tmp/.X0-lock").delete(); new File(ROOT,"tmp/.X11-unix/X0").delete();
@@ -636,7 +636,7 @@ public final class GameActivity extends Activity {
             {
                 String line;
                 while ((line=r.readLine())!=null && !destroyed) {
-                    android.util.Log.i("WWE 2K23-X11",line);
+                    android.util.Log.i("WWE 2K19-X11",line);
                     Matcher m=ready.matcher(line);
                     if (m.find()) {
                         shmid=Integer.parseInt(m.group(1));
@@ -654,7 +654,7 @@ public final class GameActivity extends Activity {
     private void attach(SurfaceHolder holder) {
         if (destroyed || !holder.getSurface().isValid()) return;
         String result=DisplayBridge.start(holder.getSurface(),ROOT+"/tmp/.fxshm/sock",shmid,60,ROOT+"/tmp/fxpresent.sock");
-        android.util.Log.i("WWE 2K23",result);
+        android.util.Log.i("WWE 2K19",result);
         if (!result.startsWith("bridge running:")) { error(result); return; }
         XInput.connect(0);
         if (!displayOnly && game==null) worker.execute(() -> startGame());
@@ -688,10 +688,10 @@ public final class GameActivity extends Activity {
                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE},REQUEST_STORAGE);
             return;
         }
-        status.setText(UiText.get(this, change ? "Choose the WWE 2K23 game folder." :
-            "Choose your WWE 2K23 game folder (the folder with eboot.bin)."));
+        status.setText(UiText.get(this, change ? "Choose the WWE 2K19 game folder." :
+            "Choose your WWE 2K19 game folder (the folder with eboot.bin)."));
         status.setVisibility(View.VISIBLE);
-        new AlertDialog.Builder(this).setTitle(UiText.get(this, "WWE 2K23 game folder"))
+        new AlertDialog.Builder(this).setTitle(UiText.get(this, "WWE 2K19 game folder"))
             .setMessage(UiText.get(this, "Select the extracted game folder (the one that contains eboot.bin) or the folder "
                 +"that holds it, in your phone's storage."+(gameDir!=null ? "\n\nCurrent: "+gameDir : "")))
             .setPositiveButton(UiText.get(this, "Choose folder"),(d,w) -> {
@@ -707,7 +707,7 @@ public final class GameActivity extends Activity {
         if (code!=REQUEST_STORAGE) return;
         if (results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) {
             if (hasGame()) startPending(); else askGameFolder(false);
-        } else error("WWE 2K23 needs storage access to read the game folder.");
+        } else error("WWE 2K19 needs storage access to read the game folder.");
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
@@ -717,7 +717,7 @@ public final class GameActivity extends Activity {
         if (dir!=null && !isGame(dir))
             dir=onlyGameIn(dir);
         if (!isGame(dir)) {
-            new AlertDialog.Builder(this).setTitle(UiText.get(this, "Not a WWE 2K23 folder"))
+            new AlertDialog.Builder(this).setTitle(UiText.get(this, "Not a WWE 2K19 folder"))
                 .setMessage(UiText.get(this, (dir==null ? "That location" : dir.getPath())+" has no eboot.bin."))
                 .setPositiveButton(UiText.get(this, "Choose again"),(d,w) -> askGameFolder(gameDir!=null)).show();
             return;
@@ -725,7 +725,7 @@ public final class GameActivity extends Activity {
         boolean changed=gameDir!=null && !gameDir.equals(dir.getPath());
         gameDir=dir.getPath();
         getSharedPreferences("gow3",MODE_PRIVATE).edit().putString("game_dir",gameDir).apply();
-        status.setText(UiText.get(this, "Starting WWE 2K23…"));
+        status.setText(UiText.get(this, "Starting WWE 2K19…"));
         if (changed && game!=null) restartGame(); else startPending();
     }
     /** A storage folder of the picker (tree document "primary:Path" or "XXXX-XXXX:Path") as a path. */
@@ -765,7 +765,7 @@ public final class GameActivity extends Activity {
                 String title=r.readLine(), initial=r.readLine();
                 request.delete();
                 showIme(Math.max(1,max),title==null ? "" : title,initial==null ? "" : initial);
-            } catch (Exception ex) { android.util.Log.e("WWE 2K23","text request: "+ex); request.delete(); }
+            } catch (Exception ex) { android.util.Log.e("WWE 2K19","text request: "+ex); request.delete(); }
         }
         main.postDelayed(this::pollIme,250);
     }
@@ -811,8 +811,8 @@ public final class GameActivity extends Activity {
         File temporary=new File(BASE,"ime.request.result.tmp"), result=new File(BASE,"ime.request.result");
         try (java.io.Writer w=new java.io.OutputStreamWriter(new java.io.FileOutputStream(temporary),"UTF-8")) {
             w.write((ok ? "ok" : "cancel")+"\n"+value.replace('\n',' ')+"\n");
-        } catch (Exception ex) { android.util.Log.e("WWE 2K23","text answer: "+ex); return; }
-        if (!temporary.renameTo(result)) android.util.Log.e("WWE 2K23","text answer: rename failed");
+        } catch (Exception ex) { android.util.Log.e("WWE 2K19","text answer: "+ex); return; }
+        if (!temporary.renameTo(result)) android.util.Log.e("WWE 2K19","text answer: rename failed");
     }
     /** The last value of a gow3.ini setting (as run-gow3.sh reads it), or null. */
     private String setting(String key) {
@@ -878,7 +878,7 @@ public final class GameActivity extends Activity {
                     // interrupted then, after the next game started. Only the current game's errors show.
                     if (!destroyed && game==launched) error(ex.toString());
                 }
-            },"WWE 2K23-log"); log.setDaemon(true); log.start();
+            },"WWE 2K19-log"); log.setDaemon(true); log.start();
         } catch (Exception ex) { error(ex.toString()); }
     }
     /** The first start with ahead-of-time code: "<percent>" or "<percent> <minutes left>" from scripts/native_code.py. */
@@ -900,7 +900,7 @@ public final class GameActivity extends Activity {
             }
             showTranslation(!ready);
             if (!drawerOpen) controllerOverlay.setVisibility(controllerEnabled() && !translating ? View.VISIBLE : View.GONE);
-            if (ready) { status.setText(UiText.get(this, "Starting WWE 2K23…")); status.setVisibility(View.VISIBLE); }
+            if (ready) { status.setText(UiText.get(this, "Starting WWE 2K19…")); status.setVisibility(View.VISIBLE); }
         });
     }
     /** "<done> <all>": one percent is three parts and can take minutes. */
@@ -927,18 +927,18 @@ public final class GameActivity extends Activity {
         box.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff141a32,0xff070a14}));
         box.setPadding(dp(32),dp(12),dp(32),dp(12)); box.setVisibility(View.GONE);
         TextView title=text("Translating the game for your phone",18,0xffffffff);
-        translationPercent=text("0 %",56,0xffffc233);
+        translationPercent=text("0 %",56,0xffff2b2b);
         try {
             Typeface anton=getResources().getFont(com.gow3.android.R.font.anton);
             title.setTypeface(anton); translationPercent.setTypeface(anton);
         } catch (RuntimeException e) { /* the font of the phone */ }
         translationBar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         translationBar.setMax(100);
-        translationBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffffc233));
+        translationBar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffff2b2b));
         translationBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff8fa0d0));
         translationLeft=text("",16,0xffffffff);
-        translationClock=text("",14,0xffa9b0cc);
-        TextView hint=text("Only needed once. You can use another app or turn the screen off.\nNo time now? Close the app: the finished parts stay, and the next start goes on from here.\nTo play now, turn Ahead-of-time code off in the settings.",13,0xffa9b0cc);
+        translationClock=text("",14,0xffcdb8ba);
+        TextView hint=text("Only needed once. You can use another app or turn the screen off.\nNo time now? Close the app: the finished parts stay, and the next start goes on from here.\nTo play now, turn Ahead-of-time code off in the settings.",13,0xffcdb8ba);
         for (TextView t : new TextView[]{title,translationPercent,translationLeft,translationClock,hint}) t.setGravity(Gravity.CENTER);
         hint.setPadding(0,dp(14),0,0);
         box.addView(title); box.addView(translationPercent);
@@ -1021,7 +1021,7 @@ public final class GameActivity extends Activity {
     }
     private void error(String message) {
         hadError=true;
-        android.util.Log.e("WWE 2K23",message);
+        android.util.Log.e("WWE 2K19",message);
         main.post(() -> { if (!destroyed) { showTranslation(false); status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
     }
     private void stopGame() {

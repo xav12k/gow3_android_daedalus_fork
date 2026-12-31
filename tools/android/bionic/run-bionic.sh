@@ -42,7 +42,7 @@ export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_READBACK_LINEAR=1
 export GOW3_COPY_GPU_BUFFERS=1
-# Phones with less than 14 GB: a match of WWE 2K23 filled an 8 GB phone, which then swapped all the time (1 FPS)
+# Phones with less than 14 GB: a match of WWE 2K19 filled an 8 GB phone, which then swapped all the time (1 FPS)
 # and closed the app. Uploads give their memory back at once, idle threads get small lookup tables, and the
 # graphics memory of the game lives in a file (src/runtime_memory.c).
 if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 14000000 ]; then
@@ -53,13 +53,13 @@ if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 1
  [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 9000000 ] || export GOW3_REUSE_BUFFERS=${GOW3_REUSE_BUFFERS:-0}
 fi
 echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
-# Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
+# Speed measurements in the log, as long as matches of WWE 2K19 do not run well.
 export GOW3_FRAME_STATS=${GOW3_FRAME_STATS:-1}
 # In a match the phone tries new speed-ups one after the other and keeps the fastest set (gow3_speed_test.h).
 # 14: those that were faster in the first test (2026-12-25) are always on; 64: sharper textures (GOW3_MIP_BIAS). 512: the
 # command thread rests while it waits (gow3_labels.h; until 2026-12-26 it did not really rest and only made heat). Not 1024: 10 % slower in 16 turns (2026-12-26).
 export GOW3_SPEED_TEST=${GOW3_SPEED_TEST:-1} GOW3_TUNE=${GOW3_TUNE:-590}
-# WWE 2K23 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
+# WWE 2K19 draws at the size of the setting from the start (src/runtime_wwe2k23.c).
 if [ -z "${GOW3_GAME_RES:-}" ]; then
  case "$(setting render_resolution)" in
   240p|360p|640x360) GOW3_GAME_RES=640x360 ;; 424p|752x424) GOW3_GAME_RES=704x396 ;; 480p|854x480) GOW3_GAME_RES=832x468 ;;
@@ -119,7 +119,7 @@ fi
 export GOW3_POWER_HINT_TRYING="$out/power-hint.trying"
 if [ "$(setting power_hint)" = 0 ]; then rm -f "$GOW3_POWER_HINT_TRYING"; echo "Power hints: off in the settings"
 elif [ -e "$GOW3_POWER_HINT_TRYING" ]; then echo "Power hints: left out, the game ended with them the last time"; GOW3_POWER_HINT=0; fi
-# WWE 2K23 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
+# WWE 2K19 loads its matches with its own 30 FPS mode when no more is wanted; whether that works on this phone stands here.
 export GOW3_RATE_STATE=${GOW3_RATE_STATE-$out/match-rate-1.state}
 export GOW3_SIZE_STATE=${GOW3_SIZE_STATE-$out/picture-size.state}
 # GOW3_GAME_DIR: the game's folder (eboot.bin, sce_module, sce_sys). Default: gow3port/game.
@@ -183,7 +183,7 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
     --patches-config "${GOW3_PATCHES_CONFIG:-$base/patches.json}"
 
 
-# Two threads for the drawing (gow3_two_threads.h), off: at the 30 FPS of WWE 2K23 they only cost memory and heat
+# Two threads for the drawing (gow3_two_threads.h), off: at the 30 FPS of WWE 2K19 they only cost memory and heat
 # (test of 2026-12-25). GOW3_TRY_TWO_THREADS=1 tries them in every match, as long as the game does not stop with
 # them. A new version of the app tries them again.
 two_threads="$out/two-threads"

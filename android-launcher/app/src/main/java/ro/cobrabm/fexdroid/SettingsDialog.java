@@ -99,7 +99,7 @@ final class SettingsDialog {
                 int eq=line.indexOf('=');
                 if (eq>0 && !line.startsWith("#")) values.put(line.substring(0,eq).trim(),line.substring(eq+1).trim());
             }
-        } catch (Exception ex) { android.util.Log.e("WWE 2K23","settings: "+ex); }
+        } catch (Exception ex) { android.util.Log.e("WWE 2K19","settings: "+ex); }
     }
     /** Changed keys replace their lines; new keys are appended. Written whole, then renamed. */
     private boolean save(Map<String,String> changed) {
@@ -115,13 +115,13 @@ final class SettingsDialog {
         File temporary=new File(file.getPath()+".tmp");
         try (Writer w=new OutputStreamWriter(new FileOutputStream(temporary),"UTF-8")) {
             for (String line:out) w.write(line+"\n");
-        } catch (Exception ex) { android.util.Log.e("WWE 2K23","settings: "+ex); return false; }
+        } catch (Exception ex) { android.util.Log.e("WWE 2K19","settings: "+ex); return false; }
         return temporary.renameTo(file);
     }
 
     private TextView heading(LinearLayout box,String title) {
         TextView t=new TextView(look); t.setText(UiText.get(activity, title)); t.setTextSize(15);
-        t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); t.setPadding(0,dp(14),0,dp(4)); t.setTextColor(0xffffc233);
+        t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); t.setPadding(0,dp(14),0,dp(4)); t.setTextColor(0xffff2b2b);
         box.addView(t); return t;
     }
     private Switch toggle(LinearLayout box,String title,boolean on) {
@@ -355,7 +355,7 @@ final class SettingsDialog {
             box.addView(note);
         }
         TextView restartNote=new TextView(look); restartNote.setTextSize(13); restartNote.setAlpha(0.7f);
-        restartNote.setText(UiText.get(activity, "For WWE 2K23 1.09 offline play. They switch at once, while you play."));
+        restartNote.setText(UiText.get(activity, "For offline play. They switch at once, while you play."));
         restartNote.setPadding(0,dp(8),0,0);
         box.addView(restartNote);
         ScrollView scroll=new ScrollView(look); scroll.addView(box);
@@ -377,7 +377,7 @@ final class SettingsDialog {
         File temporary=new File(state.getPath()+".tmp");
         try (Writer w=new OutputStreamWriter(new FileOutputStream(temporary),"UTF-8")) {
             w.write((health ? "1" : "0")+(items ? "1" : "0")+"\n");
-        } catch (Exception ex) { android.util.Log.e("WWE 2K23","cheats: "+ex); return false; }
+        } catch (Exception ex) { android.util.Log.e("WWE 2K19","cheats: "+ex); return false; }
         return temporary.renameTo(state);
     }
      */

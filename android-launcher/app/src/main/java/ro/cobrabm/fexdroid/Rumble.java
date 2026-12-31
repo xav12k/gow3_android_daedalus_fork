@@ -49,7 +49,7 @@ final class Rumble {
     void start() {
         if (running) return;
         running=true;
-        Thread thread=new Thread(this::run,"WWE 2K23-rumble"); thread.setDaemon(true); thread.start();
+        Thread thread=new Thread(this::run,"WWE 2K19-rumble"); thread.setDaemon(true); thread.start();
     }
     void stop() {
         running=false; quiet(true);
@@ -68,7 +68,7 @@ final class Rumble {
                     if (n>=2 && running) { n-=n%2; play(motors[n-2]&255,motors[n-1]&255); } // the newest counts
                 }
             }
-        } catch (Exception ex) { android.util.Log.w("WWE 2K23","No vibration",ex); }
+        } catch (Exception ex) { android.util.Log.w("WWE 2K19","No vibration",ex); }
         pipe=null;
     }
 
@@ -98,7 +98,7 @@ final class Rumble {
     private static void shake(Vibrator v,int strength,int ms) {
         try {
             v.vibrate(VibrationEffect.createOneShot(ms,v.hasAmplitudeControl() ? strength : VibrationEffect.DEFAULT_AMPLITUDE),GAME);
-        } catch (RuntimeException ex) { android.util.Log.w("WWE 2K23","Vibration refused",ex); }
+        } catch (RuntimeException ex) { android.util.Log.w("WWE 2K19","Vibration refused",ex); }
     }
     @SuppressWarnings("deprecation") // the managers of Android 12 give the same ones
     private Vibrator vibrator() {

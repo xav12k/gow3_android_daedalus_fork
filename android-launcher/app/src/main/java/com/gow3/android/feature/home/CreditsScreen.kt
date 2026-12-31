@@ -95,12 +95,12 @@ internal fun CreditsScreen(onDone: () -> Unit) {
         val m = rememberHomeMetrics(maxWidth, maxHeight)
         val left = maxOf(m.of(110f), m.safeStart + 24.dp)
         Image(
-            painterResource(R.drawable.wwe2k23_credits), null, Modifier.fillMaxSize(),
+            painterResource(R.drawable.wwe2k19_credits), null, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, alignment = Alignment.TopEnd,
         )
         Box(
             Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(0f to Color(0x8C0B0E1A), 0.4f to Color(0x590B0E1A), 0.58f to Color(0x000B0E1A)),
+                Brush.horizontalGradient(0f to Color(0x8C0E0A0B), 0.4f to Color(0x590E0A0B), 0.58f to Color(0x000E0A0B)),
             ),
         )
         Column(

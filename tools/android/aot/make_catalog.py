@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The places of WWE 2K23 where src/runtime_wwe2k23.c looks at or changes the running game, for the compiler that translates the game's
+"""The places of WWE 2K19 where src/runtime_wwe2k23.c looks at or changes the running game, for the compiler that translates the game's
 code ahead of time on the phone: such code can only be hooked and changed where it was built for it. Written from the numbers in that
 source, so that both always agree. Holds addresses and our own four-byte distances, nothing of the game.
 usage: make_catalog.py [<file>]

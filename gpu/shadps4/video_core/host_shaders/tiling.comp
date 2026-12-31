@@ -419,16 +419,29 @@ uint GetMipLevel(inout uint texel) {
     while (texel >= mip_size && mip < info.num_mips) {
         texel -= mip_size;
         ++mip;
-        mip_size = info.mips[mip].size / BYTES_PER_PIXEL;
+        // gow3 (Mali): never read past mips[15] of the uniform block.
+        mip_size = mip < info.num_mips && mip < 16 ? info.mips[mip].size / BYTES_PER_PIXEL : 0;
     }
     return mip;
 }
 
 void main() {
     uint texel = gl_GlobalInvocationID.x;
+    // gow3 (Mali): Adreno forgives a read or write past the end of a buffer, PanVK can stop the
+    // chip ("device lost"). Texels past the last mip (padding) and addresses past the end of
+    // the tiled surface are skipped; a detiled texel with no source becomes 0.
+    if (texel >= uint(linear_data.length())) {
+        return;
+    }
     uint mip = GetMipLevel(texel);
+    if (mip >= info.num_mips || mip >= 16) {
+        return;
+    }
     uint pitch = info.mips[mip].pitch;
     uint height = info.mips[mip].height;
+    if (pitch == 0 || height == 0) {
+        return;
+    }
     uint tiled_offset = info.mips[mip].offset;
     uint x = texel % pitch;
     uint y = (texel / pitch) % height;
@@ -440,9 +453,13 @@ void main() {
     tiled_offset += ComputeSurfaceAddrFromCoordMicroTiled(x, y, slice, pitch, height, 0);
 #endif
 
+    const uint tiled_index = tiled_offset / BYTES_PER_PIXEL;
+    const bool in_range = tiled_index < uint(tiled_data.length());
     if (IS_TILER != 0) {
-        tiled_data[tiled_offset / BYTES_PER_PIXEL] = linear_data[gl_GlobalInvocationID.x];
+        if (in_range) {
+            tiled_data[tiled_index] = linear_data[gl_GlobalInvocationID.x];
+        }
     } else {
-        linear_data[gl_GlobalInvocationID.x] = tiled_data[tiled_offset / BYTES_PER_PIXEL];
+        linear_data[gl_GlobalInvocationID.x] = in_range ? tiled_data[tiled_index] : BLOCK_TYPE(0);
     }
 }

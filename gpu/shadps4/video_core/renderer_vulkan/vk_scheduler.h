@@ -792,15 +792,27 @@ public:
 
     /// Makes room for `bytes` of RecordData() plus the command that uses them in the current
     /// chunk: data and command must share a chunk, which is recycled once executed.
-    void ReserveRecordData(size_t bytes) {
+    /// gow3 (WWE 2K19 "Game stopped (23)"): data larger than a chunk (a texture with very many
+    /// copy regions, a huge descriptor update) stopped the game here with an assertion. Such a
+    /// command is now recorded directly on this thread, as CommandBuffer() does: everything
+    /// recorded before it is waited for, then the data is used where it is. Returns false then.
+    bool ReserveRecordData(size_t bytes) {
         if (!IsRecordingDeferred()) {
-            return;
+            return false;
         }
-        ASSERT(bytes + 1024 <= RecordChunk::Capacity);
+        if (bytes + 1024 > RecordChunk::Capacity) {
+            RecordOversized(bytes, __builtin_return_address(0));
+            return false;
+        }
         if (RecordChunk::Capacity - CurrentChunk().Size() < bytes + 1024) {
             RetireChunk();
         }
+        return true;
     }
+
+    /// Switches to direct recording for one command whose data does not fit a chunk.
+    [[gnu::noinline]] void RecordOversized(size_t bytes, void* caller);
+    static inline std::atomic<u64> oversized_records{0};
 
     /// Copies `data` into recording storage that lives until the command that uses it has
     /// been recorded (the same chunk). With threaded recording off, returns `data` itself.
@@ -811,7 +823,9 @@ public:
         }
         // Room for the data and the command that follows it, so both stay in one chunk.
         const size_t bytes = data.size_bytes();
-        ReserveRecordData(bytes + alignof(T));
+        if (!ReserveRecordData(bytes + alignof(T))) {
+            return data; // recorded directly: the data is used before the caller returns
+        }
         auto* dst = static_cast<T*>(CurrentChunk().Allocate(bytes, alignof(T)));
         std::memcpy(dst, data.data(), bytes);
         return {dst, data.size()};
