@@ -21,7 +21,7 @@ android {
         if (bionicRuntime) {
             applicationId = "com.wwe2k19.volvisionmods"
             minSdk = 30
-            versionName = "0.3.5-wwe2k19"
+            versionName = "0.3.6-wwe2k19"
             manifestPlaceholders["appLabel"] = "WWE 2K19"
         }
 
