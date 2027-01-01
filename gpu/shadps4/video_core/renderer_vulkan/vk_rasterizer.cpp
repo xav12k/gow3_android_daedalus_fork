@@ -973,6 +973,22 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     if (!pipeline) {
         return;
     }
+    // gow3 Mali (WWE 2K23, Mali-G610 logs of 2027-01-01): the big 4096x4096 shadow pass that runs a pixel shader
+    // took 0.9 s of GPU time per picture in a match, and the chip then stopped finishing its work (frozen picture).
+    // It is left out on Mali; the pass without a pixel shader (which also clears the map) stays.
+    // GOW3_MALI_BIG_SHADOWS=1 draws it again.
+    static const bool big_shadows = [] {
+        const char* env = std::getenv("GOW3_MALI_BIG_SHADOWS");
+        return env && env[0] == '1';
+    }();
+    const auto& graphics_key = pipeline->GetGraphicsKey();
+    if (!big_shadows && instance.GetVendorID() == 0x13B5 && graphics_key.num_color_attachments == 0 &&
+        graphics_key.stage_hashes[static_cast<u32>(Shader::SwStage::Fragment)] != 0 &&
+        Regs().depth_buffer.DepthValid() && Regs().depth_buffer.Pitch() >= 4096) {
+        static std::once_flag said;
+        std::call_once(said, [] { std::printf("Mali: the 4096x4096 shadow pass with a pixel shader is left out\n"); });
+        return;
+    }
     const DrawPredication pred{.predicated = liverpool->IsPacketPredicated()};
     if (pipelined && FilterDrawPasses()) {
         PostDraw(pipeline, used_prepared, is_indexed, index_offset, pred);
