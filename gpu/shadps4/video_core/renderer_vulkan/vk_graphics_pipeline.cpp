@@ -436,8 +436,13 @@ GraphicsPipeline::GraphicsPipeline(
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, pipeline_info, key,
                                      instance.GetPipelineBinaryGlobalKey(), binary_directory);
-    ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
-               vk::to_string(pipeline_result));
+    // gow3: a driver that cannot build one pipeline (Adreno 810, ErrorUnknown) used to stop the game here.
+    // The pipeline stays empty and the cache leaves its draws out.
+    if (pipeline_result != vk::Result::eSuccess) {
+        std::printf("GPU: the driver could not build graphics pipeline %s (%s): its draws are left out\n",
+                    debug_str.c_str(), vk::to_string(pipeline_result).c_str());
+        return;
+    }
     pipeline = std::move(pipe);
     SetObjectName(device, *pipeline, "Graphics Pipeline {}", debug_str);
 
@@ -450,10 +455,13 @@ GraphicsPipeline::GraphicsPipeline(
         auto [square_result, square] =
             CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
                                          instance.GetPipelineBinaryGlobalKey(), binary_directory);
-        ASSERT_MSG(square_result == vk::Result::eSuccess,
-                   "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
-        square_pipeline = std::move(square);
-        SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
+        if (square_result == vk::Result::eSuccess) {
+            square_pipeline = std::move(square);
+            SetObjectName(device, *square_pipeline, "Graphics Pipeline {} squaring pass", debug_str);
+        } else {
+            std::printf("GPU: the driver could not build a squaring pass (%s): left out\n",
+                        vk::to_string(square_result).c_str());
+        }
     }
     g_gow3_pipeline_total_ns += NsSince(started);
     ++g_gow3_pipelines_built;
