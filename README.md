@@ -76,6 +76,7 @@ O desempenho varia conforme o aparelho, o driver, a resolução e os efeitos sel
 - **[JICA98/Bachata-S4](https://github.com/JICA98/Bachata-S4)** e **[zenithblue-oss/shadps4-arm64](https://github.com/zenithblue-oss/shadps4-arm64)** — referências de compatibilidade Mali/PanVK, incluindo alternativas de descriptor sets, operações de imagem e gerenciamento de recursos dos shaders.
 - **[ducvd89/Bloodborne-android-rebuild-tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool)** — recompilador ARM64 AOT original; o compilador local e o backend nativo desta versão aproveitam as adaptações utilizadas no [The Last of Us Remastered Android](https://github.com/erickmendes22/tlou-remastered-android).
 - **[JICA98/panvk-kbase-android](https://github.com/JICA98/panvk-kbase-android)**, **[MineGraph-bilibili/panvk-Android](https://github.com/MineGraph-bilibili/panvk-Android)** e **[JimVulkan/mali-panvk](https://github.com/JimVulkan/mali-panvk)** — desenvolvimento dos drivers PanVK e alternativas integradas.
+- **[ibuhs/WWE2K17iOS](https://github.com/ibuhs/WWE2K17iOS)** — ideias das correções de calor do WWE 2K23 (a espera pela placa gráfica dorme depois de 1 ms, threads ociosas dormem em vez de girar, o jogo descansa em segundo plano), reescritas aqui.
 - **StevenMXZ, WinNative-Emu e colaboradores do Mesa/Turnip** — drivers integrados e respectivas correções.
 
 Mais atribuições estão nos [avisos do runtime Bionic](tools/android/bionic/NOTICE.txt) e nas licenças dos componentes utilizados.

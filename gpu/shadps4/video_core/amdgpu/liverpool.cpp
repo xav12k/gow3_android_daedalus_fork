@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
+#include <cstdlib>
 #include <pthread.h>
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -167,6 +168,31 @@ static void RestForLabels(Other&& other) {
                                      std::memory_order_relaxed);
 }
 
+/// gow3 (heat, the idea of WWE2K17iOS by ibuhs, its GPU wait fix): a wait that has gone on for more than a millisecond
+/// sleeps 0.1 ms at a time. Until then it asks quickly or rests the core (short waits end as soon as the value is
+/// there). A rest keeps the core running for the phone, so it kept its clock high: WWE 2K23 matches had this thread
+/// at 76 to 86% of a core while the queues only waited. GOW3_GPU_WAIT_SLEEP=0 turns it off.
+static bool NapWanted() {
+    static const bool wanted = [] {
+        const char* env = std::getenv("GOW3_GPU_WAIT_SLEEP");
+        return !env || env[0] != '0';
+    }();
+    return wanted;
+}
+
+static void NapForLabels() {
+#ifdef __linux__
+    static const int precise = prctl(PR_SET_TIMERSLACK, 2000ul);
+    (void)precise;
+#endif
+    const auto start = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    Gow3Stats::gpu_naps.fetch_add(1, std::memory_order_relaxed);
+    Gow3Stats::gpu_idle_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - start).count(),
+                                     std::memory_order_relaxed);
+}
+
 /// gow3: every queue waits for a value that the game or the recording thread has yet to write. Asking again and
 /// again keeps a core of the phone at full clock (WWE 2K23: more than half of this thread's time). But with the
 /// rest the phone lowers its clocks and the pictures come less evenly (2026-12-25: +-6 ms instead of +-0.3 ms in
@@ -218,6 +244,7 @@ void Liverpool::Process(std::stop_token stoken) {
 
         u64 packets_seen = ~u64{0};
         u32 rounds_waiting = 0;
+        std::chrono::steady_clock::time_point waiting_since{};
         while (num_submits || num_commands) {
             ProcessCommands();
 
@@ -226,7 +253,12 @@ void Liverpool::Process(std::stop_token stoken) {
                 if (packets_decoded != packets_seen) {
                     packets_seen = packets_decoded;
                     rounds_waiting = 0;
-                } else if (++rounds_waiting > 64 && Gow3Tune::On(Gow3Tune::RestingThread)) {
+                } else if (++rounds_waiting == 1) {
+                    waiting_since = std::chrono::steady_clock::now();
+                } else if (rounds_waiting > 16 && NapWanted() &&
+                           std::chrono::steady_clock::now() - waiting_since > std::chrono::milliseconds(1)) {
+                    NapForLabels();
+                } else if (rounds_waiting > 64 && Gow3Tune::On(Gow3Tune::RestingThread)) {
                     WaitForLabels();
                 } else if (rounds_waiting > 16 && waited_for.Any() && Gow3Tune::On(Gow3Tune::CoolWaits) && CanRest()) {
                     const u32 submits = num_submits, commands = num_commands;

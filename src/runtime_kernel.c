@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <time.h>
+#include <stdatomic.h>
 #include <unistd.h>
 #include <sys/time.h>
 #ifndef _WIN32
@@ -102,13 +103,45 @@ static int sleep_ns(uint64_t ns) {
 #endif
     return 0;
 }
-static ABI int32_t kernel_usleep(uint32_t usec) { sleep_ns((uint64_t)usec*1000); return 0; }
+/* Heat (the idea of WWE2K17iOS by ibuhs, its patch 0010): idle job threads of a game yield, or sleep for 0, in a tight
+ * loop. With a free core that returns at once, so each idle thread keeps a core busy and the phone at a high clock. A
+ * thread that gives up its turn 32 times in a row with nothing in between (less than 20 us apart) sleeps 60 us instead,
+ * 250 us after 256 times. GOW3_IDLE_REST=0 turns it off. */
+static _Atomic unsigned long long idle_rests;
+unsigned long long runtime_idle_rests(void) { return atomic_load_explicit(&idle_rests,memory_order_relaxed); }
+static int idle_rest_wanted(void) {
+    static int wanted=-1;
+    if (wanted<0) { const char *env=getenv("GOW3_IDLE_REST"); wanted=!env || env[0]!='0'; }
+    return wanted;
+}
+void runtime_idle_yield(void) {
+#ifndef _WIN32
+    static __thread uint64_t last_ns; static __thread uint32_t streak;
+    if (idle_rest_wanted()) {
+        struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
+        const uint64_t now_ns=(uint64_t)now.tv_sec*1000000000ull+(uint64_t)now.tv_nsec;
+        streak=now_ns-last_ns<20000 ? streak+1 : 0;
+        if (streak>=32) {
+            struct timespec idle={0,streak>=256 ? 250000 : 60000};
+            nanosleep(&idle,NULL);
+            atomic_fetch_add_explicit(&idle_rests,1,memory_order_relaxed);
+            clock_gettime(CLOCK_MONOTONIC,&now);
+            last_ns=(uint64_t)now.tv_sec*1000000000ull+(uint64_t)now.tv_nsec;
+            return;
+        }
+        last_ns=now_ns;
+    }
+#endif
+    sched_yield();
+}
+static ABI int32_t kernel_usleep(uint32_t usec) { if (!usec) { runtime_idle_yield(); return 0; } sleep_ns((uint64_t)usec*1000); return 0; }
 static ABI int32_t kernel_sleep(uint32_t seconds) { sleep_ns((uint64_t)seconds*1000000000); return 0; }
-static ABI int32_t posix_usleep(uint32_t usec) { sleep_ns((uint64_t)usec*1000); return 0; }
+static ABI int32_t posix_usleep(uint32_t usec) { if (!usec) { runtime_idle_yield(); return 0; } sleep_ns((uint64_t)usec*1000); return 0; }
 static ABI uint32_t posix_sleep(uint32_t seconds) { sleep_ns((uint64_t)seconds*1000000000); return 0; }
 static ABI int32_t posix_nanosleep(const GuestTimespec *rq,GuestTimespec *rem) {
     if (!rq || rq->nsec<0 || rq->nsec>=1000000000 || rq->sec<0) return fail_posix(EINVAL);
-    sleep_ns((uint64_t)rq->sec*1000000000+(uint64_t)rq->nsec);
+    if (!rq->sec && !rq->nsec) runtime_idle_yield();
+    else sleep_ns((uint64_t)rq->sec*1000000000+(uint64_t)rq->nsec);
     if (rem) { rem->sec=0; rem->nsec=0; }
     return 0;
 }
@@ -143,7 +176,7 @@ static ABI int64_t posix_time(int64_t *out) { int64_t t=(int64_t)time(NULL); if 
 /* ---- process ---- */
 static ABI int32_t get_pagesize(void) { return PAGE; }
 static ABI int32_t get_pid(void) { return 1000; }
-static ABI int32_t yield(void) { sched_yield(); return 0; }
+static ABI int32_t yield(void) { runtime_idle_yield(); return 0; }
 static ABI __attribute__((noreturn)) void hard_exit(int status) {
     printf("Runtime: guest requested _exit(%d)\n",status);
     runtime_report();

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
@@ -109,8 +110,13 @@ public:
         cv.notify_all();
         Work(*job);
         // Workers only call the task for indices below count, all done before this returns.
-        while (job->done.load(std::memory_order_acquire) < count) {
-            std::this_thread::yield();
+        // (heat: a worker that the phone put on a slow core can take a while; after 256 turns given up, nap)
+        for (unsigned turns = 0; job->done.load(std::memory_order_acquire) < count; ++turns) {
+            if (turns < 256) {
+                std::this_thread::yield();
+            } else {
+                std::this_thread::sleep_for(std::chrono::microseconds(20));
+            }
         }
         std::scoped_lock lk{mutex};
         if (current == job) {

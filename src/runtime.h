@@ -74,6 +74,8 @@ void runtime_common_configure(uint32_t attributes);
 void runtime_file_report(void);
 /* Reads by the game so far. */
 void runtime_file_totals(uint64_t *count, uint64_t *bytes);
+void runtime_idle_yield(void); /* sched_yield, or a short sleep for a thread that keeps yielding (heat) */
+unsigned long long runtime_idle_rests(void);
 void runtime_file_configure(const char *app0, const char *user);
 int runtime_file_mount(const char *guest, const char *host);
 void runtime_file_unmount(const char *guest);

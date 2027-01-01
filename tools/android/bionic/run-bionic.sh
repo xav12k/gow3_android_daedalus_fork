@@ -38,6 +38,8 @@ echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVE
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_RUMBLE_FIFO="$base/rumble.fifo" # the vibration (Rumble.java)
 export GOW3_BATTERY_FILE="$base/battery.state" # for the performance meter (GameActivity.java, gow3_perf_stats.cpp)
+export GOW3_HEAT_FILE="$base/heat.state" # Android's heat forecast, for the heat guard (gpu/shim/gow3_heat.h)
+rm -f "$GOW3_HEAT_FILE" "$GOW3_BATTERY_FILE" # old values of an earlier game are not the phone now
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
 export GOW3_READBACK_LINEAR=1
@@ -70,7 +72,14 @@ fi
 export GOW3_GAME_RES
 # The screen gets a 1920x1080 picture: a smaller one is enlarged along its edges (post_process.frag), and its
 # textures are taken a little sharper.
-export GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080
+# A game picture of 540p or less is enlarged to 1280x720 only: the last pass then has less than half the pixels of
+# 1080p for the graphics chip (less heat, more room for frame generation), and the phone's display hardware enlarges
+# it the rest of the way for free (the app's own GOW3_SCREEN_W/H are not used, as before).
+case "$GOW3_GAME_RES" in
+ 640x*|704x*|832x*|960x*) GOW3_SCREEN_W=1280 GOW3_SCREEN_H=720 ;;
+ *) GOW3_SCREEN_W=1920 GOW3_SCREEN_H=1080 ;;
+esac
+export GOW3_SCREEN_W GOW3_SCREEN_H
 if [ -z "${GOW3_SHARP_SCALING:-}" ]; then # the setting "Upscale": off, soft or sharp
  case "$(setting fsr1)/$(setting rcas)" in 1/0) GOW3_SHARP_SCALING=0.15 ;; 1/*) GOW3_SHARP_SCALING=0.4 ;; *) GOW3_SHARP_SCALING=0 ;; esac
 fi
@@ -86,6 +95,9 @@ export GOW3_FORMAT_LISTS
 # "Steady FPS": the arena is drawn with less detail while the graphics chip cannot keep up (gow3_coarse.h).
 case "$(setting steady_fps)" in 0) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-0} ;; *) GOW3_STEADY_FPS=${GOW3_STEADY_FPS:-1} ;; esac
 export GOW3_STEADY_FPS
+# Menus at 30 FPS for less heat ("Cool menus"; videoout driver.cpp, GOW3_MENU_FPS). Matches keep the game's own rate.
+case "$(setting cool_menus)" in 0) GOW3_MENU_FPS=${GOW3_MENU_FPS:-0} ;; *) GOW3_MENU_FPS=${GOW3_MENU_FPS:-30} ;; esac
+export GOW3_MENU_FPS
 # The phone is told how much work a picture is, for clocks that fit it (gow3_power_hint.h).
 case "$(setting power_hint)" in 0) GOW3_POWER_HINT=${GOW3_POWER_HINT:-0} ;; *) GOW3_POWER_HINT=${GOW3_POWER_HINT:-1} ;; esac
 export GOW3_POWER_HINT

@@ -910,6 +910,11 @@ static void *status_thread(void *unused) {
             (double)(frames-last_frames)/STEP,(unsigned long long)frames,(unsigned long long)(bytes>>20),
             (double)(bytes-last_bytes)/1048576.0,(unsigned long long)count,(unsigned long long)(count-last_reads),
             *pressed ? ", pressed:" : "",pressed);
+        {   /* heat: how often idle game threads slept instead of yielding again (runtime_idle_yield) */
+            static unsigned long long rests_before; const unsigned long long rests=runtime_idle_rests();
+            if (rests!=rests_before) printf("Heat: idle game threads slept %.0f times/s instead of spinning\n",(double)(rests-rests_before)/STEP);
+            rests_before=rests;
+        }
         report_missing_use(frames-last_frames);
         const int known=runtime_wwe2k23_status();
         report_load(STEP);

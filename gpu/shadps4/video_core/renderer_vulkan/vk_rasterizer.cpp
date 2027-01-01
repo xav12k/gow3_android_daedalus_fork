@@ -24,6 +24,7 @@
 #include "gow3_chip_rescue.h"
 #include "gow3_coarse.h"
 #include "gow3_chip_speed.h"
+#include "gow3_heat.h"
 #include "gow3_gpu_mode.h"
 #include "gow3_speed_test.h"
 #include "gow3_two_threads.h"
@@ -3827,7 +3828,14 @@ static void RescueChip(Gow3Chip::Do what) {
     if (what != Gow3Chip::Do::FullSpeed && what != Gow3Chip::Do::Normal) {
         return;
     }
-    const bool full = what == Gow3Chip::Do::FullSpeed;
+    bool full = what == Gow3Chip::Do::FullSpeed;
+    if (full && Gow3Heat::Warm()) {
+        static int told = 0;
+        if (told++ < 5) {
+            std::printf("Heat: the phone is warm, the graphics chip keeps the speed the phone chooses\n");
+        }
+        full = false;
+    }
     if (const int error = gow3_chip_full_speed(full); error != 0) {
         static bool told = false;
         if (!std::exchange(told, true)) {
@@ -3872,6 +3880,12 @@ void Rasterizer::OnGameFrame() {
             const char* env = std::getenv("GOW3_POWER_HINT"); // "Smart power" in the settings
             return env && env[0] == '1';
         }();
+        static bool chip_full = false;
+        if (measured && rescue_wanted && chip_full && Gow3Heat::Warm()) {
+            RescueChip(Gow3Chip::Do::Normal);
+            chip_full = false;
+            std::printf("Heat: the phone got warm, the graphics chip is no longer held at full speed\n");
+        }
         if (measured && rescue_wanted) {
             const auto what = rescue.Window(seconds, control.Milliseconds(), control.Budget());
             if (*rescue.Said()) {
@@ -3885,6 +3899,11 @@ void Rasterizer::OnGameFrame() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the driver sends the chip to sleep after 80
             } else {
                 RescueChip(what);
+                if (what == Gow3Chip::Do::FullSpeed) {
+                    chip_full = !Gow3Heat::Warm();
+                } else if (what == Gow3Chip::Do::Normal) {
+                    chip_full = false;
+                }
             }
         }
         if (Gow3Coarse::extra_wanted && measured) {

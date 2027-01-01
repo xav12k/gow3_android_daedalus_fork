@@ -62,6 +62,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -162,6 +163,39 @@ static void send_release(uint32_t generation, uint32_t index, uint64_t frame, in
     if (fence >= 0) close(fence);
 }
 
+/* Heat (the idea of WWE2K17iOS by ibuhs, its patch 0012): without a display (app in the background) a frame is not
+ * released at once, else the game draws as fast as it can for nobody. It is held and let go 4 times a second, so the
+ * game rests at about 4 pictures per second until the display is back (then all go at once). */
+enum { HOLD_NS = 250000000 };
+static struct { uint32_t generation, index; uint64_t frame; int fence; } held[GOW3_PRESENT_MAX_BUFFERS];
+static uint32_t held_len;
+static uint64_t held_released_ns;
+static uint64_t now_ns(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+/* release: answer RELEASE (as for a dropped frame); else only close the fences (buffers gone). */
+static void let_go_held(int release, uint32_t most) {
+    uint32_t n = 0;
+    while (n < most && n < held_len) {
+        if (release) send_release(held[n].generation, held[n].index, held[n].frame, held[n].fence);
+        else if (held[n].fence >= 0) close(held[n].fence);
+        ++n;
+    }
+    for (uint32_t i = n; i < held_len; ++i) held[i - n] = held[i];
+    held_len -= n;
+    if (n) held_released_ns = now_ns();
+}
+/* Ms until the next held frame may go, for poll; -1: nothing held. */
+static int held_timeout_ms(void) {
+    if (!held_len) return -1;
+    const uint64_t now = now_ns(), due = held_released_ns + HOLD_NS;
+    return now >= due ? 0 : (int)((due - now) / 1000000) + 1;
+}
+static void release_due_held(void) {
+    if (held_len && now_ns() >= held_released_ns + HOLD_NS) let_go_held(1, 1);
+}
+
 /* Empties the FIFO queue. release: answer RELEASE for each frame with its own acquire fence (the
  * game's writes are what its buffer still waits for), as for a frame dropped for want of a display;
  * else the buffers are gone (RESET, new HELLO, connection closed): only the fences are closed. */
@@ -177,6 +211,7 @@ static void clear_queue(int release) {
 }
 
 static void drop_buffers(void) {
+    let_go_held(0, GOW3_PRESENT_MAX_BUFFERS);
     clear_queue(0);
     S.inflight = 0;
     for (uint32_t i = 0; i < GOW3_PRESENT_MAX_BUFFERS; ++i) {
@@ -374,7 +409,13 @@ static void present_frame(const gow3_present_msg* m, int acquire_fd) {
     if (!S.sc || !api.ok) {
         /* No display now (surface lost, app paused): the frame is dropped; its own acquire fence
          * is the release (the game's writes are what the buffer still waits for). */
-        send_release(m->generation, m->index, m->frame, acquire_fd);
+        if (held_len == GOW3_PRESENT_MAX_BUFFERS) let_go_held(1, 1);
+        held[held_len].generation = m->generation;
+        held[held_len].index = m->index;
+        held[held_len].frame = m->frame;
+        held[held_len].fence = acquire_fd;
+        ++held_len;
+        release_due_held();
         return;
     }
     if (!S.fifo) {
@@ -425,7 +466,11 @@ static void serve(int fd) {
     for (;;) {
         /* Block until the game sends something, or on_complete asks for the next queued frame. */
         struct pollfd pfds[2] = {{fd, POLLIN, 0}, {S.wake_fd, POLLIN, 0}};
-        if (poll(pfds, 2, -1) < 0) {
+        pthread_mutex_lock(&S.lock);
+        release_due_held();
+        const int wait_ms = held_timeout_ms();
+        pthread_mutex_unlock(&S.lock);
+        if (poll(pfds, 2, wait_ms) < 0) {
             if (errno == EINTR) continue;
             LOGE("poll failed: %s", strerror(errno));
             break;
@@ -587,6 +632,7 @@ JNIEXPORT void JNICALL Java_ro_cobrabm_fexdroid_Gow3Present_nativeSetSurface(JNI
     if (surface) {
         S.window = ANativeWindow_fromSurface(env, surface);
         make_surface_control();
+        if (S.sc) let_go_held(1, GOW3_PRESENT_MAX_BUFFERS);
     }
     pthread_mutex_unlock(&S.lock);
 }
