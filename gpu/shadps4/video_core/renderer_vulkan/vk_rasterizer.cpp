@@ -3787,6 +3787,11 @@ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& s
                             : 0;
     }
     const u64 key = XXH3_64bits(parts.data(), sizeof(parts));
+    if (Gow3GpuTrace::Enabled()) {
+        Gow3GpuTrace::Note("render pass %ux%u vs %016llx ps %016llx, %u targets, depth %d", state.width, state.height,
+                           static_cast<unsigned long long>(parts[1]), static_cast<unsigned long long>(parts[2]),
+                           state.num_color_attachments, int(parts[3] != 0));
+    }
     profiler->Mark(key, [&] {
         if (ps) {
             PrintProfiled(AmdGpu::GetParams(Regs().ps_program));

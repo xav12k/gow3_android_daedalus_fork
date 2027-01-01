@@ -554,7 +554,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
         // stops is caught at the submission (and the jobs in it) that did it.
         Gow3GpuTrace::Note("submission %llu of queue user %p", static_cast<unsigned long long>(signal_value),
                            static_cast<const void*>(this));
-        if (signal_value <= Gow3GpuTrace::SyncSubmissions()) {
+        // After the first ones, every 50th submission is timed; when one takes long, the next 120 are timed one
+        // by one, so a slow scene (a loading that gives a picture a second) names its slow submissions too.
+        static std::atomic<unsigned long long> slow_until{0};
+        static std::atomic<int> slow_printed{0};
+        const bool sampled = Gow3GpuTrace::SyncSubmissions() && (signal_value % 50 == 0 ||
+                                                                 signal_value <= slow_until.load(std::memory_order_relaxed));
+        if (signal_value <= Gow3GpuTrace::SyncSubmissions() || sampled) {
             const vk::SemaphoreWaitInfo wait{.semaphoreCount = 1, .pSemaphores = &timeline, .pValues = &signal_value};
             const auto start = std::chrono::steady_clock::now();
             const auto waited = instance.GetDevice().waitSemaphores(wait, 3'000'000'000ull);
@@ -569,6 +575,12 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
                 Gow3GpuTrace::Dump("a submission did not finish");
             } else if (ms > 200.0) {
                 std::printf("Mali GPU detector: submission %llu took %.0f ms\n", static_cast<unsigned long long>(signal_value), ms);
+                if (signal_value > slow_until.load(std::memory_order_relaxed)) {
+                    slow_until.store(signal_value + 120, std::memory_order_relaxed);
+                }
+                if (slow_printed.fetch_add(1, std::memory_order_relaxed) < 12) {
+                    Gow3GpuTrace::Dump("a slow submission");
+                }
             }
         }
     }

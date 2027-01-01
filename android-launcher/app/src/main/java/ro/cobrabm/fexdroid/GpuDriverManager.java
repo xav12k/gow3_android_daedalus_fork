@@ -127,6 +127,14 @@ public final class GpuDriverManager {
         final var prefs=context.getSharedPreferences("gow3",Context.MODE_PRIVATE);
         if (!"2".equals(prefs.getString("auto_panvk_round","")))
             prefs.edit().putString("auto_panvk_round","2").putString("auto_panvk_broken","0").commit();
+        // Test build 4: an imported driver chosen before is set back to Automatic once, so the test runs on the PanVK
+        // that comes with the app (3.2 on G610 and newer). The import stays in the list and can be chosen again.
+        if (!"4".equals(prefs.getString("mali_driver_round","")) && selection.startsWith("custom:") && maliDevice()) {
+            prefs.edit().putString("mali_driver_round","4").putString("gpu_driver","auto").commit();
+            selection="auto";
+        } else if (!"4".equals(prefs.getString("mali_driver_round",""))) {
+            prefs.edit().putString("mali_driver_round","4").commit();
+        }
         final boolean auto="auto".equals(selection) && autoPanvk(context);
         context.getSharedPreferences("gow3",Context.MODE_PRIVATE).edit().putString("last_auto_panvk",auto ? "1" : "0").commit();
         if (isPanvk(selection) || auto) {
