@@ -96,6 +96,10 @@ case "$(setting frame_skip)" in 1|2) GOW3_FRAME_SKIP=${GOW3_FRAME_SKIP:-$(settin
 [ "$GOW3_FRAME_SKIP" = 0 ] || GOW3_FRAME_GEN=0
 echo "Frame skip: $GOW3_FRAME_SKIP, frame generation: $GOW3_FRAME_GEN"
 export GOW3_FRAME_GEN GOW3_FRAME_SKIP
+# WWE 2K19 (0.3.5): the game writes its new frame data where the graphics chip wrote before; fetching that old data first made it
+# wait for the chip's whole frame every frame. Off (write_over_gpu=0 in the settings file) if something looks wrong.
+case "$(setting write_over_gpu)" in 0) GOW3_WRITE_OVER_GPU=${GOW3_WRITE_OVER_GPU:-0} ;; *) GOW3_WRITE_OVER_GPU=${GOW3_WRITE_OVER_GPU:-1} ;; esac
+export GOW3_WRITE_OVER_GPU
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"

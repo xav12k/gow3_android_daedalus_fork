@@ -95,6 +95,7 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
                        reqs.memoryTypeBits)
             .value();
 
+    MemoryTracker::WriteOverGpuData(); // prints the mode now, not first in a fault handler
     if (const char* env = std::getenv("GOW3_REUSE_BUFFERS");
         Gow3Memory::low && !(env && env[0] == '0') && !EmulatorSettings.IsDirectMemoryAccessEnabled()) {
         uses = std::make_unique<Gow3Reuse::Uses>(ADDRESS_SPACE_BITS);

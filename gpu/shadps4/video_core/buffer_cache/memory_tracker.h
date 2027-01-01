@@ -4,6 +4,9 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <type_traits>
@@ -73,6 +76,24 @@ public:
                             });
     }
 
+    /// gow3: GOW3_WRITE_OVER_GPU=1 (WWE 2K19): a game write to data of the graphics chip does not fetch that data first.
+    /// First called by the BufferCache constructor, so the line is printed outside the fault handler.
+    static bool WriteOverGpuData() noexcept {
+        static const bool on = [] {
+            const char* env = std::getenv("GOW3_WRITE_OVER_GPU");
+            const bool wanted = env && env[0] == '1';
+            std::printf("Buffers: game writes over data of the graphics chip %s\n",
+                        wanted ? "without waiting for the chip (GOW3_WRITE_OVER_GPU=1)" : "after fetching it");
+            return wanted;
+        }();
+        return on;
+    }
+    /// Counted in the fault handler (no printing there); the command thread prints it.
+    static inline std::atomic<u64> writes_over_gpu{0};
+    static void NoteWriteOverGpuData() noexcept {
+        writes_over_gpu.fetch_add(1, std::memory_order_relaxed);
+    }
+
     /// Removes all protection from a page and ensures GPU data has been flushed if requested
     void InvalidateRegion(VAddr cpu_addr, u64 size, auto&& on_flush) noexcept {
         IteratePages<false>(
@@ -85,7 +106,14 @@ public:
                     std::scoped_lock lk{manager->lock};
                     if (EmulatorSettings.GetReadbacksMode() != GpuReadbacksMode::Disabled &&
                         manager->template IsRegionModified<Type::GPU>(offset, size)) {
-                        return true;
+                        if (!WriteOverGpuData()) {
+                            return true;
+                        }
+                        // gow3 (WWE 2K19, 0.3.5): the game writes its new frame data where the graphics chip wrote
+                        // before. Fetching the old data first made the game wait for the whole frame of the chip,
+                        // every frame (GPU idle 33 of 64 ms). What the game writes is the newest: no fetch.
+                        manager->template ChangeRegionState<Type::GPU, false>(manager->GetCpuAddr() + offset, size);
+                        NoteWriteOverGpuData();
                     }
                     manager->template ChangeRegionState<Type::CPU, true>(
                         manager->GetCpuAddr() + offset, size);

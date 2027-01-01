@@ -15,6 +15,7 @@
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/memory_tracker.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_depth_stencil_state.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -4028,6 +4029,17 @@ void Rasterizer::OnGameFrame() {
         } else if (slow_match.started != 0 && !slow_match.done && now_s - slow_match.started >= 6.0) {
             GpuProfiler::Stop();
             slow_match.done = true;
+        }
+        static double writes_told = 0;
+        static u64 writes_seen = 0;
+        if (now_s - writes_told >= 10.0) {
+            writes_told = now_s;
+            const u64 writes = VideoCore::MemoryTracker::writes_over_gpu.load(std::memory_order_relaxed);
+            if (writes != writes_seen) {
+                std::printf("Buffers: %llu game writes over data of the graphics chip in 10 s, none waited for the chip\n",
+                            static_cast<unsigned long long>(writes - writes_seen));
+                writes_seen = writes;
+            }
         }
     }
     static const SceneResolution::Size small = [] {
