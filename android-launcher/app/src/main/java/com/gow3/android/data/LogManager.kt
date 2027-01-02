@@ -82,6 +82,20 @@ internal class LogManager(private val activity: Activity) {
         }.start()
     }
 
+    /** Why Android ended the app the last times, as a file among the logs: the game log itself can only say it
+     *  after another start of the game, and logs are often shared without one. */
+    private fun noteEnds() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val text = manager.getHistoricalProcessExitReasons(activity.packageName, 0, 16).joinToString("\n") {
+                "${java.util.Date(it.timestamp)}: ${ro.cobrabm.fexdroid.GameLogs.reason(it.reason)}, process ${it.processName}, " +
+                    "status ${it.status}, ${it.rss / 1024} MiB, importance ${it.importance}, ${it.description ?: ""}"
+            }
+            File(logsDir(), "close-reasons.txt").writeText(text + "\n")
+        }
+    }
+
     /** Packs all logs into a zip in the app cache and opens Android's share sheet with it. */
     fun share(onResult: (LogResult) -> Unit) {
         if (!LogArchive.hasLogs(logsDir())) {
@@ -89,6 +103,7 @@ internal class LogManager(private val activity: Activity) {
             return
         }
         Thread {
+            noteEnds()
             val packed = runCatching {
                 val folder = File(activity.cacheDir, SHARE_DIR)
                 folder.deleteRecursively() // only the newest zip is kept
@@ -138,6 +153,7 @@ internal class LogManager(private val activity: Activity) {
      */
     private fun exportTo(uri: Uri): LogResult {
         val logs = logsDir()
+        noteEnds()
         if (!LogArchive.hasLogs(logs)) return LogResult.Failed(activity.getString(R.string.log_no_logs))
         val temporary = File(activity.filesDir, "gow3port/.export-logs.tmp")
         temporary.delete()
