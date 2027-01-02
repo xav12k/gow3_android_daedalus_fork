@@ -89,6 +89,7 @@ inline const bool low = [] {
     return env && env[0] == '1';
 }();
 inline std::atomic<std::uint64_t> images{0}, image_bytes{0}, arena_bytes{0}, stream_bytes{0};
+inline std::atomic<std::uint64_t> buffer_bytes{0}; ///< every buffer of the allocator, arenas and staging too
 } // namespace Gow3Memory
 
 /// The FSR path with a fixed output size, asked for with GOW3_ANDROID_FSR_FIXED_OUTPUT. Looked up once: getenv

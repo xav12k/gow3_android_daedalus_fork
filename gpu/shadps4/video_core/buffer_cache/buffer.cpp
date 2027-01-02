@@ -118,6 +118,9 @@ UniqueBuffer::~UniqueBuffer() {
 
 void UniqueBuffer::Destroy() {
     if (allocation) {
+        VmaAllocationInfo made{};
+        vmaGetAllocationInfo(allocator, allocation, &made);
+        Gow3Memory::buffer_bytes.fetch_sub(made.size, std::memory_order_relaxed);
         vmaDestroyBuffer(allocator, buffer, allocation);
     } else if (buffer) {
         device.destroyBuffer(buffer);
@@ -150,6 +153,9 @@ void UniqueBuffer::Create(vk::BufferCreateInfo& buffer_ci, MemoryType mem_type,
         ASSERT_MSG(result == VK_SUCCESS, "Failed allocating buffer with error {}",
                    vk::to_string(vk::Result{result}));
         buffer = vk::Buffer{unsafe_buffer};
+        VmaAllocationInfo made{};
+        vmaGetAllocationInfo(allocator, allocation, &made);
+        Gow3Memory::buffer_bytes.fetch_add(made.size, std::memory_order_relaxed);
     } else {
         buffer_ci.flags |=
             vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency;

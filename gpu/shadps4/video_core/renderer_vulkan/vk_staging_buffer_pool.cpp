@@ -13,6 +13,7 @@
 #include "common/assert.h"
 #include "common/types.h"
 #include "core/devtools/widget/gpu_memory.h"
+#include <vk_mem_alloc.h>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
@@ -188,9 +189,17 @@ void StagingBufferPool::TickFrame() {
 }
 
 void StagingBufferPool::PrintMemory() {
-    if (!Gow3Stats::enabled || now - last_print < std::chrono::seconds(10)) {
+    if (!Gow3Stats::enabled || now - last_print < std::chrono::seconds(1)) {
         return;
     }
+    // Every ten seconds, and at once when the total moved by 64 MiB: a phone can run out within two seconds.
+    static u64 printed_usage = 0;
+    const u64 usage = instance.CanReportMemoryUsage() ? instance.GetDeviceMemoryUsage() : 0;
+    const u64 moved = usage > printed_usage ? usage - printed_usage : printed_usage - usage;
+    if (moved < 64_MB && now - last_print < std::chrono::seconds(10)) {
+        return;
+    }
+    printed_usage = usage;
     last_print = now;
     std::array<u64, NUM_TYPES> ring{}, large{};
     for (size_t i = 0; i < NUM_TYPES; ++i) {
@@ -218,6 +227,23 @@ void StagingBufferPool::PrintMemory() {
                 mib(large[u32(MemoryType::HostUncached)]), mib(ring[u32(MemoryType::DeviceLocal)]),
                 mib(large[u32(MemoryType::DeviceLocal)]), mib(ring[u32(MemoryType::HostCached)]),
                 mib(large[u32(MemoryType::HostCached)]), stream_mib);
+    // Where the rest of "in all" is: what the allocator took from the driver and does not use, and what the driver
+    // holds outside the allocator (shaders, command and tiler memory).
+    VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+    vmaGetHeapBudgets(instance.GetAllocator(), budgets);
+    u64 taken = 0, used = 0;
+    for (const VmaBudget& heap : budgets) {
+        taken += heap.statistics.blockBytes;
+        used += heap.statistics.allocationBytes;
+    }
+    const u64 images = Gow3Memory::image_bytes.load(std::memory_order_relaxed);
+    const u64 buffers = Gow3Memory::buffer_bytes.load(std::memory_order_relaxed);
+    std::printf("Graphics memory detail: images %llu MiB, all buffers %llu MiB, other resources %llu MiB, held by the "
+                "allocator without use %llu MiB, driver's own %llu MiB, stream staging %llu + %llu MiB\n",
+                mib(images), mib(buffers), mib(used > images + buffers ? used - images - buffers : 0),
+                mib(taken > used ? taken - used : 0), mib(usage > taken ? usage - taken : 0),
+                mib(ring[u32(MemoryType::Stream)]), mib(large[u32(MemoryType::Stream)]));
+    std::fflush(stdout);
 }
 
 bool StagingBufferPool::Idle(u64 last_used_frame, Clock::time_point last_used, u64 idle_frames) const {
