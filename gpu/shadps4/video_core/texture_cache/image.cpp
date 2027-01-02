@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
 #include "gow3_toggles.h"
 #include <ranges>
 #include "common/assert.h"
@@ -180,6 +181,40 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
             usage_flags = format_info.usage;
             format_features = FormatFeatureFlags(usage_flags);
         } else {
+            format_info.usage = usage_flags;
+        }
+    }
+    // Samsung's driver (Xclipse 550) refuses BC7, BC6H, BC5 and BC4 pictures made with the speculative extras, and
+    // they were drawn black. Take the extras away one step at a time until it accepts the picture.
+    if (image_format_properties.result == vk::Result::eErrorFormatNotSupported && info.props.is_block &&
+        instance.GetPhysicalDevice().getProperties().vendorID == 0x144D) {
+        const auto first_flags = format_info.flags;
+        const vk::ImageCreateFlags drops[] = {
+            {},
+            vk::ImageCreateFlagBits::eExtendedUsage,
+            vk::ImageCreateFlagBits::eExtendedUsage | vk::ImageCreateFlagBits::eBlockTexelViewCompatible |
+                vk::ImageCreateFlagBits::e2DViewCompatibleEXT,
+        };
+        format_info.usage = usage_flags & ~vk::ImageUsageFlagBits::eStorage;
+        for (const auto drop : drops) {
+            format_info.flags = first_flags & ~drop;
+            const auto retry = instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+            if (retry.result == vk::Result::eSuccess) {
+                image_format_properties = retry;
+                flags = format_info.flags;
+                usage_flags = format_info.usage;
+                format_features = FormatFeatureFlags(usage_flags);
+                static bool said = false;
+                if (!said) {
+                    said = true;
+                    std::printf("Textures: block pictures made without %s and storage use\n",
+                                vk::to_string(drop).c_str());
+                }
+                break;
+            }
+        }
+        if (image_format_properties.result != vk::Result::eSuccess) {
+            format_info.flags = first_flags;
             format_info.usage = usage_flags;
         }
     }
