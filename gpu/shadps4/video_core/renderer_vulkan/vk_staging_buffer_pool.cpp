@@ -13,10 +13,11 @@
 #include "common/assert.h"
 #include "common/types.h"
 #include "core/devtools/widget/gpu_memory.h"
-#include <vk_mem_alloc.h>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+
+#include <vk_mem_alloc.h>
 
 namespace Vulkan {
 
