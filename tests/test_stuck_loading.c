@@ -72,6 +72,12 @@ int main(void) {
         rate_state.is_match=1;
         for (int i=0;i<2;++i) assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,0x5010,0x5000)); /* no memory there */
         for (int i=0;i<2;++i) assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+8,at));
+        /* The same with the update 01.22: its places only, and 01.00's do not count there. */
+        const ClockPlaces first=spot; spot=clock_122; event[EVENT_OPEN]=0; step_known=1; rate_state.is_match=1;
+        for (int i=0;i<3;++i) assert(!runtime_wwe2k23_stuck(EVENT_WAIT,LIST_CALLED,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        assert(!runtime_wwe2k23_stuck(EVENT_WAIT_122,LIST_CALLED_122,at+EVENT_COND,at) && !event[EVENT_OPEN]);
+        assert(runtime_wwe2k23_stuck(EVENT_WAIT_122,LIST_CALLED_122,at+EVENT_COND,at) && event[EVENT_OPEN]==1);
+        spot=first;
         munmap(image,0x5200000); image=before; step_known=0; rate_state.is_match=0;
     }
 

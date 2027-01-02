@@ -1670,19 +1670,24 @@ int runtime_wwe2k23_watch(int kind, int match, uint64_t bytes) {
  * audience. The renderer, the workers and everybody else wait for the main thread, so it can never end by itself. The event is
  * opened then: a flag at 0x18, 0x10 is the condition its waiters sleep on. When another waiter takes it, the next second tries again.
  * Why it stayed closed is not known; the log gets the objects of the list with their code. */
-enum { EVENT_WAIT=0xb066e9, LIST_CALLED=0x2dbf334, EVENT_COND=0x10, EVENT_OPEN=0x18, LET_GO_MOST=60 };
+/* 01.22 has the same wait and the same list at other places (log of 2027-01-02, Adreno 825: main thread and audience asleep
+ * on one event after 17 minutes, the call of the list returns to 0x2e10c13; the event is laid out as in 01.00). */
+enum { EVENT_WAIT=0xb066e9, LIST_CALLED=0x2dbf334, EVENT_WAIT_122=0xb06586, LIST_CALLED_122=0x2e10c13,
+       EVENT_COND=0x10, EVENT_OPEN=0x18, LET_GO_MOST=60 };
 static unsigned char *other_game; static uint64_t other_size; /* a game that is not 01.00 */
 int runtime_wwe2k23_in_match(void) { return step_known && rate_state.is_match; }
 int runtime_wwe2k23_stuck(uint64_t place, uint64_t caller, uint64_t cond, uint64_t event) {
     static uint64_t before; static int let_go, told;
     const uint64_t last=before;
     before=0;
-    if (!runtime_wwe2k23_in_match() || !spot.first || place!=EVENT_WAIT || caller!=LIST_CALLED || cond!=event+EVENT_COND) return 0;
+    if (!runtime_wwe2k23_in_match() || (!spot.first && strcmp(spot.version,"01.22"))) return 0;
+    if (place!=(spot.first ? EVENT_WAIT : EVENT_WAIT_122) || caller!=(spot.first ? LIST_CALLED : LIST_CALLED_122)
+        || cond!=event+EVENT_COND) return 0;
     unsigned char flags[2]; /* open; closes by itself behind the first waiter */
     if (!copy_from(event+EVENT_OPEN,flags,sizeof(flags)) || flags[0]>1 || flags[1]>1) return 0;
     before=event;
     if (last!=event || let_go>=LET_GO_MOST) return 0; /* the same one for a second */
-    if (!told++) report_tasks("the main thread waits for an event",1);
+    if (!told++ && spot.first) report_tasks("the main thread waits for an event",1); /* the list's place is known for 01.00 */
     ++let_go;
     atomic_store((_Atomic unsigned char *)(uintptr_t)(event+EVENT_OPEN),1);
     const unsigned woken=runtime_cond_wake_all();
