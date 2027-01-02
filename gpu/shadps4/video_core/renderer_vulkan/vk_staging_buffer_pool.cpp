@@ -240,10 +240,9 @@ void StagingBufferPool::PrintMemory() {
     const u64 images = Gow3Memory::image_bytes.load(std::memory_order_relaxed);
     const u64 buffers = Gow3Memory::buffer_bytes.load(std::memory_order_relaxed);
     std::printf("Graphics memory detail: images %llu MiB, all buffers %llu MiB, other resources %llu MiB, held by the "
-                "allocator without use %llu MiB, driver's own %llu MiB, stream staging %llu + %llu MiB\n",
+                "allocator without use %llu MiB, driver's own %llu MiB\n",
                 mib(images), mib(buffers), mib(used > images + buffers ? used - images - buffers : 0),
-                mib(taken > used ? taken - used : 0), mib(usage > taken ? usage - taken : 0),
-                mib(ring[u32(MemoryType::Stream)]), mib(large[u32(MemoryType::Stream)]));
+                mib(taken > used ? taken - used : 0), mib(usage > taken ? usage - taken : 0));
     std::fflush(stdout);
 }
 

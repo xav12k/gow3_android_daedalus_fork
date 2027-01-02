@@ -198,6 +198,10 @@ case "${GOW3_VULKAN_DRIVER:-}" in
    export GOW3_MALI_CPU_PRESENT=${GOW3_MALI_CPU_PRESENT:-1}
    # PanVK V3 Mali CSF defaults (Bachata 0.2.5).
    export PANVK_KBASE_GPU_SEMAPHORE_WAITS=${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0}
+  # The GPU cannot read the game's BC textures; the driver keeps a decoded copy of each, four times its size or more.
+  # 16-byte AFRC blocks for those copies (slightly lossy). A driver without the setting ignores it; the log's
+  # "Pictures:" line shows the size of a BC7 picture either way. Off: PANVK_BC_AFRC=0.
+  export PANVK_BC_AFRC=${PANVK_BC_AFRC:-16}
    export PANVK_KBASE_SKIP_HEAP_OPS=${PANVK_KBASE_SKIP_HEAP_OPS:-0} PANVK_ZS_PRELOAD_ALWAYS=${PANVK_ZS_PRELOAD_ALWAYS:-0}
    # Mali GPU detector (test build): the last GPU jobs are printed when the chip stops, and the first submissions are
    # waited for one by one so the log names the one that never finished. 0 turns either off.
