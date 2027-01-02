@@ -106,6 +106,8 @@ export GOW3_POWER_HINT
 # "Frame generation": a made picture between two pictures of a match (motion_pass.h).
 case "$(setting frame_gen)" in 0) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-0} ;; *) GOW3_FRAME_GEN=${GOW3_FRAME_GEN:-1} ;; esac
 export GOW3_FRAME_GEN
+# A wait of the command queues that does not end in 8 s is logged and skipped (liverpool.cpp). 0: wait on.
+export GOW3_SKIP_STUCK_WAITS=${GOW3_SKIP_STUCK_WAITS:-1}
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
