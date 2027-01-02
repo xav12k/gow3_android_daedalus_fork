@@ -158,6 +158,32 @@ static void NoteWait(const PM4CmdWaitRegMem& wait) {
     }
 }
 
+/// gow3 Mali (WWE 2K23, Mali-G610 log of 2027-01-02): after a match had loaded, the picture stopped for good and this
+/// thread kept running; the likely cause is a value the chip never wrote after a very long job (not proven). A wait
+/// of 8 s is logged; with GOW3_SKIP_STUCK_WAITS=1 (set for PanVK by run-bionic.sh) the queue then goes on without it.
+static bool StuckWait(const PM4CmdWaitRegMem& wait, std::chrono::steady_clock::time_point since,
+                      const char* queue) {
+    if (std::chrono::steady_clock::now() - since < std::chrono::seconds(8)) {
+        return false;
+    }
+    static const bool skip = [] {
+        const char* env = std::getenv("GOW3_SKIP_STUCK_WAITS");
+        return env && env[0] == '1';
+    }();
+    static int told = 0;
+    if (told < 20) {
+        ++told;
+        const bool memory = wait.mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory;
+        std::printf("Stuck wait: %s queue, %s %p, value %08x, wanted %08x (mask %08x, test %u): %s\n", queue,
+                    memory ? "memory" : "register",
+                    memory ? static_cast<const void*>(wait.Address()) : nullptr, memory ? *wait.Address() : 0u,
+                    wait.ref, wait.mask, static_cast<unsigned>(wait.function.Value()),
+                    skip ? "skipped" : "still waiting");
+        std::fflush(stdout);
+    }
+    return skip;
+}
+
 /// Whether a core can rest until a value changes: without the regular events of the timer it might sleep for long.
 static bool CanRest() {
 #if defined(__linux__) && defined(__aarch64__)
@@ -1488,6 +1514,8 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 }
                 // Else the value may come from a fence that thread has yet to write: let it
                 // catch up before yielding to other queues.
+                auto since = std::chrono::steady_clock::now();
+                bool told_stuck = false;
                 while (!wait_reg_mem->Test(regs.reg_array)) {
                     if (rasterizer && !rasterizer->DrawPipeIdle()) {
                         rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
@@ -1495,6 +1523,12 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     }
                     if (IsLabelComing(*wait_reg_mem)) {
                         break;
+                    }
+                    if (!told_stuck && std::chrono::steady_clock::now() - since >= std::chrono::seconds(8)) {
+                        told_stuck = true;
+                        if (StuckWait(*wait_reg_mem, since, "graphics")) {
+                            break;
+                        }
                     }
                     NoteWait(*wait_reg_mem);
                     YIELD_GFX();
@@ -1847,7 +1881,15 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::WaitRegMem: {
             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
+            const auto since = std::chrono::steady_clock::now();
+            bool told_stuck = false;
             while (!wait_reg_mem->Test(regs.reg_array) && !IsLabelComing(*wait_reg_mem)) {
+                if (!told_stuck && std::chrono::steady_clock::now() - since >= std::chrono::seconds(8)) {
+                    told_stuck = true;
+                    if (StuckWait(*wait_reg_mem, since, "compute")) {
+                        break;
+                    }
+                }
                 NoteWait(*wait_reg_mem);
                 YIELD_ASC(vqid);
             }

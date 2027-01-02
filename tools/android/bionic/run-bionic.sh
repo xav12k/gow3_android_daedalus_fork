@@ -55,8 +55,9 @@ if [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 1
  mkdir -p "$base/out"
  export GOW3_LOW_MEMORY=${GOW3_LOW_MEMORY:-1} GOW3_FEX_DYNAMIC_L1=${GOW3_FEX_DYNAMIC_L1:-1}
  export GOW3_MEMORY_FILE=${GOW3_MEMORY_FILE-$base/out/graphics-memory.bin}
- # Memory of old copies of game buffers is used again (gow3_reuse.h): only where the third match in a row did not fit.
- [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)" -lt 9000000 ] || export GOW3_REUSE_BUFFERS=${GOW3_REUSE_BUFFERS:-0}
+ # Memory of old copies of game buffers is not used again (gow3_reuse.h): a likely cause of graphics chip crashes
+ # under 9 GB (Snapdragon logs of 2027-01-01 and 02). GOW3_REUSE_BUFFERS=1 turns it on again.
+ export GOW3_REUSE_BUFFERS=${GOW3_REUSE_BUFFERS:-0}
 fi
 echo "Memory saving: ${GOW3_LOW_MEMORY:-0}"
 # Speed measurements in the log, as long as matches of WWE 2K23 do not run well.
@@ -203,6 +204,8 @@ case "${GOW3_VULKAN_DRIVER:-}" in
    export GOW3_MALI_GPU_TRACE=${GOW3_MALI_GPU_TRACE:-1} GOW3_MALI_SYNC_SUBMIT=${GOW3_MALI_SYNC_SUBMIT:-600}
    # GPU time per render pass and dispatch every 5 s, so a slow picture names the pass that takes the time.
    export GOW3_GPU_PROFILE=${GOW3_GPU_PROFILE:-1}
+   # A wait of the command queues that does not end in 8 s is logged and skipped (liverpool.cpp). 0: wait on.
+   export GOW3_SKIP_STUCK_WAITS=${GOW3_SKIP_STUCK_WAITS:-1}
    echo "PanVK Mali safety: compile=1 warmup=off gpu_submits=2 frames_ahead=1 deferred=off stale=off cpu_present=$GOW3_MALI_CPU_PRESENT gpu_detector=$GOW3_MALI_GPU_TRACE sync_submits=$GOW3_MALI_SYNC_SUBMIT gpu_profile=$GOW3_GPU_PROFILE"
   fi ;;
 esac
