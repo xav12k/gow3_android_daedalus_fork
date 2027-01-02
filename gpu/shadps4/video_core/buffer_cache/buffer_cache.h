@@ -146,6 +146,7 @@ private:
     const Buffer* AllocateArena(VAddr base, u64 bytes);
 
     const Buffer* GetArena(u64 first_block, u64 last_block);
+    const Buffer* GrowArena(u64 first_page, u64 last_page);
 
     void EnsureResident(const Buffer* arena, u64 first_block, u64 last_block);
 

@@ -479,6 +479,8 @@ void BufferCache::SynchronizeDmaBuffers() {
     }
 }
 
+static constexpr u64 MaxBackedArenaBytes = 1536_MB;
+
 const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
     if (!non_sparse_arenas) {
         return &arenas.emplace_back(instance, base, bytes, MemoryType::Sparse);
@@ -487,7 +489,6 @@ const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
     // Full, dedicated VkBuffer allocations stay alive until shutdown, including
     // superseded arenas still referenced by GPU commands. Bound that pressure
     // before risking a device-wide Mali GPU/LMK stall.
-    constexpr u64 MaxBackedArenaBytes = 1536_MB;
     ASSERT_MSG(bytes <= MaxBackedArenaBytes - backed_arena_bytes,
                "Non-sparse arena memory budget exceeded: current={} MiB new={} MiB cap={} MiB",
                backed_arena_bytes >> 20, bytes >> 20, MaxBackedArenaBytes >> 20);
@@ -508,6 +509,10 @@ const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
 const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     const u64 first_page = first_block >> blocks_per_arena_page_shift;
     const u64 last_page = last_block >> blocks_per_arena_page_shift;
+    // Mali: 32 MiB pages, so a request can need many of them (2K23 asks for 224 MiB at match start).
+    if (non_sparse_arenas) {
+        return GrowArena(first_page, last_page);
+    }
     ASSERT_MSG(last_page - first_page <= 1,
                "Buffer request cannot span more than two VA arena pages");
 
@@ -535,60 +540,17 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     const u64 total_size = first_size + last_size;
     const u64 end_block = (first_addr + total_size) >> block_shift;
     const auto* new_arena = AllocateArena(first_addr, total_size);
-    if (non_sparse_arenas) {
-        // Preserve data written by the GPU before rebasing an arena, then update BDA.
-        const auto move_old = [&](const Buffer* old) {
-            if (!old) return;
-            const u64 old_begin = old->cpu_addr >> block_shift;
-            const u64 old_end = (old->cpu_addr + old->size_bytes) >> block_shift;
-            resident_ranges.ForEachInRange(old_begin, old_end, [&](const Backing& backing) {
-                const u64 start = std::max(old_begin, backing.start);
-                const u64 end = std::min(old_end, backing.end);
-                if (end <= start) return;
-                const std::array copies{vk::BufferCopy{
-                    .srcOffset = (start << block_shift) - old->cpu_addr,
-                    .dstOffset = (start << block_shift) - new_arena->cpu_addr,
-                    .size = (end - start) << block_shift,
-                }};
-                runtime.CopyBuffer(old, new_arena, copies);
-            });
-        };
-        move_old(first_arena);
-        move_old(last_arena);
-        // gow3: the address table only exists when shaders follow pointers (see the constructor).
-        resident_ranges.ForEachInRange(base_block, end_block, [&](const Backing& backing) {
-            const u64 start = std::max(base_block, backing.start);
-            const u64 end = std::min(end_block, backing.end);
-            const u64 count = end - start;
-            if (!count || !bda_pagetable_buffer) return;
-            const auto staging = staging_pool.Request(
-                count * sizeof(vk::DeviceAddress), MemoryType::HostUncached);
-            auto* addresses = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
-            for (u64 block = start; block < end; ++block) {
-                *(addresses++) = new_arena->BufferDeviceAddress() +
-                                  ((block << block_shift) - new_arena->cpu_addr);
-            }
-            staging.Flush();
-            const std::array copies{vk::BufferCopy{
-                .srcOffset = staging.offset,
-                .dstOffset = start * sizeof(vk::DeviceAddress),
-                .size = count * sizeof(vk::DeviceAddress),
-            }};
-            runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
+    auto* bind = BindsForArena(new_arena);
+    resident_ranges.ForEachInRange(base_block, end_block, [&](const Backing& backing) {
+        const u64 start = std::max(base_block, backing.start);
+        const u64 end = std::min(end_block, backing.end);
+        bind->binds.push_back(vk::SparseMemoryBind{
+            .resourceOffset = (start - base_block) << block_shift,
+            .size = (end - start) << block_shift,
+            .memory = backing.memory,
+            .memoryOffset = backing.offset + ((start - backing.start) << block_shift),
         });
-    } else {
-        auto* bind = BindsForArena(new_arena);
-        resident_ranges.ForEachInRange(base_block, end_block, [&](const Backing& backing) {
-            const u64 start = std::max(base_block, backing.start);
-            const u64 end = std::min(end_block, backing.end);
-            bind->binds.push_back(vk::SparseMemoryBind{
-                .resourceOffset = (start - base_block) << block_shift,
-                .size = (end - start) << block_shift,
-                .memory = backing.memory,
-                .memoryOffset = backing.offset + ((start - backing.start) << block_shift),
-            });
-        });
-    }
+    });
 
     u64 base_page = first_addr >> arena_page_bits;
     for (u32 page = 0; page < (first_size >> arena_page_bits); ++page) {
@@ -597,6 +559,103 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     base_page = last_page;
     for (u32 page = 0; page < (last_size >> arena_page_bits); ++page) {
         address_space[base_page + page] = new_arena;
+    }
+    return new_arena;
+}
+
+const Buffer* BufferCache::GrowArena(u64 first_page, u64 last_page) {
+    const Buffer* first = address_space[first_page];
+    if (first && first == address_space[last_page]) {
+        return first;
+    }
+
+    // The new arena takes in every arena that it touches, as a whole.
+    u64 begin = first_page, end = last_page + 1, biggest = 0;
+    boost::container::small_vector<const Buffer*, 8> old;
+    const auto take_in = [&] {
+        for (u64 before_begin = ~0ULL, before_end = 0; before_begin != begin || before_end != end;) {
+            before_begin = begin;
+            before_end = end;
+            for (u64 page = before_begin; page < before_end; ++page) {
+                const Buffer* arena = address_space[page];
+                if (!arena || std::find(old.begin(), old.end(), arena) != old.end()) {
+                    continue;
+                }
+                old.push_back(arena);
+                begin = std::min<u64>(begin, arena->cpu_addr >> arena_page_bits);
+                end = std::max<u64>(end, (arena->cpu_addr + arena->size_bytes) >> arena_page_bits);
+                biggest = std::max<u64>(biggest, arena->size_bytes >> arena_page_bits);
+            }
+        }
+    };
+    take_in();
+
+    // Replaced arenas stay allocated, so an arena that grows page by page costs far more memory
+    // than it holds: it grows to at least twice its size, if the budget allows that.
+    if (biggest && end - begin < 2 * biggest) {
+        const u64 wanted = std::min(begin + 2 * biggest, num_arena_pages);
+        u64 grown = end;
+        while (grown < wanted && !address_space[grown]) {
+            ++grown;
+        }
+        if (((grown - begin) << arena_page_bits) <= MaxBackedArenaBytes - backed_arena_bytes) {
+            end = grown;
+        }
+    }
+
+    if (!old.empty()) {
+        LOG_WARNING(Render, "Migrating arena");
+    }
+    const VAddr base = begin << arena_page_bits;
+    const u64 bytes = (end - begin) << arena_page_bits;
+    const auto* new_arena = AllocateArena(base, bytes);
+    const u64 base_block = base >> block_shift;
+    const u64 end_block = (base + bytes) >> block_shift;
+
+    // Preserve data written by the GPU before rebasing an arena, then update BDA.
+    for (const Buffer* arena : old) {
+        const u64 old_begin = arena->cpu_addr >> block_shift;
+        const u64 old_end = (arena->cpu_addr + arena->size_bytes) >> block_shift;
+        resident_ranges.ForEachInRange(old_begin, old_end, [&](const Backing& backing) {
+            const u64 start = std::max(old_begin, backing.start);
+            const u64 stop = std::min(old_end, backing.end);
+            if (stop <= start) {
+                return;
+            }
+            const std::array copies{vk::BufferCopy{
+                .srcOffset = (start << block_shift) - arena->cpu_addr,
+                .dstOffset = (start << block_shift) - new_arena->cpu_addr,
+                .size = (stop - start) << block_shift,
+            }};
+            runtime.CopyBuffer(arena, new_arena, copies);
+        });
+    }
+    // gow3: the address table only exists when shaders follow pointers (see the constructor).
+    resident_ranges.ForEachInRange(base_block, end_block, [&](const Backing& backing) {
+        const u64 start = std::max(base_block, backing.start);
+        const u64 stop = std::min(end_block, backing.end);
+        if (stop <= start || !bda_pagetable_buffer) {
+            return;
+        }
+        const u64 count = stop - start;
+        const auto staging =
+            staging_pool.Request(count * sizeof(vk::DeviceAddress), MemoryType::HostUncached);
+        auto* addresses = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
+        for (u64 block = start; block < stop; ++block) {
+            *(addresses++) =
+                new_arena->BufferDeviceAddress() + ((block << block_shift) - new_arena->cpu_addr);
+        }
+        staging.Flush();
+        const std::array copies{vk::BufferCopy{
+            .srcOffset = staging.offset,
+            .dstOffset = start * sizeof(vk::DeviceAddress),
+            .size = count * sizeof(vk::DeviceAddress),
+        }};
+        runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
+    });
+
+    for (u64 page = begin; page < end; ++page) {
+        address_space[page] = new_arena;
     }
     return new_arena;
 }

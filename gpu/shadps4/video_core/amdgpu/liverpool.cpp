@@ -57,7 +57,11 @@ static_assert(Liverpool::NumComputeRings <= MAX_NAMES);
 
 static const char* acb_task_name[] = NAME_ARRAY(ACB_TASK, MAX_NAMES);
 
+/// gow3 Mali: where a queue last gave up its turn, for the log when the GPU thread makes no progress.
+static int gow3_yield_line = 0;
+
 #define YIELD(name)                                                                                \
+    gow3_yield_line = __LINE__;                                                                    \
     FIBER_EXIT;                                                                                    \
     co_yield {};                                                                                   \
     FIBER_ENTER(name);
@@ -255,8 +259,20 @@ void Liverpool::Process(std::stop_token stoken) {
 
         u64 packets_seen = ~u64{0};
         u32 rounds_waiting = 0;
+        auto last_done = std::chrono::steady_clock::now();
+        int told_busy = 0;
         while (num_submits || num_commands) {
             ProcessCommands();
+
+            // gow3 Mali: a loading hang left this thread running with nothing in the log (2027-01-02).
+            if (told_busy < 6 && std::chrono::steady_clock::now() - last_done >= std::chrono::seconds(8)) {
+                ++told_busy;
+                last_done = std::chrono::steady_clock::now();
+                std::printf("GPU thread: no job finished for 8 s, %u jobs and %u commands left, waits at line %d, "
+                            "queue %d\n", static_cast<u32>(num_submits), static_cast<u32>(num_commands),
+                            gow3_yield_line, curr_qid);
+                std::fflush(stdout);
+            }
 
             curr_qid = (curr_qid + 1) % num_mapped_queues;
             if (curr_qid == 0) { // a round over all queues
@@ -289,6 +305,7 @@ void Liverpool::Process(std::stop_token stoken) {
 
             if (task.done()) {
                 task.destroy();
+                last_done = std::chrono::steady_clock::now();
 
                 std::scoped_lock lock{queue.m_access};
                 queue.submits.pop();
