@@ -64,8 +64,9 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
       memory_semaphore{instance} {
     non_sparse_arenas = !instance.HasSparseBuffers();
     if (non_sparse_arenas) {
-        // Ordinary dedicated buffers, 32 MiB per page on PanVK (erick r17).
-        arena_page_bits = 25;
+        // Ordinary dedicated buffers, all of it real memory. 4 MiB per page: with 32 MiB (erick r17) 2K23 held
+        // 1280 MiB of arenas at match start on a 7 GB Mali phone, which then closed the game (2027-01-02).
+        arena_page_bits = 22;
         while (arena_page_bits > MIN_BACKED_ARENA_PAGE_BITS &&
                (u64{2} << arena_page_bits) > instance.GetMaxBufferSize()) {
             --arena_page_bits;
@@ -472,10 +473,13 @@ void BufferCache::ProcessFaultBuffer() {
 
 void BufferCache::SynchronizeDmaBuffers() {
     for (const auto& range : resident_ranges) {
-        const u64 page = range.start >> (arena_page_bits - block_shift);
-        const VAddr device_addr = range.start << block_shift;
-        const u64 size = (range.end - range.start) << block_shift;
-        SynchronizeMemory(address_space[page], device_addr, size, false, false);
+        // One range of resident blocks can run across several arenas.
+        for (u64 block = range.start; block < range.end;) {
+            const Buffer* arena = address_space[block >> blocks_per_arena_page_shift];
+            const u64 stop = std::min<u64>(range.end, (arena->cpu_addr + arena->size_bytes) >> block_shift);
+            SynchronizeMemory(arena, block << block_shift, (stop - block) << block_shift, false, false);
+            block = stop;
+        }
     }
 }
 
@@ -509,7 +513,7 @@ const Buffer* BufferCache::AllocateArena(VAddr base, u64 bytes) {
 const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     const u64 first_page = first_block >> blocks_per_arena_page_shift;
     const u64 last_page = last_block >> blocks_per_arena_page_shift;
-    // Mali: 32 MiB pages, so a request can need many of them (2K23 asks for 224 MiB at match start).
+    // Mali: small pages, so a request can need many of them (2K23 asks for 224 MiB at match start).
     if (non_sparse_arenas) {
         return GrowArena(first_page, last_page);
     }
