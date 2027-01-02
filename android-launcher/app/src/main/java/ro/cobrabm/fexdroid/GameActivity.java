@@ -834,6 +834,7 @@ public final class GameActivity extends Activity {
                     ROOT+"/bin/sh",BASE+"/run-gow3.sh","game"); game=launched;
             File logs=new File(BASE,"logs"), meminfo=new File("/proc/meminfo");
             GameLogs.keepOlder(logs);
+            CrashRecorder.start(logs,launched);
             Thread log=new Thread(() -> {
                 try (BufferedReader r=new BufferedReader(new InputStreamReader(launched.getInputStream()));
                      PrintWriter out=new PrintWriter(GameLogs.file(logs,0))) {
@@ -1024,6 +1025,10 @@ public final class GameActivity extends Activity {
         hadError=true;
         android.util.Log.e("WWE 2K23",message);
         main.post(() -> { if (!destroyed) { showTranslation(false); status.setText(UiText.get(this, message)); status.setVisibility(View.VISIBLE); } });
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        CrashRecorder.note("Android asks for memory back, level "+level);
     }
     private void stopGame() {
         Process p=game; game=null;

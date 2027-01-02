@@ -88,7 +88,14 @@ internal class LogManager(private val activity: Activity) {
         if (android.os.Build.VERSION.SDK_INT < 30) return
         runCatching {
             val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            val text = manager.getHistoricalProcessExitReasons(activity.packageName, 0, 16).joinToString("\n") {
+            val ends = manager.getHistoricalProcessExitReasons(activity.packageName, 0, 16)
+            // Android's own report of a crash or a hang, as it is (a native crash: a binary tombstone).
+            ends.take(6).forEachIndexed { index, end ->
+                val trace = File(logsDir(), "close-trace-$index.bin")
+                trace.delete()
+                runCatching { end.traceInputStream?.use { input -> trace.outputStream().use { input.copyTo(it) } } }
+            }
+            val text = ends.joinToString("\n") {
                 "${java.util.Date(it.timestamp)}: ${ro.cobrabm.fexdroid.GameLogs.reason(it.reason)}, process ${it.processName}, " +
                     "status ${it.status}, ${it.rss / 1024} MiB, importance ${it.importance}, ${it.description ?: ""}"
             }
