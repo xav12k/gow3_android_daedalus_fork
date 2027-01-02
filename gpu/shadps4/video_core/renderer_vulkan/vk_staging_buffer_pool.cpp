@@ -143,6 +143,19 @@ StagingBufferRef StagingBufferPool::RequestLarge(u64 size, MemoryType type, bool
             .last_used = now,
             .held = false,
         });
+        // gow3: nothing here can be reused before the submission ends, and a loading screen asks for gigabytes: the
+        // arena editor of WWE 2K23 took graphics memory from 0.4 to 3.7 GB and the phone ended the app.
+        if (Gow3Memory::low && (type == MemoryType::DeviceLocal || type == MemoryType::HostUncached)) {
+            u64 total = 0;
+            for (const MemoryType kind : {MemoryType::DeviceLocal, MemoryType::HostUncached}) {
+                for (const LargeBuffer& entry : large_caches[u32(kind)]) {
+                    total += entry.buffer->SizeBytes();
+                }
+            }
+            if (total > 384_MB) {
+                crowded = true;
+            }
+        }
     }
 
     best->tick = scheduler.CurrentTick();
@@ -172,6 +185,16 @@ void StagingBufferPool::FreeDeferred(const StagingBufferRef& ref) {
     it->tick = scheduler.CurrentTick();
     it->last_used_frame = frame;
     it->last_used = now;
+}
+
+void StagingBufferPool::Reclaim() {
+    // Only what the graphics chip alone reads: a download's buffer is still read by the CPU after the chip is done.
+    for (const MemoryType kind : {MemoryType::DeviceLocal, MemoryType::HostUncached}) {
+        std::erase_if(large_caches[u32(kind)], [this](const LargeBuffer& entry) {
+            return !entry.held && scheduler.IsFree(entry.tick);
+        });
+    }
+    crowded = false;
 }
 
 void StagingBufferPool::TickFrame() {

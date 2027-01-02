@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <memory>
@@ -50,6 +51,14 @@ public:
     /// Releases idle memory.
     void TickFrame();
 
+    /// gow3: temporary buffers for uploads and texture conversions have grown past what a phone has room for.
+    [[nodiscard]] bool Crowded() const {
+        return crowded;
+    }
+
+    /// gow3: releases every temporary buffer the graphics chip is done with. Call after it has finished its work.
+    void Reclaim();
+
 private:
     using Clock = std::chrono::steady_clock;
 
@@ -94,6 +103,7 @@ private:
     u64 keep_blocks = 0; ///< gow3: ring blocks never trimmed
     std::array<std::vector<LargeBuffer>, NUM_TYPES> large_caches;
     u64 frame = 0;
+    std::atomic<bool> crowded{false}; ///< gow3: set on the recording thread, read on the GPU thread
     Clock::time_point now = Clock::now(); ///< gow3: at the last TickFrame
     Clock::time_point last_print{};
     u64 last_print_frames = 0, last_print_stream = 0; ///< Gow3Stats::gpu_frames, Gow3Memory::stream_bytes then

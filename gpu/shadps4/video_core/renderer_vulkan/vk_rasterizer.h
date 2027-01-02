@@ -152,6 +152,9 @@ public:
 
     u64 Flush();
     void Finish();
+
+    /// gow3: waits for the graphics chip and frees temporary buffers when they have grown too big.
+    void ReclaimStaging();
     void OnSubmit();
 
     PipelineCache& GetPipelineCache() {
