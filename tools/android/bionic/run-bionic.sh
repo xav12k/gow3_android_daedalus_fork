@@ -202,6 +202,9 @@ case "${GOW3_VULKAN_DRIVER:-}" in
   # 16-byte AFRC blocks for those copies (slightly lossy). A driver without the setting ignores it; the log's
   # "Pictures:" line shows the size of a BC7 picture either way. Off: PANVK_BC_AFRC=0.
   export PANVK_BC_AFRC=${PANVK_BC_AFRC:-16}
+  # Large BC textures at half size: faux123 v2.0.0 ignored the line above on Mali-G610 and the game ran out of
+  # memory. Off: GOW3_BC_HALF=0.
+  export GOW3_BC_HALF=${GOW3_BC_HALF:-1}
    export PANVK_KBASE_SKIP_HEAP_OPS=${PANVK_KBASE_SKIP_HEAP_OPS:-0} PANVK_ZS_PRELOAD_ALWAYS=${PANVK_ZS_PRELOAD_ALWAYS:-0}
    # Mali GPU detector (test build): the last GPU jobs are printed when the chip stops, and the first submissions are
    # waited for one by one so the log names the one that never finished. 0 turns either off.

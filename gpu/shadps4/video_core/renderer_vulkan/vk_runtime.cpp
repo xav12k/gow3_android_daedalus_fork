@@ -278,6 +278,9 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
 
 void Runtime::CopyAliasImage(VideoCore::Image* src, VideoCore::Image* dst,
                              const vk::Extent3D& extent) {
+    if (src->skip_mips || dst->skip_mips) {
+        return; // copies only the largest level, which a halved texture does not have
+    }
     SetBackingSamples(src, src->info.num_samples);
     SetBackingSamples(dst, dst->info.num_samples);
     scheduler.EndRendering();
@@ -373,14 +376,17 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
         const u32 mip_h = std::max(base_height >> mip, 1u);
         const u32 mip_d = std::max(base_depth >> mip, 1u);
 
+        if (mip < src->skip_mips || mip < dst->skip_mips) {
+            continue;
+        }
         const auto [src_layers, dst_layers] = SanitizeCopyLayers(src->info, dst->info, mip_d);
 
         vk::ImageCopy region{};
         region.srcSubresource.aspectMask = src_aspect;
-        region.srcSubresource.mipLevel = mip;
+        region.srcSubresource.mipLevel = mip - src->skip_mips;
         region.srcSubresource.baseArrayLayer = 0;
         region.dstSubresource.aspectMask = dst_aspect;
-        region.dstSubresource.mipLevel = mip;
+        region.dstSubresource.mipLevel = mip - dst->skip_mips;
         region.dstSubresource.baseArrayLayer = 0;
 
         if (is_same_type) {
@@ -412,6 +418,10 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
         regions.push_back(region);
     }
 
+    if (regions.empty()) {
+        dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+        return;
+    }
     scheduler.EndRendering();
 
     bool needs_flush =
@@ -439,6 +449,9 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
     const u32 num_layers = std::min(src->info.resources.layers, dst->info.resources.layers);
     ASSERT(src->info.resources.layers == dst->info.resources.layers && num_mips == 1);
 
+    if (src->skip_mips || dst->skip_mips) {
+        return; // one level only, and it is the one a halved texture does not have
+    }
     SetBackingSamples(dst, dst->info.num_samples, false);
     SetBackingSamples(src, src->info.num_samples);
 
@@ -508,6 +521,9 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
 
     const auto [src_layers, dst_layers] =
         SanitizeCopyLayers(src->info, dst->info, src->info.size.depth);
+    if (mip < dst->skip_mips || src->skip_mips) {
+        return;
+    }
 
     const vk::ImageCopy image_copy{
         .srcSubresource{
@@ -518,7 +534,7 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
         },
         .dstSubresource{
             .aspectMask = src->aspect_mask,
-            .mipLevel = mip,
+            .mipLevel = mip - dst->skip_mips,
             .baseArrayLayer = slice,
             .layerCount = dst_layers,
         },

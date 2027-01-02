@@ -162,6 +162,14 @@ ImageView::ImageView(const Vulkan::Instance& instance, const ImageViewInfo& info
         .baseArrayLayer = info.range.base.layer,
         .layerCount = info.range.extent.layers,
     };
+    if (const u32 skip = image.skip_mips) {
+        // The same guest levels in an image that starts one level further down; a view of only the missing one gets the
+        // next.
+        const u32 first = view_range.baseMipLevel;
+        const u32 end = first + view_range.levelCount;
+        view_range.baseMipLevel = first > skip ? first - skip : 0;
+        view_range.levelCount = end > skip + view_range.baseMipLevel ? end - skip - view_range.baseMipLevel : 1;
+    }
     const bool is_mali = instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5;
     const bool shader_only = !image.usage.render_target && !image.usage.depth_target &&
                              !image.usage.vo_surface;

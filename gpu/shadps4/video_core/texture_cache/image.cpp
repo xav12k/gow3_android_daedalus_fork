@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+#include <cstdio>
 #include "gow3_toggles.h"
 #include <ranges>
 #include "common/assert.h"
@@ -240,6 +242,26 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         }
     }
 
+    // Mali has no BC textures of its own: the driver keeps each one unpacked, several times its size, and Android ended
+    // the game for memory at match start. Large ones are made without their largest mip level (GOW3_BC_HALF=1).
+    static const bool half_blocks = [] {
+        const char* value = std::getenv("GOW3_BC_HALF");
+        return value && value[0] == '1';
+    }();
+    if (half_blocks && info.props.is_block && !info.props.is_depth && !info.props.is_volume && info.num_samples == 1 &&
+        info.resources.levels > 1 && std::max(info.size.width, info.size.height) >= 512 &&
+        std::min(info.size.width, info.size.height) >= 16 &&
+        instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5) {
+        skip_mips = 1;
+        image_ci.extent.width = std::max(image_ci.extent.width >> 1, 1u);
+        image_ci.extent.height = std::max(image_ci.extent.height >> 1, 1u);
+        image_ci.mipLevels -= 1;
+        static u32 halved = 0;
+        if (++halved == 1 || halved % 200 == 0) {
+            std::printf("Textures: %u large ones made at half size\n", halved);
+        }
+    }
+
     backing = &backing_images.emplace_back();
     backing->num_samples = info.num_samples;
     backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
@@ -325,6 +347,9 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
                 : std::views::iota(0u, info.resources.layers);
 
         for (u32 mip : mips) {
+            if (mip < skip_mips) {
+                continue;
+            }
             for (u32 layer : layers) {
                 // NOTE: these loops may produce a lot of small barriers.
                 // If this becomes a problem, we can optimize it by merging adjacent barriers.
@@ -349,7 +374,7 @@ void Image::GetBarriers(Barriers& barriers, vk::ImageLayout dst_layout, vk::Acce
                         .image = GetImage(),
                         .subresourceRange{
                             .aspectMask = aspect_mask,
-                            .baseMipLevel = mip,
+                            .baseMipLevel = mip - skip_mips,
                             .levelCount = 1,
                             .baseArrayLayer = layer,
                             .layerCount = 1,

@@ -168,6 +168,8 @@ public:
     ImageId depth_id{};
     u64 depth_uid{};
     u64 image_uid{};
+    /// Guest mip levels left out of the host image (large block textures on Mali). Host level = guest level - this.
+    u32 skip_mips{};
     /// gow3: order of the last GPU write, to sync images sharing memory (texture_cache.h).
     u64 alias_generation{};
 
