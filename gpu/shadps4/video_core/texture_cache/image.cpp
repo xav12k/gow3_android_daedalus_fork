@@ -249,7 +249,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
         return value && value[0] == '1';
     }();
     if (half_blocks && info.props.is_block && !info.props.is_depth && !info.props.is_volume && info.num_samples == 1 &&
-        info.resources.levels > 1 && std::max(info.size.width, info.size.height) >= 512 &&
+        info.resources.levels > 1 && std::max(info.size.width, info.size.height) >= 1024 &&
         std::min(info.size.width, info.size.height) >= 16 &&
         instance.GetPhysicalDevice().getProperties().vendorID == 0x13B5) {
         skip_mips = 1;

@@ -206,11 +206,11 @@ case "${GOW3_VULKAN_DRIVER:-}" in
   # memory. Off: GOW3_BC_HALF=0.
   export GOW3_BC_HALF=${GOW3_BC_HALF:-1}
    export PANVK_KBASE_SKIP_HEAP_OPS=${PANVK_KBASE_SKIP_HEAP_OPS:-0} PANVK_ZS_PRELOAD_ALWAYS=${PANVK_ZS_PRELOAD_ALWAYS:-0}
-   # Mali GPU detector (test build): the last GPU jobs are printed when the chip stops, and the first submissions are
-   # waited for one by one so the log names the one that never finished. 0 turns either off.
-   export GOW3_MALI_GPU_TRACE=${GOW3_MALI_GPU_TRACE:-1} GOW3_MALI_SYNC_SUBMIT=${GOW3_MALI_SYNC_SUBMIT:-600}
-   # GPU time per render pass and dispatch every 5 s, so a slow picture names the pass that takes the time.
-   export GOW3_GPU_PROFILE=${GOW3_GPU_PROFILE:-1}
+   # The GPU job tracer, the one-by-one submissions and the per-pass timing found the match-start crash. They cost
+   # speed in every picture, so they are off; GOW3_MALI_GPU_TRACE=1 GOW3_MALI_SYNC_SUBMIT=600 GOW3_GPU_PROFILE=1 turn
+   # them on again.
+   export GOW3_MALI_GPU_TRACE=${GOW3_MALI_GPU_TRACE:-0} GOW3_MALI_SYNC_SUBMIT=${GOW3_MALI_SYNC_SUBMIT:-0}
+   export GOW3_GPU_PROFILE=${GOW3_GPU_PROFILE:-0}
    # A wait of the command queues that does not end in 8 s is logged and skipped (liverpool.cpp). 0: wait on.
    export GOW3_SKIP_STUCK_WAITS=${GOW3_SKIP_STUCK_WAITS:-1}
    echo "PanVK Mali safety: compile=1 warmup=off gpu_submits=2 frames_ahead=1 deferred=off stale=off cpu_present=$GOW3_MALI_CPU_PRESENT gpu_detector=$GOW3_MALI_GPU_TRACE sync_submits=$GOW3_MALI_SYNC_SUBMIT gpu_profile=$GOW3_GPU_PROFILE"
